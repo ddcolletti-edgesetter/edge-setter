@@ -54,6 +54,7 @@ export function canonicalSituationToBoardSituation(situation: CanonicalSituation
     score: situation.operationalVisibilityScore,
     confidence: (situation.lifecycleState === "confirmed" || situation.lifecycleState === "official") ? 100 : situation.confidence,
     sourceCount: situation.sourceCount,
+    distinctRealSources: situation.distinctRealSources,
     trustLabel: situation.confidenceLabel,
     lifecycle: signalLifecycleForCanonicalSituation(situation),
     lifecycleStage: operationalLifecycleForCanonicalSituation(situation),

@@ -97,6 +97,8 @@ export interface SituationRowData {
   market?: string;
   timestamp?: string;
   sourceCount?: number;
+  /** See BoardSituation.distinctRealSources. Gates the story card's "Consensus forming" stage only. */
+  distinctRealSources?: number;
   urgency?: BoardUrgency;
   urgencyScore?: number;
   lane?: SituationLaneType;
