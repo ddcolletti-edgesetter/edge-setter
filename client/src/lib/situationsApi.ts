@@ -94,6 +94,12 @@ export interface CanonicalSituation {
   publicConfirmationSource?: string;
   evidenceCount: number;
   sourceCount: number;
+  /**
+   * Distinct source_ids excluding the engine's own snapshot events. Optional:
+   * a payload from a server older than this field omits it, and the board then
+   * treats the story as not yet multi-source (see consensusIsBacked).
+   */
+  distinctRealSources?: number;
   latestEvidence: CanonicalSituationEvidencePreview[];
   stateHistoryPreview: CanonicalSituationStateHistoryPreview[];
   confidenceHistoryPreview: CanonicalSituationConfidenceHistoryPreview[];

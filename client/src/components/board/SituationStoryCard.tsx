@@ -70,7 +70,7 @@ export function SituationStoryCard({ story, compact, featured, className, onOpen
               : <>⚡ EdgeSetter flagged {story.row.detectionLeadTime} before public confirmation</>}
           </div>
         )}
-        <SituationProgressBar state={story.row.lifecycleVisualState} singleSource={isSingleSource(story)} />
+        <SituationProgressBar state={story.row.lifecycleVisualState} singleSource={isSingleSource(story)} consensusBacked={consensusIsBacked(story)} />
         {story.dek && !compact && (
           <p className="mt-2 max-w-3xl break-words text-sm font-medium leading-snug text-muted-foreground">
             {story.dek}
@@ -284,13 +284,38 @@ function isSingleSource(story: SituationStoryCardData) {
   return (story.sourceCount ?? 0) <= 1;
 }
 
-function SituationProgressBar({ state, singleSource }: { state?: string; singleSource?: boolean }) {
+/**
+ * "Consensus forming" says several sources are converging, so it needs two or
+ * more distinct real sources. The count it reads leaves out the engine's own
+ * snapshot events, which make `sourceCount` read 2 for a single feed: on prod
+ * (2026-11-29) 31 of the 35 cards printing the label had one real source.
+ * A missing count (games rows, an older server) is not two.
+ */
+function consensusIsBacked(story: SituationStoryCardData) {
+  return (story.row.distinctRealSources ?? 0) >= 2;
+}
+
+const CONSENSUS_STAGE = PROGRESS_STAGES.indexOf("Consensus forming");
+/** The word a demoted card prints instead, under the stage its bar stops at. */
+const DEMOTED_CONSENSUS_LABEL = "Developing";
+
+function SituationProgressBar({ state, singleSource, consensusBacked = true }: {
+  state?: string;
+  singleSource?: boolean;
+  consensusBacked?: boolean;
+}) {
   // The bar still fills — how far along its lifecycle a story is stays true —
   // but the last stage's word is withheld when it would claim verification.
-  const active = stageIndex(state);
+  const lifecycleStage = stageIndex(state);
+  // A consensus stage without two real sources is demoted for display only.
+  // The bar stops one segment short, so it never fills the segment that
+  // stands for consensus, and that last filled segment reads "Developing".
+  const demoted = lifecycleStage === CONSENSUS_STAGE && !consensusBacked;
+  const active = demoted ? CONSENSUS_STAGE - 1 : lifecycleStage;
+  const labelFor = (label: string) => (demoted ? DEMOTED_CONSENSUS_LABEL : label);
   const showLabel = (label: string) => !(singleSource && label === "Verified");
   return (
-    <div className="mt-1.5 flex min-w-0 items-center gap-1">
+    <div data-testid="story-progress" data-filled={active + 1} className="mt-1.5 flex min-w-0 items-center gap-1">
       {PROGRESS_STAGES.map((label, i) => (
         <div key={label} className="flex min-w-0 flex-1 flex-col gap-0.5">
           <div className={cn(
@@ -298,7 +323,7 @@ function SituationProgressBar({ state, singleSource }: { state?: string; singleS
             i <= active ? "bg-primary" : "bg-border/60",
           )} />
           {i === active && showLabel(label) && (
-            <span className="truncate text-[0.58rem] font-bold uppercase tracking-widest text-primary">{label}</span>
+            <span data-testid="story-progress-label" className="truncate text-[0.58rem] font-bold uppercase tracking-widest text-primary">{labelFor(label)}</span>
           )}
         </div>
       ))}

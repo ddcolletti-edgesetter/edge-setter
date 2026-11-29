@@ -106,6 +106,14 @@ export type BoardSituation = {
   score: number;
   confidence: number;
   sourceCount: number;
+  /**
+   * Distinct real sources behind the story: the server's distinctRealSources
+   * for a canonical row, the signal's own source count for a signal row (no
+   * engine events are counted there), and undefined for a games-table row,
+   * whose sourceCount is a sum over signals rather than a distinct count.
+   * Gates only the story card's "Consensus forming" stage.
+   */
+  distinctRealSources?: number;
   trustLabel: string;
   lifecycle: SignalLifecycle;
   lifecycleStage: OperationalLifecycle;
@@ -222,6 +230,7 @@ export function toBoardSignalSituation(signal: BoardSignalInput, league: Sport, 
     score: signalPriorityScore(signal),
     confidence: signalConfidence(signal),
     sourceCount: signalSourceCount(signal),
+    distinctRealSources: signalSourceCount(signal),
     trustLabel: signalTrustLabel(signal),
     lifecycle,
     lifecycleStage: signalOperationalLifecycle(signal),

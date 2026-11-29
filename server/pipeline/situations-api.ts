@@ -98,6 +98,14 @@ export interface CanonicalSituationApiResponse {
   readonly publicConfirmationSource?: string;
   readonly evidenceCount: number;
   readonly sourceCount: number;
+  /**
+   * Distinct source_ids over this situation's events, leaving out the engine's
+   * own snapshot_created events (source_id "canonical_situation_engine").
+   * `sourceCount` counts those too, so one feed plus the engine reads 2. Only
+   * the board's "Consensus forming" label is gated on this; sourceCount and
+   * everything derived from it are unchanged.
+   */
+  readonly distinctRealSources: number;
   readonly latestEvidence: readonly CanonicalSituationEvidencePreview[];
   readonly stateHistoryPreview: readonly CanonicalSituationStateHistoryPreview[];
   readonly confidenceHistoryPreview: readonly CanonicalSituationConfidenceHistoryPreview[];
@@ -337,6 +345,10 @@ export function mapCanonicalSituationToApiResponse(
   const escalationScore = snapshot?.escalation_score ?? 0;
   const latestEvidence = mapLatestEvidence(events, confidenceHistory);
   const sourceCount = new Set(events.map((event) => event.source_id).filter(Boolean)).size;
+  const distinctRealSources = new Set(events
+    .filter((event) => event.kind !== "snapshot_created")
+    .map((event) => event.source_id)
+    .filter(Boolean)).size;
   const calibrationSourceCount = new Set(events
     .filter((event) => event.payload.normalized_event)
     .map((event) => event.source_id)
@@ -390,6 +402,7 @@ export function mapCanonicalSituationToApiResponse(
     publicConfirmationSource: publicConfirmation?.source_name,
     evidenceCount: events.length,
     sourceCount,
+    distinctRealSources,
     latestEvidence,
     stateHistoryPreview: [...stateHistory]
       .sort((left, right) => compareDesc(left.created_at, right.created_at, left.history_id, right.history_id))

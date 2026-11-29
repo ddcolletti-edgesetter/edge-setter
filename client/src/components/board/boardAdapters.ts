@@ -309,6 +309,7 @@ export function toSituationRowData(situation: BoardSituation): SituationRowData 
     market: situation.movementLabel ? "Market reaction detected" : formatSignalType(situation.signalType),
     timestamp: situation.timeLabel ?? signal?.timestamp ?? undefined,
     sourceCount: situation.sourceCount,
+    distinctRealSources: situation.distinctRealSources,
     urgency: urgencyForEscalation(situation.escalation),
     urgencyScore: Math.round(situation.score),
     lane: situation.lane,
