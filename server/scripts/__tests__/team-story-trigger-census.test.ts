@@ -112,6 +112,36 @@ describe("team-story-trigger-census", () => {
     expect(r.triggers.suspension.situation.no_situation).toBe(1);
   });
 
+  it("lists every tagged event and counts what exclusions and rejections removed; notes are not classified", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "es-tst-census-"));
+    const file = path.join(dir, "pipeline.db");
+    const w = new Database(file);
+    w.exec(`CREATE TABLE raw_events (id TEXT, source_id TEXT, source_type TEXT, league TEXT, event_type TEXT, payload TEXT, processed INTEGER, received_at TEXT)`);
+    const ins = w.prepare(`INSERT INTO raw_events VALUES (?,?,?,?,?,?,?,?)`);
+    const p = (o: object) => JSON.stringify(o);
+    ins.run("r_lfw", "rss_ravens", "rss", "NFL", "transaction", p({ headline: "Late for Work: Ravens LB done for the season" }), 1, IN);
+    ins.run("r_q", "rss_x", "rss", "NFL", "transaction", p({ headline: "Does the Jets' trade for a WR ever work?" }), 1, IN);
+    ins.run("r_rr", "rss_x", "rss", "NFL", "transaction", p({ headline: "Packers place LB on reserve/retired list" }), 1, IN);
+    ins.run("r_notes", "rss_x", "rss", "NFL", "transaction", p({ headline: "Roster moves", notes: "NFL suspended CB two games" }), 1, IN);
+    ins.run("r_ir", "espn", "api", "NFL", "injury_update", p({ designation: "IR", notes: "Placed on IR (knee)." }), 1, IN);
+    w.close();
+    const db = new Database(file, { readonly: true, fileMustExist: true });
+    const r = runCensus(db, { days: 30, now: NOW });
+    db.close();
+
+    expect(r.nfl_raw_events_with_any_trigger).toBe(1);
+    expect(r.headline_exclusions).toEqual({ newsletter_mailbag: 1, question_headline: 1 });
+    expect(r.triggers.season_ending_injury.blocked).toEqual({ newsletter_mailbag: 1 });
+    expect(r.triggers.trade.blocked).toEqual({ question_headline: 1 });
+    expect(r.triggers.retirement.blocked).toEqual({ rejection: 1 });
+    expect(r.triggers.suspension.detected).toBe(0);
+    expect(r.triggers.season_ending_injury.events).toEqual([{
+      received_at: IN, raw_event_id: "r_ir", source_id: "espn", source_type: "api",
+      evidence: "structured_field", pattern: "espn_nfl_ir", text: "Placed on IR (knee).",
+      situation_id: null, publicly_confirmed: false,
+    }]);
+  });
+
   it("args and path", () => {
     expect(parseArgs([])).toEqual({ days: 30 });
     expect(parseArgs(["--days", "7"])).toEqual({ days: 7 });

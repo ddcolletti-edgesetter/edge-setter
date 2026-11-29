@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import fs from "fs";
 import path from "path";
-import { classifyTeamStoryTrigger, type TeamStoryTriggerInput } from "../team-story-trigger";
+import { classifyTeamStoryTrigger, explainTeamStoryTrigger, type TeamStoryTriggerInput } from "../team-story-trigger";
 
 /**
  * classifyTeamStoryTrigger: NFL only, measurement only. Word-bounded patterns,
@@ -43,9 +43,44 @@ describe("positive cases, one per trigger", () => {
     expect(m!.pattern).toMatch(/^[a-z_]+$/);
   });
 
-  it("reads notes when the headline has no trigger", () => {
-    const m = classifyTeamStoryTrigger(rss("Roster update", { payload: { headline: "Roster update", notes: "The team has suspended CB John Doe indefinitely." } }));
-    expect(m).toEqual([expect.objectContaining({ trigger: "suspension", field: "payload.notes", pattern: "suspended" })]);
+  it("never reads RSS/X notes: a trigger only in the body is no match", () => {
+    expect(classifyTeamStoryTrigger(rss("Roster update", { payload: { headline: "Roster update", notes: "The team has suspended CB John Doe indefinitely." } }))).toEqual([]);
+    expect(classifyTeamStoryTrigger(rss("x", { payload: { notes: "Jets fire head coach Robert Saleh" } }))).toEqual([]);
+  });
+
+  describe("ESPN api notes (transaction description, no headline)", () => {
+    const EVERO = "Fired defensive coordinator Ejiro Evero after Week 12.";
+    const espnTx = (notes: string): TeamStoryTriggerInput =>
+      ({ league: "NFL", source_id: "espn", source_type: "api", event_type: "transaction", payload: { notes, transaction_type: "Fired" } });
+
+    it("an ESPN api row whose notes read 'Fired defensive coordinator …' is coach_fire from payload.notes", () => {
+      expect(classifyTeamStoryTrigger(espnTx(EVERO))).toEqual([
+        { trigger: "coach_fire", evidence: "text_pattern", field: "payload.notes", pattern: "fire_coach", matched: "Fired defensive coordinator" },
+      ]);
+    });
+
+    it("the same text only in an RSS row's notes is not detected", () => {
+      expect(classifyTeamStoryTrigger(rss("Roster moves", { payload: { headline: "Roster moves", notes: EVERO } }))).toEqual([]);
+      expect(classifyTeamStoryTrigger(rss("x", { payload: { notes: EVERO } }))).toEqual([]);
+    });
+
+    it("the same text from espn but not the api feed is not detected", () => {
+      expect(classifyTeamStoryTrigger({ ...espnTx(EVERO), source_type: "rss" })).toEqual([]);
+    });
+
+    it("reserve/suspended and reserve/retired list exclusions still apply to ESPN notes", () => {
+      expect(explainTeamStoryTrigger(espnTx("Placed WR Rashee Rice on the reserve/suspended list."))).toEqual({
+        matches: [], headline_exclusion: null, rejected: ["suspension"],
+      });
+      expect(explainTeamStoryTrigger(espnTx("Placed LB Jordan Hicks on the reserve/retired list."))).toEqual({
+        matches: [], headline_exclusion: null, rejected: ["retirement"],
+      });
+    });
+
+    it("non-vacuity: the suspension and retirement patterns do fire on ESPN notes without the list wording", () => {
+      expect(triggersOf(espnTx("Rashee Rice suspended six games."))).toEqual(["suspension"]);
+      expect(triggersOf(espnTx("LB Jordan Hicks announced his retirement."))).toEqual(["retirement"]);
+    });
   });
 
   it("one event can carry several triggers", () => {
@@ -120,6 +155,46 @@ describe("known false positives", () => {
     expect(/\bretire[sd]?\b/i.test("Skubal retires the side in order")).toBe(true);
     expect(/\bsuspend(?:ed|s)?\b/i.test("Game suspended due to lightning")).toBe(true);
     expect(/\btrade\b/i.test("Trade deadline: five Bears")).toBe(true);
+  });
+});
+
+describe("census exclusions (second census, 2026-11-28)", () => {
+  const negatives: Array<[string, string]> = [
+    ["reserve/retired list", "Packers place LB on reserve/retired list"],
+    ["reserve / retired list", "Chiefs move OT to Reserve / Retired list"],
+    ["reserve/suspended list", "Browns place DE on reserve/suspended list"],
+    ["question headline", "Does the Eagles' tush push ever work?"],
+    ["question in quotes", "Is it time to bench him for his suspension?\""],
+    ["Late for Work", "Late for Work: Ravens LB done for the season, reports say"],
+    ["mailbag", "Mailbag: Will the Jets fire head coach after the bye"],
+    ["newsletter", "Morning newsletter: Bills traded for a WR"],
+    ["ACL intact", "MRI shows Hurts' ACL intact, no season-ending injury"],
+    ["ACL in tact", "Report: ACL in tact for Bijan, torn ACL fears eased"],
+    ["intact ACL", "Relief in Detroit: intact ACL for Hutchinson, not an ACL tear"],
+  ];
+  it.each(negatives)("%s: %s", (_label, headline) => {
+    expect(classifyTeamStoryTrigger(rss(headline))).toEqual([]);
+  });
+
+  it("explain says which exclusion or rejection removed a headline", () => {
+    expect(explainTeamStoryTrigger(rss("Late for Work: Ravens LB done for the season"))).toEqual({
+      matches: [], headline_exclusion: "newsletter_mailbag", rejected: ["season_ending_injury"],
+    });
+    expect(explainTeamStoryTrigger(rss("Packers place LB on reserve/retired list"))).toEqual({
+      matches: [], headline_exclusion: null, rejected: ["retirement"],
+    });
+    expect(explainTeamStoryTrigger(rss("Plain practice report"))).toEqual({ matches: [], headline_exclusion: null, rejected: [] });
+  });
+
+  it("a headline exclusion does not block structured evidence", () => {
+    expect(triggersOf({ league: "NFL", source_id: "espn", source_type: "api", event_type: "injury_update", payload: { designation: "IR", headline: "Does IR ever work?" } })).toEqual(["season_ending_injury"]);
+  });
+
+  it("the new rejections are load-bearing", () => {
+    expect(triggersOf(rss("Jason Kelce retired after 13 seasons"))).toEqual(["retirement"]);
+    expect(triggersOf(rss("NFL suspends Browns DE two games"))).toEqual(["suspension"]);
+    expect(triggersOf(rss("Ravens LB has torn ACL"))).toEqual(["season_ending_injury"]);
+    expect(triggersOf(rss("Ravens LB out for the season? Not quite"))).toEqual(["season_ending_injury"]);
   });
 });
 

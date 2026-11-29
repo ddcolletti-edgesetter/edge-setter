@@ -12,7 +12,11 @@
  *   3. public confirmation — how many landed in a situation that has a
  *                  situation_public_confirmations row, and how many of those
  *                  rows were written by this very event.
- * Plus up to 3 sample matches per pattern, to eyeball false positives.
+ * Plus up to 3 sample matches per pattern, every tagged event (`events`,
+ * oldest first, for reading the headlines), and what the headline exclusions
+ * and per-trigger rejections removed (`headline_exclusions`, `blocked`).
+ * Text classification reads the headline only, plus notes on ESPN api rows
+ * (ESPN's transaction description; those rows have no headline).
  *
  * It changes nothing. The classifier is measurement-only and the live path
  * does not call it; this script is its only caller.
@@ -36,9 +40,10 @@
 import Database from "better-sqlite3";
 import path from "path";
 import {
-  classifyTeamStoryTrigger,
+  explainTeamStoryTrigger,
   TEAM_STORY_TRIGGERS,
   type TeamStoryTrigger,
+  type TeamStoryTriggerMatch,
 } from "../pipeline/team-story-trigger";
 
 type DB = Database.Database;
@@ -90,6 +95,26 @@ export interface TriggerCensus {
     by_confirmation_source: Tally;
   };
   samples: Record<string, Array<{ raw_event_id: string; source_id: string; field: string; matched: string; headline: string }>>;
+  /** Text matches this trigger lost: by headline exclusion id, or "rejection" for its own rejections. */
+  blocked: Tally;
+  /**
+   * Every tagged event, oldest first, so the headlines can be read. `text` is
+   * the headline, or the notes when there is no headline (ESPN api rows,
+   * whose notes are classified; RSS/X notes are shown but never classified).
+   */
+  events: CensusEventRow[];
+}
+
+export interface CensusEventRow {
+  received_at: string;
+  raw_event_id: string;
+  source_id: string;
+  source_type: string;
+  evidence: string;
+  pattern: string;
+  text: string;
+  situation_id: string | null;
+  publicly_confirmed: boolean;
 }
 
 export interface CensusResult {
@@ -97,6 +122,8 @@ export interface CensusResult {
   nfl_raw_events_in_window: number;
   nfl_raw_events_with_any_trigger: number;
   multi_trigger_events: number;
+  /** NFL events in the window whose headline hit a headline exclusion and would otherwise have matched. */
+  headline_exclusions: Tally;
   situation_tables_present: boolean;
   triggers: Record<TeamStoryTrigger, TriggerCensus>;
 }
@@ -106,7 +133,7 @@ function emptyTrigger(): TriggerCensus {
     detected: 0, by_evidence: {}, by_pattern: {}, by_source_type: {}, by_event_type: {}, unprocessed: 0,
     situation: { with_situation: 0, no_situation: 0, by_situation_type: {}, founded: 0, matched_existing: 0, distinct_situations: 0 },
     public_confirmation: { events_in_confirmed_situation: 0, confirmed_by_this_event: 0, distinct_confirmed_situations: 0, by_confirmation_source: {} },
-    samples: {},
+    samples: {}, blocked: {}, events: [],
   };
 }
 
@@ -118,24 +145,28 @@ export function runCensus(db: DB, opts: { days: number; now?: Date }): CensusRes
   const cutoff = new Date(now.getTime() - opts.days * 86_400_000).toISOString();
 
   // 1. Classify every NFL raw event in the window.
-  const hits = new Map<string, { source_id: string; source_type: string; event_type: string; processed: number; headline: string; matches: ReturnType<typeof classifyTeamStoryTrigger> }>();
+  const hits = new Map<string, { source_id: string; source_type: string; event_type: string; processed: number; received_at: string; headline: string; matches: TeamStoryTriggerMatch[] }>();
+  const triggers = Object.fromEntries(TEAM_STORY_TRIGGERS.map(t => [t, emptyTrigger()])) as Record<TeamStoryTrigger, TriggerCensus>;
+  const headlineExclusions: Tally = {};
   let inWindow = 0;
   let multi = 0;
   const rawRows = db.prepare(`
-    SELECT id, source_id, source_type, event_type, processed, payload
+    SELECT id, source_id, source_type, event_type, processed, received_at, payload
       FROM raw_events
      WHERE league = 'NFL' AND received_at >= ?
-  `).iterate(cutoff) as Iterable<{ id: string; source_id: string; source_type: string; event_type: string; processed: number; payload: string }>;
+  `).iterate(cutoff) as Iterable<{ id: string; source_id: string; source_type: string; event_type: string; processed: number; received_at: string; payload: string }>;
   for (const r of rawRows) {
     inWindow++;
     let payload: unknown = {};
     try { payload = JSON.parse(r.payload ?? "{}"); } catch { /* unparseable payload: classify as empty */ }
-    const matches = classifyTeamStoryTrigger({ league: "NFL", source_id: r.source_id, source_type: r.source_type, event_type: r.event_type, payload });
+    const { matches, headline_exclusion, rejected } = explainTeamStoryTrigger({ league: "NFL", source_id: r.source_id, source_type: r.source_type, event_type: r.event_type, payload });
+    if (headline_exclusion && rejected.length) bump(headlineExclusions, headline_exclusion);
+    for (const t of rejected) bump(triggers[t].blocked, headline_exclusion ?? "rejection");
     if (!matches.length) continue;
     if (matches.length > 1) multi++;
     const p = payload as Record<string, unknown>;
-    const headline = String(p.headline ?? p.notes ?? "").replace(/\s+/g, " ").slice(0, 140);
-    hits.set(r.id, { source_id: r.source_id, source_type: r.source_type, event_type: r.event_type, processed: r.processed, headline, matches });
+    const headline = String(p.headline ?? p.notes ?? "").replace(/\s+/g, " ").slice(0, 160);
+    hits.set(r.id, { source_id: r.source_id, source_type: r.source_type, event_type: r.event_type, processed: r.processed, received_at: r.received_at, headline, matches });
   }
 
   // 2. Which situation each tagged event landed in.
@@ -165,7 +196,6 @@ export function runCensus(db: DB, opts: { days: number; now?: Date }): CensusRes
     }
   }
 
-  const triggers = Object.fromEntries(TEAM_STORY_TRIGGERS.map(t => [t, emptyTrigger()])) as Record<TeamStoryTrigger, TriggerCensus>;
   const situationSets = new Map<TeamStoryTrigger, { all: Set<string>; confirmed: Set<string> }>(
     TEAM_STORY_TRIGGERS.map(t => [t, { all: new Set<string>(), confirmed: new Set<string>() }]),
   );
@@ -184,6 +214,11 @@ export function runCensus(db: DB, opts: { days: number; now?: Date }): CensusRes
       if (!h.processed) c.unprocessed++;
       const samples = (c.samples[m.pattern] ??= []);
       if (samples.length < 3) samples.push({ raw_event_id: rawId, source_id: h.source_id, field: m.field, matched: m.matched, headline: h.headline });
+      c.events.push({
+        received_at: h.received_at, raw_event_id: rawId, source_id: h.source_id, source_type: h.source_type,
+        evidence: m.evidence, pattern: m.pattern, text: h.headline,
+        situation_id: sit?.situation_id ?? null, publicly_confirmed: Boolean(conf),
+      });
 
       if (!sit) { c.situation.no_situation++; continue; }
       c.situation.with_situation++;
@@ -203,6 +238,7 @@ export function runCensus(db: DB, opts: { days: number; now?: Date }): CensusRes
     const sets = situationSets.get(t)!;
     triggers[t].situation.distinct_situations = sets.all.size;
     triggers[t].public_confirmation.distinct_confirmed_situations = sets.confirmed.size;
+    triggers[t].events.sort((a, b) => a.received_at.localeCompare(b.received_at) || a.raw_event_id.localeCompare(b.raw_event_id));
   }
 
   return {
@@ -210,6 +246,7 @@ export function runCensus(db: DB, opts: { days: number; now?: Date }): CensusRes
     nfl_raw_events_in_window: inWindow,
     nfl_raw_events_with_any_trigger: hits.size,
     multi_trigger_events: multi,
+    headline_exclusions: headlineExclusions,
     situation_tables_present: situationTables,
     triggers,
   };
