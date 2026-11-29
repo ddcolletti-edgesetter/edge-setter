@@ -9,7 +9,11 @@
  * new raw_event, and a new piece of evidence for its situation.
  *
  * Here an item is remembered for good, under up to two keys:
- *   g:<sha1(source_id|guid)>  the feed's own <guid>, else its <link>
+ *   g:<sha1(source_id|guid|normalized title)>
+ *                             the feed's own <guid> (else its <link>) plus the
+ *                             headline. A headline change under the same GUID
+ *                             is a new event; a pubDate rewrite with the same
+ *                             headline is not.
  *   h:<legacy dedup_hash>     the old key, so rows ingested before this change
  *                             still count as seen
  * An item is new only when neither key is on record.
@@ -43,11 +47,37 @@ export function ensureRssSeenItemsSchema(db: Database.Database = getPipelineDb()
   `);
 }
 
-/** The item's identity key from its feed GUID (falling back to its link), or null when it has neither. */
-export function rssGuidKey(sourceId: string, guid: string | null | undefined): string | null {
+/** U+0300..U+036F, the combining diacritical marks NFKD splits off. */
+const COMBINING_MARKS = new RegExp(`[${String.fromCharCode(0x300)}-${String.fromCharCode(0x36f)}]`, "g");
+const NAMED_ENTITIES: Record<string, string> = { amp: "&", quot: '"', apos: "'", lt: "<", gt: ">", nbsp: " " };
+
+/**
+ * The headline as the identity key sees it: entities decoded, accents folded
+ * (NFKD, combining marks dropped), lowercase, every run of non-[a-z0-9]
+ * characters collapsed to one space. So a curly-quote swap, an `&amp;` vs
+ * `&`, or a trailing period is the same headline; any change to a word is a
+ * different one.
+ */
+export function normalizeRssTitle(title: string | null | undefined): string {
+  return String(title ?? "")
+    .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16)))
+    .replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(Number(d)))
+    .replace(/&([a-z]+);/gi, (m, n) => NAMED_ENTITIES[n.toLowerCase()] ?? m)
+    .normalize("NFKD")
+    .replace(COMBINING_MARKS, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+/**
+ * The item's identity key: its feed GUID (falling back to its link) plus its
+ * normalized headline, or null when it has neither GUID nor link.
+ */
+export function rssGuidKey(sourceId: string, guid: string | null | undefined, title: string | null | undefined): string | null {
   const id = String(guid ?? "").trim();
   if (!id) return null;
-  return "g:" + createHash("sha1").update(`${sourceId}|${id}`).digest("hex").substring(0, 24);
+  return "g:" + createHash("sha1").update(`${sourceId}|${id}|${normalizeRssTitle(title)}`).digest("hex").substring(0, 24);
 }
 
 export function rssLegacyKey(dedupHash: string): string {

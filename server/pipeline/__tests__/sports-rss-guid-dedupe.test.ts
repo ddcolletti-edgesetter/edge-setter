@@ -154,7 +154,7 @@ describe("boot over a populated raw_events", () => {
     expect(run.created).toBe(0);
     expect(rssRows()).toHaveLength(3);
     // Every item still in the feed now also has its GUID on record.
-    for (const item of feed) expect(seen.hasRssSeenItem(seen.rssGuidKey(SOURCE, item.guid!), db())).toBe(true);
+    for (const item of feed) expect(seen.hasRssSeenItem(seen.rssGuidKey(SOURCE, item.guid!, item.title), db())).toBe(true);
   });
 
   // Control: the scenario above IS the re-ingest. With the legacy seed skipped
@@ -200,6 +200,35 @@ describe("GUID identity", () => {
     await adapter.ingestSportsRSSFeeds(); // recognised by legacy hash; its GUID is recorded now
     feed = [{ ...BRISSETT, pubDate: "Sun, 29 Nov 2026 09:00:00 GMT" }];
     expect((await adapter.ingestSportsRSSFeeds()).created).toBe(0);
+  });
+
+  // Identity is (GUID, normalized headline). Both tests age the legacy hashes
+  // and reboot first, so only the permanent key can decide the outcome.
+  it("same GUID with a changed headline ingests as a new event", async () => {
+    feed = [BRISSETT];
+    await adapter.ingestSportsRSSFeeds();
+    ageLegacyHashes();
+    await boot();
+    feed = [{ ...BRISSETT, title: "Ravens Finalize Trade for Jacoby Brissett, Send Pick to Arizona" }];
+    expect((await adapter.ingestSportsRSSFeeds()).created).toBe(1);
+    expect(rssRows().map((r) => r.rss_guid)).toEqual([BRISSETT.guid, BRISSETT.guid]);
+  });
+
+  it("same GUID, same headline, rewritten pubDate does not ingest", async () => {
+    feed = [BRISSETT];
+    await adapter.ingestSportsRSSFeeds();
+    ageLegacyHashes();
+    await boot();
+    // New day (new legacy hash) and a cosmetic-only headline difference.
+    feed = [{ ...BRISSETT, title: "  RAVENS finalize trade for Jacoby Brissett. ", pubDate: "Sun, 29 Nov 2026 09:00:00 GMT" }];
+    expect((await adapter.ingestSportsRSSFeeds()).created).toBe(0);
+    expect(rssRows()).toHaveLength(1);
+  });
+
+  it("normalizes headlines: entities, quotes, case, punctuation, whitespace", () => {
+    expect(seen.normalizeRssTitle("Ravens&#8217; D &amp; O:  Week 13")).toBe(seen.normalizeRssTitle("ravens' d & o week 13"));
+    expect(seen.normalizeRssTitle("Acuña Jr. returns")).toBe("acuna jr returns");
+    expect(seen.normalizeRssTitle("Ravens sign X")).not.toBe(seen.normalizeRssTitle("Ravens waive X"));
   });
 
   it("a new GUID is a new item, and the GUID is stored on the row", async () => {

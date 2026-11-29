@@ -373,16 +373,18 @@ async function processFeed(
     const combined = `${item.title} ${item.description}`;
     const hash = itemHash(label, item.title, item.pubDate);
     const sourceId = `rss_${label}`;
-    // Permanent identity: the feed's GUID, else its link (see rss-seen-items.ts).
-    const guidKey = rssGuidKey(sourceId, item.guid || item.link);
+    // Permanent identity: the feed's GUID (else its link) plus the normalized
+    // headline (see rss-seen-items.ts). A new headline under the same GUID is a
+    // new event; a pubDate rewrite with the same headline is not.
+    const guidKey = rssGuidKey(sourceId, item.guid || item.link, item.title);
     const legacyKey = rssLegacyKey(hash);
 
     const seenHashes = getSeenHashes();
     const seenByGuid = hasRssSeenItem(guidKey);
     if (seenByGuid || seenHashes.has(hash) || seenPayloadHashes.has(hash) || hasRssSeenItem(legacyKey)) {
       // An item first ingested before this change is on record only by its
-      // legacy hash. Remember its GUID too, so a later pubDate rewrite (which
-      // changes the legacy hash) is still recognised as the same item.
+      // legacy hash. Remember its GUID+headline key too, so a later pubDate
+      // rewrite (which changes the legacy hash) is still recognised as the same item.
       if (guidKey && !seenByGuid) recordRssSeenItem(sourceId, [guidKey]);
       skipped++;
       continue;
