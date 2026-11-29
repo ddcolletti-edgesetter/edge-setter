@@ -15,7 +15,8 @@
  * Plus up to 3 sample matches per pattern, every tagged event (`events`,
  * oldest first, for reading the headlines), and what the headline exclusions
  * and per-trigger rejections removed (`headline_exclusions`, `blocked`).
- * Text classification reads the headline only; notes are never classified.
+ * Text classification reads the headline only, plus notes on ESPN api rows
+ * (ESPN's transaction description; those rows have no headline).
  *
  * It changes nothing. The classifier is measurement-only and the live path
  * does not call it; this script is its only caller.
@@ -98,8 +99,8 @@ export interface TriggerCensus {
   blocked: Tally;
   /**
    * Every tagged event, oldest first, so the headlines can be read. `text` is
-   * the headline; for a structured match with no headline it is the notes,
-   * shown for reading only (notes are never classified).
+   * the headline, or the notes when there is no headline (ESPN api rows,
+   * whose notes are classified; RSS/X notes are shown but never classified).
    */
   events: CensusEventRow[];
 }

@@ -7,9 +7,11 @@
  * structured field from an official feed, or a text pattern in the HEADLINE,
  * and which pattern matched.
  *
- * TEXT IS THE HEADLINE ONLY. payload.notes is not read: on RSS it is the
- * article body, so a match there tags an event by what the body mentions in
- * passing, not by what the event is.
+ * TEXT IS THE HEADLINE, except on ESPN's NFL api feed. RSS/X payload.notes is
+ * not read: it is the article body, so a match there tags an event by what
+ * the body mentions in passing, not by what the event is. ESPN api rows have
+ * no headline and their notes is ESPN's transaction description, so for
+ * source_id "espn" + source_type "api" notes is read too (textFieldsFor).
  *
  * NOTHING IN THE LIVE PATH CALLS THIS. It exists so a read-only census
  * (server/scripts/team-story-trigger-census.ts) can count, per trigger, how
@@ -182,7 +184,17 @@ const RULES: TriggerRules[] = [
   },
 ];
 
-const TEXT_FIELDS = ["headline"] as const;
+type TextField = "headline" | "notes";
+
+/**
+ * The payload fields text patterns read. Headline only, except ESPN's NFL api
+ * feed (espn-nfl-transactions.ts): its rows have no headline, and notes is
+ * ESPN's own one-line transaction description ("Fired defensive coordinator
+ * …"), not an article body. RSS/X notes are bodies and are never read.
+ */
+function textFieldsFor(raw: TeamStoryTriggerInput): readonly TextField[] {
+  return raw.source_id === "espn" && raw.source_type === "api" ? ["headline", "notes"] : ["headline"];
+}
 
 /** Headline shapes that are never an event. Each blocks every text trigger. */
 export const TEAM_STORY_HEADLINE_EXCLUSIONS: ReadonlyArray<{ id: string; re: RegExp }> = [
@@ -243,13 +255,16 @@ export function explainTeamStoryTrigger(raw: TeamStoryTriggerInput): TeamStoryTr
   const exclusion = headline ? TEAM_STORY_HEADLINE_EXCLUSIONS.find(x => x.re.test(headline)) : undefined;
   const rejected: TeamStoryTrigger[] = [];
 
+  const textFields = textFieldsFor(raw);
   for (const rules of RULES) {
     if (byTrigger.has(rules.trigger)) continue;
-    fields: for (const field of TEXT_FIELDS) {
+    fields: for (const field of textFields) {
       const text = payload[field];
       if (typeof text !== "string" || !text.trim()) continue;
+      // Rejections (reserve/retired, reserve/suspended, ...) apply to every
+      // field read, ESPN notes included.
       if (exclusion || rules.rejections.some(r => r.test(text))) {
-        if (rules.patterns.some(p => p.re.test(text))) rejected.push(rules.trigger);
+        if (rules.patterns.some(p => p.re.test(text)) && !rejected.includes(rules.trigger)) rejected.push(rules.trigger);
         continue;
       }
       for (const rule of rules.patterns) {

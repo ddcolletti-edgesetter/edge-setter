@@ -43,9 +43,44 @@ describe("positive cases, one per trigger", () => {
     expect(m!.pattern).toMatch(/^[a-z_]+$/);
   });
 
-  it("never reads notes: a trigger only in the body is no match", () => {
+  it("never reads RSS/X notes: a trigger only in the body is no match", () => {
     expect(classifyTeamStoryTrigger(rss("Roster update", { payload: { headline: "Roster update", notes: "The team has suspended CB John Doe indefinitely." } }))).toEqual([]);
     expect(classifyTeamStoryTrigger(rss("x", { payload: { notes: "Jets fire head coach Robert Saleh" } }))).toEqual([]);
+  });
+
+  describe("ESPN api notes (transaction description, no headline)", () => {
+    const EVERO = "Fired defensive coordinator Ejiro Evero after Week 12.";
+    const espnTx = (notes: string): TeamStoryTriggerInput =>
+      ({ league: "NFL", source_id: "espn", source_type: "api", event_type: "transaction", payload: { notes, transaction_type: "Fired" } });
+
+    it("an ESPN api row whose notes read 'Fired defensive coordinator …' is coach_fire from payload.notes", () => {
+      expect(classifyTeamStoryTrigger(espnTx(EVERO))).toEqual([
+        { trigger: "coach_fire", evidence: "text_pattern", field: "payload.notes", pattern: "fire_coach", matched: "Fired defensive coordinator" },
+      ]);
+    });
+
+    it("the same text only in an RSS row's notes is not detected", () => {
+      expect(classifyTeamStoryTrigger(rss("Roster moves", { payload: { headline: "Roster moves", notes: EVERO } }))).toEqual([]);
+      expect(classifyTeamStoryTrigger(rss("x", { payload: { notes: EVERO } }))).toEqual([]);
+    });
+
+    it("the same text from espn but not the api feed is not detected", () => {
+      expect(classifyTeamStoryTrigger({ ...espnTx(EVERO), source_type: "rss" })).toEqual([]);
+    });
+
+    it("reserve/suspended and reserve/retired list exclusions still apply to ESPN notes", () => {
+      expect(explainTeamStoryTrigger(espnTx("Placed WR Rashee Rice on the reserve/suspended list."))).toEqual({
+        matches: [], headline_exclusion: null, rejected: ["suspension"],
+      });
+      expect(explainTeamStoryTrigger(espnTx("Placed LB Jordan Hicks on the reserve/retired list."))).toEqual({
+        matches: [], headline_exclusion: null, rejected: ["retirement"],
+      });
+    });
+
+    it("non-vacuity: the suspension and retirement patterns do fire on ESPN notes without the list wording", () => {
+      expect(triggersOf(espnTx("Rashee Rice suspended six games."))).toEqual(["suspension"]);
+      expect(triggersOf(espnTx("LB Jordan Hicks announced his retirement."))).toEqual(["retirement"]);
+    });
   });
 
   it("one event can carry several triggers", () => {
