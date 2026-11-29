@@ -23,7 +23,7 @@ import {
 } from "./store";
 import { scoreSignal } from "./scorer";
 import { runConsensus } from "./consensus-engine";
-import { rawEventToNormalizedEvent, confidenceInputFromRawEvent, playerEspnIdFromRaw, playerJerseyFromRaw } from "./situations-adapter";
+import { isKeylessSituationEvent, rawEventToNormalizedEvent, confidenceInputFromRawEvent, playerEspnIdFromRaw, playerJerseyFromRaw } from "./situations-adapter";
 import { evolveCanonicalSituation } from "./situations-engine";
 import { matchConfirmationSource, maybeRecordPublicConfirmation } from "./public-confirmation";
 import { sourceScorerOnOutcome } from "../agents";
@@ -775,37 +775,24 @@ const scoreInputs = buildScoreInputs(league, mutableFields, raw);
   }
 }
 
-function processCanonicalSituationSafe(raw: RawEvent, signal: LiveSignal, validatorAgreement = 0): void {
+/** Exported for tests only; both processor paths above call it. */
+export function processCanonicalSituationSafe(raw: RawEvent, signal: LiveSignal, validatorAgreement = 0): void {
   try {
     const normalized = rawEventToNormalizedEvent(raw, signal);
-    // Confirmation sources (official feeds, tier1 wires) close the verification
-    // loop — drive the lifecycle to "official" instead of generic evidence_added.
-    const confirmationSource = matchConfirmationSource(raw);
-    const evolution = evolveCanonicalSituation({
-      event: normalized,
-      confidence_input: confidenceInputFromRawEvent(raw, signal, validatorAgreement),
-      lifecycle_trigger: confirmationSource ? "official_confirmation" : undefined,
-      player_espn_id: playerEspnIdFromRaw(raw),
-      player_jersey: playerJerseyFromRaw(raw),
-    });
-
-    console.log(
-      `[pubconf:diag] raw=${raw.id.slice(0, 8)}` +
-      ` league=${raw.league}` +
-      ` event_type=${raw.event_type}` +
-      ` matched=${evolution.matched}` +
-      ` situation=${evolution.situation.situation_id.slice(0, 8)}` +
-      ` confirmation_source=${confirmationSource?.name ?? "null"}` +
-      ` confirmation_reason=${confirmationSource?.reason ?? "null"}` +
-      ` source_tier=${(raw.payload as any)?.source_tier ?? "none"}` +
-      ` published_at=${(raw.payload as any)?.published_at ?? "none"}` +
-      ` received_at=${raw.received_at}`
-    );
-
-    // North Star timing advantage: if this situation was detected earlier by
-    // EdgeSetter and this event is its first mainstream pickup, stamp
-    // publicConfirmation + detectionLeadMinutes (insert-once, never overwritten).
-    maybeRecordPublicConfirmation(raw, evolution);
+    // An event with no team and no player has nothing to identify a story by:
+    // its situation id hashes only (league, type, fingerprint), so every such
+    // event of one type lands in one shared bucket ("roster transaction",
+    // "injury injury_update Questionable") that absorbs unrelated teams' news
+    // as evidence and escalates on it. It stays a signal; it does not found
+    // or join a situation. The source rescore below still runs.
+    if (isKeylessSituationEvent(normalized)) {
+      console.log(
+        `[situations] keyless event skipped raw=${raw.id.slice(0, 8)} league=${raw.league}` +
+        ` source=${raw.source_id} type=${normalized.situation_type} fingerprint="${normalized.semantic_fingerprint.slice(0, 60)}"`,
+      );
+    } else {
+      evolveAndConfirmSituation(raw, signal, normalized, validatorAgreement);
+    }
 
     // Non-blocking source rescore after every situation update.
     // When scores accumulate, the scorer will naturally compute higher
@@ -816,5 +803,41 @@ function processCanonicalSituationSafe(raw: RawEvent, signal: LiveSignal, valida
   } catch (err: any) {
     console.error(`[SITUATION_FATAL] raw=${raw.id} league=${raw.league} event_type=${raw.event_type} error=${err.message} stack=${err.stack}`);
   }
+}
+
+function evolveAndConfirmSituation(
+  raw: RawEvent,
+  signal: LiveSignal,
+  normalized: ReturnType<typeof rawEventToNormalizedEvent>,
+  validatorAgreement: number,
+): void {
+  // Confirmation sources (official feeds, tier1 wires) close the verification
+  // loop — drive the lifecycle to "official" instead of generic evidence_added.
+  const confirmationSource = matchConfirmationSource(raw);
+  const evolution = evolveCanonicalSituation({
+    event: normalized,
+    confidence_input: confidenceInputFromRawEvent(raw, signal, validatorAgreement),
+    lifecycle_trigger: confirmationSource ? "official_confirmation" : undefined,
+    player_espn_id: playerEspnIdFromRaw(raw),
+    player_jersey: playerJerseyFromRaw(raw),
+  });
+
+  console.log(
+    `[pubconf:diag] raw=${raw.id.slice(0, 8)}` +
+    ` league=${raw.league}` +
+    ` event_type=${raw.event_type}` +
+    ` matched=${evolution.matched}` +
+    ` situation=${evolution.situation.situation_id.slice(0, 8)}` +
+    ` confirmation_source=${confirmationSource?.name ?? "null"}` +
+    ` confirmation_reason=${confirmationSource?.reason ?? "null"}` +
+    ` source_tier=${(raw.payload as any)?.source_tier ?? "none"}` +
+    ` published_at=${(raw.payload as any)?.published_at ?? "none"}` +
+    ` received_at=${raw.received_at}`
+  );
+
+  // North Star timing advantage: if this situation was detected earlier by
+  // EdgeSetter and this event is its first mainstream pickup, stamp
+  // publicConfirmation + detectionLeadMinutes (insert-once, never overwritten).
+  maybeRecordPublicConfirmation(raw, evolution);
 }
 
