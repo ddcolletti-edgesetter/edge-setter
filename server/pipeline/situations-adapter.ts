@@ -2,6 +2,16 @@ import { computeCanonicalHash } from "./canonical-hash";
 import type { SituationConfidenceInput } from "./situations-confidence";
 import type { NormalizedEvent, SituationSport, SituationType } from "./situations-contract";
 import type { League, LiveSignal, RawEvent } from "./types";
+import { normalizeSituationTokens } from "./situations-hash";
+
+/**
+ * True when an event names no team and no player, after the same token
+ * normalization the situation id hashes. Such an event's id depends only on
+ * (league, type, fingerprint), so every one of them of a type shares a bucket.
+ */
+export function isKeylessSituationEvent(event: Pick<NormalizedEvent, "teams" | "players">): boolean {
+  return normalizeSituationTokens(event.teams).length === 0 && normalizeSituationTokens(event.players).length === 0;
+}
 
 export function rawEventToNormalizedEvent(raw: RawEvent, signal: LiveSignal): NormalizedEvent {
   const payload = raw.payload as Record<string, any>;
