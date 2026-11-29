@@ -15,6 +15,7 @@
 
 import { insertRawEvent, getRawEvents, loadRssSeenHashes, insertRssSeenHash, purgeOldRssSeenHashes, getTeamRoster, getTeamStaff, setPlayerCandidate } from "../store";
 import { matchRosterPlayer } from "../roster-matcher";
+import { ensureRssSeenItemsSeeded, hasRssSeenItem, recordRssSeenItem, rssGuidKey, rssLegacyKey } from "../rss-seen-items";
 import { createHash } from "crypto";
 
 const SPORTS_RSS_FEEDS = [
@@ -274,9 +275,10 @@ function extractTeamFromText(text: string): string | null {
 
 // ─── RSS parsing ──────────────────────────────────────────────────────────────
 
-interface RSSItem { title: string; link: string; description: string; pubDate: string; }
+interface RSSItem { title: string; link: string; description: string; pubDate: string; guid: string; }
 
-function parseRSS(xml: string): RSSItem[] {
+/** Exported for tests. */
+export function parseRSS(xml: string): RSSItem[] {
   const items: RSSItem[] = [];
   const itemRe = /<item>([\s\S]*?)<\/item>/gi;
   let m;
@@ -286,7 +288,8 @@ function parseRSS(xml: string): RSSItem[] {
     const link        = extractField(block, "link");
     const description = extractField(block, "description");
     const pubDate     = extractField(block, "pubDate");
-    if (title) items.push({ title, link, description, pubDate });
+    const guid        = extractField(block, "guid");
+    if (title) items.push({ title, link, description, pubDate, guid });
   }
   return items;
 }
@@ -369,9 +372,23 @@ async function processFeed(
   for (const item of items) {
     const combined = `${item.title} ${item.description}`;
     const hash = itemHash(label, item.title, item.pubDate);
+    const sourceId = `rss_${label}`;
+    // Permanent identity: the feed's GUID (else its link) plus the normalized
+    // headline (see rss-seen-items.ts). A new headline under the same GUID is a
+    // new event; a pubDate rewrite with the same headline is not.
+    const guidKey = rssGuidKey(sourceId, item.guid || item.link, item.title);
+    const legacyKey = rssLegacyKey(hash);
 
     const seenHashes = getSeenHashes();
-    if (seenHashes.has(hash) || seenPayloadHashes.has(hash)) { skipped++; continue; }
+    const seenByGuid = hasRssSeenItem(guidKey);
+    if (seenByGuid || seenHashes.has(hash) || seenPayloadHashes.has(hash) || hasRssSeenItem(legacyKey)) {
+      // An item first ingested before this change is on record only by its
+      // legacy hash. Remember its GUID+headline key too, so a later pubDate
+      // rewrite (which changes the legacy hash) is still recognised as the same item.
+      if (guidKey && !seenByGuid) recordRssSeenItem(sourceId, [guidKey]);
+      skipped++;
+      continue;
+    }
 
     const classified = classifyText(combined, confidenceBonus);
     if (!classified) { skipped++; continue; }
@@ -385,7 +402,7 @@ async function processFeed(
 
     try {
       const raw = insertRawEvent({
-        source_id:   `rss_${label}`,
+        source_id:   sourceId,
         source_type: "rss",
         league,
         game_id:     null,
@@ -407,9 +424,11 @@ async function processFeed(
           sources:       [{ id: `rss_${label}`, name: sourceName, type: "rss" }],
           rss_feed:      label,
           dedup_hash:    hash,
+          rss_guid:      item.guid || null,
         },
       });
       if (candidate) setPlayerCandidate(raw.id, candidate.name, candidate.confidence, candidate.espn_id, candidate.jersey);
+      recordRssSeenItem(sourceId, [guidKey, legacyKey]);
       insertRssSeenHash(hash);
       seenHashes.add(hash);
       created++;
@@ -425,6 +444,8 @@ async function processFeed(
 // ─── Main exports ─────────────────────────────────────────────────────────────
 
 export async function ingestSportsRSSFeeds(): Promise<{ created: number; skipped: number }> {
+  // First poll after boot: seed the permanent dedupe from existing rows (chunked, yields).
+  await ensureRssSeenItemsSeeded();
   const recentEvents = getRawEvents({ processed: false, limit: 1000 });
   const seenPayloadHashes = new Set<string>(
     recentEvents.map(e => (e.payload as any)?.dedup_hash).filter((h): h is string => !!h)
@@ -447,6 +468,8 @@ export async function ingestSportsRSSFeeds(): Promise<{ created: number; skipped
 }
 
 export async function ingestLockedOnFeeds(): Promise<{ created: number; skipped: number }> {
+  // First poll after boot: seed the permanent dedupe from existing rows (chunked, yields).
+  await ensureRssSeenItemsSeeded();
   const recentEvents = getRawEvents({ processed: false, limit: 1000 });
   const seenPayloadHashes = new Set<string>(
     recentEvents.map(e => (e.payload as any)?.dedup_hash).filter((h): h is string => !!h)
