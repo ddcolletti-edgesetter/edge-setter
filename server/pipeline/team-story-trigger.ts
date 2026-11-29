@@ -4,8 +4,12 @@
  * Tags an existing raw event with the Team Story triggers it looks like:
  * coach hire, coach fire, front-office change, trade, season-ending injury,
  * suspension, retirement. Each tag says what evidence produced it: a
- * structured field from an official feed, or a text pattern in the headline or
- * notes, and which pattern matched.
+ * structured field from an official feed, or a text pattern in the HEADLINE,
+ * and which pattern matched.
+ *
+ * TEXT IS THE HEADLINE ONLY. payload.notes is not read: on RSS it is the
+ * article body, so a match there tags an event by what the body mentions in
+ * passing, not by what the event is.
  *
  * NOTHING IN THE LIVE PATH CALLS THIS. It exists so a read-only census
  * (server/scripts/team-story-trigger-census.ts) can count, per trigger, how
@@ -19,9 +23,15 @@
  *
  * PATTERNS. Every pattern is word-bounded. Each trigger also has rejections
  * for its known false positives ("fired up", "retires the side", "sits out",
- * "out for the season opener", "trade deadline", ...). A rejection only
- * blocks the field it matched in, and only for that trigger. Text matching
- * misfires; the census measures that rather than hiding it.
+ * "out for the season opener", "trade deadline", "reserve/retired list",
+ * "ACL intact", ...). A rejection blocks only that trigger.
+ *
+ * HEADLINE EXCLUSIONS block every text trigger for the headline: a question
+ * ("Does … ever work?") is not an event, and a roundup newsletter or mailbag
+ * ("Late for Work") names many stories without being any of them. Structured
+ * fields are unaffected. Text matching misfires; the census measures that
+ * rather than hiding it, and explainTeamStoryTrigger says which exclusion or
+ * rejection removed a headline so the census can count them.
  *
  * KNOWN LIMITS (read before trusting a number):
  *   - ESPN NFL IR is at least four games, not necessarily the season. A
@@ -133,7 +143,10 @@ const RULES: TriggerRules[] = [
       { id: "season_ending", re: /\bseason[-\s]ending\s+(?:\w+\s+){0,2}?(?:injury|surgery|tear)\b/i },
       { id: "torn_acl_achilles", re: /\btorn\s+(?:his\s+)?(?:acl|achilles)\b|\b(?:acl|achilles)\s+tear\b/i },
     ],
-    rejections: [],
+    // "ACL intact" / "ACL in tact" / "intact ACL" is the good-news version.
+    rejections: [
+      /\b(?:acl|achilles)\b[^.!?]{0,30}?\b(?:intact|in\s+tact)\b|\b(?:intact|in\s+tact)\s+(?:acl|achilles)\b/i,
+    ],
   },
   {
     trigger: "suspension",
@@ -144,6 +157,9 @@ const RULES: TriggerRules[] = [
     // "sits out" is never evidence of a suspension, and no pattern reads it.
     // A suspended game or practice (weather) is not a player suspension.
     rejections: [
+      // "reserve/suspended list" is the roster move that records a suspension
+      // already announced; the announcement is the event.
+      /\breserve\s*\/\s*suspended\b/i,
       /\b(?:game|play|practice|match)\s+(?:was\s+|is\s+|has\s+been\s+)?suspended\b/i,
     ],
   },
@@ -155,6 +171,9 @@ const RULES: TriggerRules[] = [
       { id: "retiring", re: /\bretiring\b/i },
     ],
     rejections: [
+      // "placed on the reserve/retired list" is a roster designation, often
+      // for a player who left long ago, not a retirement announcement.
+      /\breserve\s*\/\s*retired\b/i,
       /\bretire[sd]?\s+(?:the\s+side|(?:\d+|the\s+next\s+\d+)\s+(?:straight|consecutive|batters?|hitters?))\b/i,
       // "to retire Tom Brady's No. 12": up to three words (names, possessives) before the number.
       /\bretire[sd]?\s+(?:[\w'’.]+\s+){0,3}?(?:jersey|number|no\.)/i,
@@ -163,7 +182,25 @@ const RULES: TriggerRules[] = [
   },
 ];
 
-const TEXT_FIELDS = ["headline", "notes"] as const;
+const TEXT_FIELDS = ["headline"] as const;
+
+/** Headline shapes that are never an event. Each blocks every text trigger. */
+export const TEAM_STORY_HEADLINE_EXCLUSIONS: ReadonlyArray<{ id: string; re: RegExp }> = [
+  // Ends in a question mark, allowing a closing quote or bracket after it.
+  { id: "question_headline", re: /\?\s*["'”’)\]]*\s*$/ },
+  { id: "newsletter_mailbag", re: /\b(?:late\s+for\s+work|mail\s?bag|mailbox|newsletter)\b/i },
+];
+
+export interface TeamStoryTriggerExplanation {
+  matches: TeamStoryTriggerMatch[];
+  /** The headline exclusion that blocked every text trigger, if one did. */
+  headline_exclusion: string | null;
+  /**
+   * Triggers whose text pattern matched but were blocked: by the headline
+   * exclusion when there is one, else by that trigger's own rejection.
+   */
+  rejected: TeamStoryTrigger[];
+}
 
 function trimMatch(s: string): string {
   const t = s.replace(/\s+/g, " ").trim();
@@ -191,18 +228,30 @@ function structuredMatches(raw: TeamStoryTriggerInput, payload: Record<string, u
  * Non-NFL events return [].
  */
 export function classifyTeamStoryTrigger(raw: TeamStoryTriggerInput): TeamStoryTriggerMatch[] {
-  if (raw.league !== "NFL") return [];
+  return explainTeamStoryTrigger(raw).matches;
+}
+
+/** classifyTeamStoryTrigger plus what the headline exclusions and rejections removed. */
+export function explainTeamStoryTrigger(raw: TeamStoryTriggerInput): TeamStoryTriggerExplanation {
+  if (raw.league !== "NFL") return { matches: [], headline_exclusion: null, rejected: [] };
   const payload = (raw.payload && typeof raw.payload === "object" ? raw.payload : {}) as Record<string, unknown>;
 
   const byTrigger = new Map<TeamStoryTrigger, TeamStoryTriggerMatch>();
   for (const m of structuredMatches(raw, payload)) byTrigger.set(m.trigger, m);
+
+  const headline = typeof payload.headline === "string" ? payload.headline.trim() : "";
+  const exclusion = headline ? TEAM_STORY_HEADLINE_EXCLUSIONS.find(x => x.re.test(headline)) : undefined;
+  const rejected: TeamStoryTrigger[] = [];
 
   for (const rules of RULES) {
     if (byTrigger.has(rules.trigger)) continue;
     fields: for (const field of TEXT_FIELDS) {
       const text = payload[field];
       if (typeof text !== "string" || !text.trim()) continue;
-      if (rules.rejections.some(r => r.test(text))) continue;
+      if (exclusion || rules.rejections.some(r => r.test(text))) {
+        if (rules.patterns.some(p => p.re.test(text))) rejected.push(rules.trigger);
+        continue;
+      }
       for (const rule of rules.patterns) {
         const m = rule.re.exec(text);
         if (m) {
@@ -219,5 +268,9 @@ export function classifyTeamStoryTrigger(raw: TeamStoryTriggerInput): TeamStoryT
     }
   }
 
-  return TEAM_STORY_TRIGGERS.flatMap(t => byTrigger.get(t) ?? []);
+  return {
+    matches: TEAM_STORY_TRIGGERS.flatMap(t => byTrigger.get(t) ?? []),
+    headline_exclusion: exclusion?.id ?? null,
+    rejected,
+  };
 }
