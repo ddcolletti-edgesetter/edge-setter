@@ -206,12 +206,15 @@ describe("the three engine-state uncertainty sentences", () => {
     expect(story.watchNext ?? "").not.toContain(line.slice(0, 24));
   });
 
-  it("falls through to the row's timing stage instead of printing nothing at all", () => {
+  it("omits the tile rather than falling through to the timing stage word", () => {
+    // The stage word is the TIMING pill's to print; under "Watch next" it names
+    // nothing to watch (2026-12-01 NFL board hygiene).
     const story = toSituationStoryCardData(bareRow({
       uncertaintyLabel: THREE[0],
       timingStageLabel: "early signal",
     }));
-    expect(story.watchNext).toBe("early signal");
+    expect(story.watchNext).toBeUndefined();
+    expect(story.timing).toBeTruthy(); // the stage still prints, on the TIMING pill
   });
 
   it("keeps an uncertainty line that is actually about the story", () => {
@@ -260,11 +263,14 @@ describe("verifiedClaimIsBacked", () => {
 });
 
 describe("the timing stage stops claiming verification it does not have", () => {
-  it("says what the one wire said, not that Edge Setter verified it", () => {
+  it("says single report, not that Edge Setter verified it, and does not restate the badge", () => {
     const { row, story } = rowFor(SINGLE_SOURCE_OUT);
     expect(row.lifecycleLabel).toBe("Verified"); // the stage itself is untouched
-    expect(row.timingStageLabel).toBe("Reported out");
-    expect(story.watchNext).not.toMatch(/ES Agents verified/i);
+    // Was "Reported out": the OUT badge restated as a timing word, and the
+    // whole Watch next tile on every single-wire OUT card.
+    expect(row.timingStageLabel).toBe("single report");
+    expect(story.watchNext).toBeUndefined();
+    expect(JSON.stringify(story)).not.toMatch(/Reported out/i);
     expect(story.timing).not.toMatch(/ES Agents verified/i);
     expect(story.relatedItems ?? []).not.toContain("ES Agents verified");
   });

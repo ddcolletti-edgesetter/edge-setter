@@ -78,7 +78,7 @@ export function SituationStoryCard({ story, compact, featured, className, onOpen
         )}
 
         <div className={cn("mt-3 grid min-w-0 gap-2", featured ? "md:grid-cols-2" : "md:grid-cols-3")}>
-          <StoryRead label="What happened" value={story.whatHappened} />
+          {story.whatHappened && <StoryRead label="What happened" value={story.whatHappened} />}
           {story.whyItMatters && <StoryRead label="Why it matters" value={story.whyItMatters} />}
           {story.watchNext && <StoryRead label="Watch next" value={story.watchNext} />}
           {featured && story.edgeSetterKnows && (

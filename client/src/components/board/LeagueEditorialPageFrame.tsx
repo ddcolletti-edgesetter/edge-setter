@@ -195,7 +195,7 @@ export function EditorialLeadStory({ story, quiet, onOpen, onEvidence }: Editori
         )}
 
         <div className="mt-3 grid gap-2 md:grid-cols-3">
-          <StoryPoint label="What happened" value={story.whatHappened} />
+          {story.whatHappened && <StoryPoint label="What happened" value={story.whatHappened} />}
           {story.whyItMatters && <StoryPoint label="Why it matters" value={story.whyItMatters} />}
           {story.watchNext && <StoryPoint label="Watch next" value={story.watchNext} />}
         </div>

@@ -4259,3 +4259,22 @@
   color: var(--es-forming);
   font-weight: 700;
 }
+
+/* Lead story: image beside text only when the LEAD itself is wide enough.
+ *
+ * This used to be the viewport breakpoint lg:grid-cols-[minmax(280px,420px)_1fr].
+ * The viewport is the wrong measure: on a board the lead shares its row with
+ * the 220px signal rail and the page with the shell sidebar, so at a 1040px
+ * window the lead was 548px wide, the image track took its 420px maximum
+ * first, and the headline got 126px — "James Neal III (Undisclosed)" wrapped
+ * over six lines. 760px leaves the text at least 340px beside a full image;
+ * below it the image stacks above the text. */
+.editorial-lead-block {
+  container-type: inline-size;
+}
+
+@container (min-width: 760px) {
+  .editorial-lead-grid {
+    grid-template-columns: minmax(280px, 420px) minmax(0, 1fr);
+  }
+}

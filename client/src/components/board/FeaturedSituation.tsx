@@ -234,7 +234,7 @@ function EditorialLeadBlock({ story, onOpen }: { story: SituationStoryCardData; 
 
   return (
     <article className="editorial-lead-block overflow-hidden rounded-md border border-border bg-card/90 shadow-[0_18px_46px_rgba(0,0,0,0.22)]">
-      <div className="grid min-w-0 lg:grid-cols-[minmax(280px,420px)_minmax(0,1fr)]">
+      <div className="editorial-lead-grid grid min-w-0">
         <SportsStoryVisual
           className="h-full min-h-[260px] rounded-none border-0 lg:min-h-[360px]"
           league={story.league}

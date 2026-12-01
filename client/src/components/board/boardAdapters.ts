@@ -18,7 +18,8 @@ export type SituationStoryCardData = {
   headline: string;
   dek?: string;
   sectionTitle?: string;
-  whatHappened: string;
+  /** Omitted when the story gives nothing specific to say (see storyWhatHappened). */
+  whatHappened?: string;
   whyItMatters?: string;
   /**
    * Source trail / confidence / timing, joined. Undefined when none of the
@@ -1121,22 +1122,18 @@ function fallbackTimingStage(situation: BoardSituation) {
  * What to print for a situation the pipeline marked Verified.
  *
  * Backed by two or more sources, or by an official source: the claim stands.
- * Backed by one wire and a designation: say what the wire said. "Reported out"
- * for an OUT designation we are willing to show at all — the designation goes
- * through badgeableInjuryDesignation first, because a fabricated
- * "Questionable" is exactly the kind of string that must not be promoted into
- * a sentence (see #96/#97) — and otherwise the neutral "single report", which
- * claims nothing.
+ * Backed by one wire: the neutral "single report", which claims nothing.
+ *
+ * An OUT designation used to print "Reported out" here. That restated the OUT
+ * badge beside it as a timing word, and through storyWatchNext filled the
+ * Watch next tile with it; the designation is the badge's to print, behind
+ * badgeableInjuryDesignation.
  */
 function verifiedTimingStage(situation: BoardSituation) {
   const signal = situation.signal as AnyBoardSignal | undefined;
   if (verifiedClaimIsBacked({ sourceCount: situation.sourceCount, officialSource: hasOfficialSource(signal) })) {
     return "ES Agents verified";
   }
-  const designation = normalizeInjuryDesignation(
-    badgeableInjuryDesignation(signal?.injuryDesignation, `${situation.title} ${situation.detail ?? ""}`, signal?.injuryDesignationSource),
-  );
-  if (designation === "OUT") return "Reported out";
   return "single report";
 }
 
@@ -1416,7 +1413,7 @@ function situationDek(row: SituationRowData): string | undefined {
   return undefined;
 }
 
-function relatedWatchItems(row: SituationRowData, lines: { headline: string; whatHappened: string; whyItMatters: string; watchNext: string }) {
+function relatedWatchItems(row: SituationRowData, lines: { headline: string; whatHappened?: string; whyItMatters: string; watchNext: string }) {
   // The headline is not one of them. The lead block prints this list directly
   // under the headline, and its first entry used to be the headline again.
   const items = [
@@ -1444,8 +1441,22 @@ function storyWhatHappened(row: SituationRowData) {
   // for every move, with no field on the row behind it.
   if (row.marketMove) return `${row.marketMove.text}.`;
   const summary = cleanStoryLine(row.subtitle ?? row.marketReaction ?? row.market);
-  if (summary && summary.toLowerCase() !== headline.toLowerCase()) return factualEvent(summary, row);
-  return factualEvent(cleanRawReport(row.title), row);
+  if (summary && summary.toLowerCase() !== headline.toLowerCase()) return specificOrNothing(factualEvent(summary, row));
+  return specificOrNothing(factualEvent(cleanRawReport(row.title), row));
+}
+
+/**
+ * A designation word on its own. ESPN's NFL feed sends the note "out" or
+ * "inactive" when it has nothing else to say, and that note became the whole
+ * "What happened" tile ("What happened: out") right under an OUT badge.
+ */
+const BARE_DESIGNATION = /^\s*(?:out|inactive|questionable|doubtful|probable|day[- ]to[- ]day|ir|injured reserve|active|healthy)\s*\.?\s*$/i;
+
+/** The value, or undefined when it says nothing specific to this story. */
+function specificOrNothing(value?: string): string | undefined {
+  const text = value?.trim();
+  if (!text || BARE_DESIGNATION.test(text)) return undefined;
+  return text;
 }
 
 function storyWhyItMatters(row: SituationRowData): string | undefined {
@@ -1467,18 +1478,18 @@ function storyWhyItMatters(row: SituationRowData): string | undefined {
 }
 
 function storyWatchNext(row: SituationRowData): string | undefined {
-  const SUPPRESSED_TIMING_VALUES = ["public confirmation", "cooling story", "quiet board", "fully priced"];
   // The three engine-state sentences are not a next step. See
   // isGenericUncertaintyLine for what they are and how many rows they cover.
   const uncertainty = isGenericUncertaintyLine(row.uncertaintyLabel) ? undefined : row.uncertaintyLabel;
-  const timingRaw = uncertainty ?? row.timingStageLabel;
-  const timing = timingRaw ? cleanStoryLine(timingRaw) : undefined;
-  if (timing && !SUPPRESSED_TIMING_VALUES.some((v) => timing.toLowerCase().includes(v))) return timing;
-  // Previously fell through to one sentence per league. Those were printed
-  // under a "Watch next" label on every story in that league regardless of
-  // what the story was, which makes them decoration, not a read. When this
-  // situation carries no timing or uncertainty of its own, the tile is omitted.
-  return undefined;
+  const watch = uncertainty ? cleanStoryLine(uncertainty) : undefined;
+  // No timing-stage fallback. timingStageLabel is always one of a fixed set of
+  // stage words ("Early market reaction", "Reported out", "ES Agents verified",
+  // "developing window" ...), and the TIMING pill already prints it. Under a
+  // "Watch next" label it named nothing to watch: on prod (2026-12-01) 19 of
+  // the 25 NFL cards carried one, 17 of them "Early market reaction". Nor the
+  // per-league sentence that preceded it, which was the same on every card.
+  // When the situation has no specific open question, the tile is omitted.
+  return watch || undefined;
 }
 
 const SOURCE_NOISE_PATTERNS = [
@@ -1530,11 +1541,15 @@ function injuryPart(text: string) {
   return injury.toLowerCase();
 }
 
-function factualEvent(value: string, row: SituationRowData) {
+function factualEvent(value: string, row: SituationRowData): string | undefined {
   const clean = tightenSentence(cleanRawReport(value));
   if (clean.length <= 150) return clean;
-  if (row.sportsIdentity?.player) return `${row.sportsIdentity.player} update changed the availability read.`;
-  if (row.matchup) return `${row.matchup} context changed on the board.`;
+  // A long report is printed in full as the deck (editorialDeck reads the same
+  // subtitle). The two sentences that used to stand in for it here —
+  // "<player> update changed the availability read." and "<matchup> context
+  // changed on the board." — were the same words on every long report, so the
+  // tile is omitted instead.
+  if (row.sportsIdentity?.player || row.matchup) return undefined;
   return conciseHeadline(clean, row.league);
 }
 
