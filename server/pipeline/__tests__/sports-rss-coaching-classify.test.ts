@@ -4,7 +4,8 @@ import { classifyText } from "../adapters/sports-rss";
 // Coaching patterns run on the headline only, and need a hire verb near "head
 // coach" or an exit verb near a coaching/GM title. Prod before this: 84 rows /
 // 23 distinct coaching_change, all quotes, mailbags and notebooks.
-const type = (headline: string, description = "") => classifyText(headline, description, 0)?.eventType ?? null;
+const type = (headline: string, description = "") => classifyText("NFL", headline, description, 0)?.eventType ?? null;
+const cfbType = (headline: string, description = "") => classifyText("CFB", headline, description, 0)?.eventType ?? null;
 
 describe("sports-rss coaching classification", () => {
   it("a coach quote about an injury is an injury, even when the description names the head coach", () => {
@@ -86,5 +87,19 @@ describe("sports-rss coaching classification", () => {
 
   it("re-signing ('resign') a player is not a coach resigning", () => {
     expect(type("Chiefs resign punter to one-year deal")).not.toBe("coaching_change");
+  });
+});
+
+// NFL-only fix; other leagues pending census. CFB keeps the legacy patterns on
+// headline + description (firing/hiring season), so these must stay coaching_change.
+describe("sports-rss coaching classification, non-NFL (legacy patterns)", () => {
+  it("CFB firings and hires stay coaching_change", () => {
+    expect(cfbType("Billy Napier out as Florida head coach")).toBe("coaching_change");
+    expect(cfbType("Florida moves on from Billy Napier", "Florida parted with head coach Billy Napier on Sunday.")).toBe("coaching_change");
+    expect(cfbType("Billy Napier ousted at Florida", "The Gators ousted head coach Billy Napier after a 4-5 start.")).toBe("coaching_change");
+    expect(cfbType("Napier relieved of duties at Florida", "Head coach Billy Napier was relieved of his duties.")).toBe("coaching_change");
+    expect(cfbType("Florida head coach Billy Napier let go after loss")).toBe("coaching_change");
+    expect(cfbType("Texas A&M lands Jeff Brohm as head coach")).toBe("coaching_change");
+    expect(cfbType("Auburn hires Jeff Brohm", "Auburn hired Jeff Brohm as its next head coach.")).toBe("coaching_change");
   });
 });

@@ -166,7 +166,12 @@ const LOCKEDON_CFB_FEEDS: { team: string; url: string; label: string }[] = [
 // ─── Signal classification ────────────────────────────────────────────────────
 
 const ELIGIBILITY_PATTERNS = [/\beligib(?:le|ility)\b/i, /\bwaiver\b/i, /\breinstate/i, /\bcleared\s+to\s+play\b/i, /\bgranted\s+eligibility\b/i];
-// Coaching patterns run on the HEADLINE ONLY (see classifyText). They used to be
+// NFL-only fix; other leagues pending census. Every league except NFL (today: CFB,
+// mid firing/hiring season) keeps these exact legacy patterns on headline +
+// description, so "Florida moves on from Billy Napier" with "head coach" in the
+// description is still a coaching_change there.
+const LEGACY_COACHING_PATTERNS = [/\bhired\s+as\b/i, /\bcoaching\s+change\b/i, /\bfired\b/i, /\bhead\s+coach\b/i];
+// NFL: coaching patterns run on the HEADLINE ONLY (see classifyText). They used to be
 // bare /head coach/ and /fired/ over headline+description, and because coaching
 // is checked before injury, any coach quote, mailbag or notebook that mentioned
 // "head coach Dan Campbell" anywhere filed as coaching_change — including
@@ -236,14 +241,19 @@ const TRANSFER_PATTERNS    = [/\btransfer\s+portal\b/i, /\bcommits?\s+to\b/i, /\
 type EventType = "eligibility_ruling" | "coaching_change" | "transaction" | "injury_update" | "lineup_change";
 
 /**
- * Coaching patterns trigger on the headline only, so a description that merely
- * mentions a coach can't win; the description may only corroborate a title for a
- * title-less headline exit ("Raiders fire Pete Carroll"). Every other class runs on headline + description, as before.
+ * NFL: coaching patterns trigger on the headline only, so a description that
+ * merely mentions a coach can't win; the description may only corroborate a title
+ * for a title-less headline exit ("Raiders fire Pete Carroll"). Other leagues use
+ * LEGACY_COACHING_PATTERNS on headline + description (NFL-only fix; other leagues
+ * pending census). Every other class runs on headline + description, as before.
  */
-export function classifyText(headline: string, description: string, tierBonus: number): { eventType: EventType; confidence: number; signalType: string } | null {
+export function classifyText(league: string, headline: string, description: string, tierBonus: number): { eventType: EventType; confidence: number; signalType: string } | null {
   const text = `${headline} ${description}`;
+  const coaching = league === "NFL"
+    ? isCoachingHeadline(headline, description)
+    : LEGACY_COACHING_PATTERNS.some(p => p.test(text));
   if (ELIGIBILITY_PATTERNS.some(p => p.test(text))) return { eventType: "eligibility_ruling", confidence: Math.min(95, 88 + tierBonus), signalType: "eligibility_ruling" };
-  if (isCoachingHeadline(headline, description))    return { eventType: "coaching_change",    confidence: Math.min(95, 82 + tierBonus), signalType: "coaching_change" };
+  if (coaching)                                     return { eventType: "coaching_change",    confidence: Math.min(95, 82 + tierBonus), signalType: "coaching_change" };
   if (INJURY_PATTERNS.some(p => p.test(text)))      return { eventType: "injury_update",      confidence: Math.min(92, 74 + tierBonus), signalType: "injury_update" };
   if (LINEUP_PATTERNS.some(p => p.test(text)))      return { eventType: "lineup_change",      confidence: Math.min(90, 70 + tierBonus), signalType: "lineup_change" };
   if (TRANSACTION_PATTERNS.some(p => p.test(text))) return { eventType: "transaction",        confidence: Math.min(90, 72 + tierBonus), signalType: "transaction" };
@@ -457,7 +467,7 @@ async function processFeed(
       continue;
     }
 
-    const classified = classifyText(item.title, item.description, confidenceBonus);
+    const classified = classifyText(league, item.title, item.description, confidenceBonus);
     if (!classified) { skipped++; continue; }
 
     const player = extractPlayer(item.title);
