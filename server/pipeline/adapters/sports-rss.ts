@@ -206,10 +206,12 @@ const NAMED_EXIT = [
   new RegExp(String.raw`\b(?:[Ff]ire[sd]?|[Pp]art(?:s|ed)?\s+ways\s+with)\s+${NAME}`),
   new RegExp(String.raw`${NAME}\s+(?:steps|stepped)\s+down\b`),
 ];
-const GAP = String.raw`(?:[\w.'’-]+[,\s]+){0,3}?`;
+// Title-first: directly adjacent, no words between ("head coach Pete Carroll").
+// Name-first: comma-bound, at most "the" plus 2 words before the title ("Pete
+// Carroll, the Raiders' head coach"); "Aaron Rodgers, who played for coach X" fails.
 function descriptionTiesTitle(name: string, description: string): boolean {
   const n = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+");
-  return new RegExp(String.raw`\b${COACH_TITLE}[,\s]+${GAP}${n}\b|\b${n}[,\s]+${GAP}${COACH_TITLE}\b`, "i").test(description);
+  return new RegExp(String.raw`\b${COACH_TITLE}\s+${n}\b|\b${n},\s+(?:the\s+)?(?:[\w.'’-]+\s+){0,2}${COACH_TITLE}\b`, "i").test(description);
 }
 // Never a coaching change: pep talk, criticism, and mailbag/notebook/newsletter or
 // question headlines (speculation about a change, not a change).

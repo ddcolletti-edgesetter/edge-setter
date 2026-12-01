@@ -72,6 +72,10 @@ describe("sports-rss coaching classification", () => {
     expect(type("Rams part ways with Cooper Kupp", coachElsewhere)).not.toBe("coaching_change");
     expect(type("Ravens parted ways with Odell Beckham", coachElsewhere)).not.toBe("coaching_change");
     expect(type("Rams part ways with Cooper Kupp", "The Rams released wide receiver Cooper Kupp on Wednesday.")).not.toBe("coaching_change");
+    // The name appears, and so does a coach, but they aren't tied: title not adjacent, or 3+ words away.
+    expect(type("Rams part ways with Cooper Kupp", "Head coach Sean McVay said Cooper Kupp was a tremendous player.")).not.toBe("coaching_change");
+    expect(type("Burrow fires Chase a 40-yard strike", "Bengals coach Zac Taylor praised Chase after the game.")).not.toBe("coaching_change");
+    expect(type("Jets part ways with Aaron Rodgers", "Aaron Rodgers, who played for coach Robert Saleh, was released.")).not.toBe("coaching_change");
     expect(type("Raiders fire Pete Carroll", "Las Vegas let go of head coach Pete Carroll.")).toBe("coaching_change");
     expect(type("Raiders fire Pete Carroll", "Pete Carroll, the Raiders' head coach, was let go Monday.")).toBe("coaching_change");
   });
