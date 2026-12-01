@@ -15,7 +15,6 @@ import { seedSignals } from "./seed-signals";
 import { getStripe, STRIPE_PRO_PRICE_ID, STRIPE_WEBHOOK_SECRET } from "./stripe";
 import { sendWaitlistConfirmation, sendProWelcome, sendBillingRetryEmail } from "./email";
 import express from "express";
-import { syncToSupabase } from "./supabase-sync";
 import { isProUser } from "@shared/pro-utils";
 import {
   getPipelineDb, archiveOldLiveSignals, applyReadTimeUrgency,
@@ -338,20 +337,6 @@ export function registerRoutes(httpServer: Server, app: Express) {
   } else {
     console.log("[seed] SEED_ON_BOOT not set — skipping demo + signal seed on boot");
   }
-
-  // Hydrate SQLite from Supabase on startup (non-blocking)
-  // This ensures sandbox restarts pick up any signals/notes created via Supabase dashboard
-  import("./supabase-sync").then(async ({ pullSignalsFromSupabase, pullSourceNotesFromSupabase }) => {
-    const remoteSignals = await pullSignalsFromSupabase();
-    for (const s of remoteSignals) {
-      try { storage.createSignal(s); } catch (_) {}
-    }
-    const remoteNotes = await pullSourceNotesFromSupabase();
-    for (const n of remoteNotes) {
-      try { storage.createSourceNote(n); } catch (_) {}
-    }
-    if (remoteSignals.length > 0) console.log(`[supabase] hydrated ${remoteSignals.length} signals from Supabase`);
-  }).catch(() => {});
 
   // Auto-seed owner as pro on first boot if no active pro users exist.
   // Runs after a short delay to let DB hydration complete.
