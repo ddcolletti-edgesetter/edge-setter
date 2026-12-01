@@ -139,9 +139,10 @@ describe("story card: Consensus forming needs two real sources", () => {
     // developing → "Signals aligning", whatever the source count
     expect(renderBar(canonicalSituationToBoardSituation(canonical({ lifecycleState: "developing" }))).label).toBe("Signals aligning");
     cleanup();
-    // confirmed with sourceCount 2 still prints Verified: the verified gate reads sourceCount, not this field
+    // confirmed with sourceCount 2 fills the last stage, which prints the report
+    // count, never "Verified" (nothing on the card names a check)
     const verified = renderBar(canonicalSituationToBoardSituation(canonical({ lifecycleState: "confirmed" })));
-    expect(verified.label).toBe("Verified");
+    expect(verified.label).toBe("2 reports");
     expect(verified.filled).toBe(4);
   });
 });

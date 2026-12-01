@@ -340,6 +340,7 @@ export function toSituationRowData(situation: BoardSituation): SituationRowData 
     // SituationRow, which drops the designation in practice.
     injuryDesignation: signal?.injuryDesignation ?? undefined,
     injuryDesignationSource: signal?.injuryDesignationSource ?? undefined,
+    recapOfFinishedGame: situation.recapOfFinishedGame || undefined,
     actionLabel: situation.kind === "signal" ? "Open story" : undefined,
     lifecycleLabel: situation.lifecycleStage,
     lifecycleState: lifecycleStateForLabel(situation.lifecycleStage),
@@ -393,6 +394,7 @@ function uniqueTags(values: ReadonlyArray<string | null | undefined>): string[] 
 // the board. Re-exported here for existing callers.
 export { badgeableInjuryDesignation, normalizeInjuryDesignation } from "@/lib/injuryDesignation";
 import { badgeableInjuryDesignation, normalizeInjuryDesignation } from "@/lib/injuryDesignation";
+import { isInGameInjuryRecap } from "@/lib/boardStoryGame";
 
 const normalizeTeamToken = (value?: string | null): string => {
   const raw = String(value ?? "").trim();
@@ -1094,6 +1096,11 @@ function fallbackSourceStage(situation: BoardSituation) {
 }
 
 function fallbackConfidenceStage(situation: BoardSituation) {
+  // "strong pattern match" needs a second report to have matched anything
+  // against. With one, a high signal confidence is the pipeline's prior for
+  // that one wire, and publicConfidenceLabel already caps the same row to
+  // "Still forming" a few pixels away; this says the same thing.
+  if (situation.confidence >= 80 && (situation.sourceCount ?? 0) <= 1) return "forming";
   if (situation.confidence >= 80) return "strong pattern match";
   if (situation.confidence >= 60) return "building";
   return "forming";
@@ -1119,10 +1126,16 @@ function fallbackTimingStage(situation: BoardSituation) {
 }
 
 /**
- * What to print for a situation the pipeline marked Verified.
+ * What to print for a situation the pipeline marked Verified: how many reports
+ * it has, and no verification word.
  *
- * Backed by two or more sources, or by an official source: the claim stands.
- * Backed by one wire: the neutral "single report", which claims nothing.
+ * "Verified" / "ES Agents verified" says someone checked a claim. No field the
+ * card carries names what was checked or who checked it, and the count behind
+ * the word is not a count of independent sources: a game row sums its matching
+ * signals' counts (CAR @ TB printed "ES Agents verified" off four one-wire
+ * ESPN rows about four different players), and a canonical row's sourceCount
+ * includes the engine's own snapshots. So the stage prints the count it has —
+ * "2 reports", "single report" — which is true whatever the sources are.
  *
  * An OUT designation used to print "Reported out" here. That restated the OUT
  * badge beside it as a timing word, and through storyWatchNext filled the
@@ -1130,11 +1143,8 @@ function fallbackTimingStage(situation: BoardSituation) {
  * badgeableInjuryDesignation.
  */
 function verifiedTimingStage(situation: BoardSituation) {
-  const signal = situation.signal as AnyBoardSignal | undefined;
-  if (verifiedClaimIsBacked({ sourceCount: situation.sourceCount, officialSource: hasOfficialSource(signal) })) {
-    return "ES Agents verified";
-  }
-  return "single report";
+  const count = Math.max(0, situation.sourceCount ?? 0);
+  return count >= 2 ? `${count} reports` : "single report";
 }
 
 /** The source context that decides whether a situation's "Verified" is earned. */
@@ -1245,12 +1255,36 @@ function cleanStoryLine(value?: string) {
 }
 
 function editorialHeadline(row: SituationRowData, matchup?: string) {
+  return withoutScoreFragment(buildEditorialHeadline(row, matchup));
+}
+
+/**
+ * A game score ("38-20", "38–20", "38 - 20") removed, and with it a lone
+ * trailing number a parser cut a score in half to leave ("CAR @ TB 38").
+ * Market numbers survive: they carry a decimal or a sign ("-3.5", "48.5 →
+ * 54.5"), and the lookarounds refuse a digit, sign, point or arrow beside them.
+ */
+function withoutScoreFragment(value: string): string {
+  return value
+    .replace(/(?<![\d.+−-])\b\d{1,3}\s*[-–]\s*\d{1,3}\b(?![\d.])/g, " ")
+    .replace(/(@\s*[A-Z]{2,4})\s+\d{1,3}\b(?![\d.])/g, "$1")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
+
+function buildEditorialHeadline(row: SituationRowData, matchup?: string) {
   // `raw` is only ever printed — it is the final fallthrough below and nothing
   // branches on it — so it is the one place the names version belongs. Every
   // predicate under it keeps reading `row.title`, which stays in tokens.
-  const raw = cleanRawReport(row.titleLabel ?? row.title);
+  //
+  // A game row's title is "<away> @ <home> <score>". The score is never part
+  // of a headline (withoutScoreFragment), and the title is never read for a
+  // player: there is none in it, and the parser's "everything before the first
+  // hyphen" took "CAR @ TB 38" out of "CAR @ TB 38-20".
+  const isGameRow = row.kind === "game";
+  const raw = withoutScoreFragment(cleanRawReport(row.titleLabel ?? row.title));
   const context = `${row.title} ${row.subtitle ?? ""} ${row.market ?? ""}`.toLowerCase();
-  const player = row.sportsIdentity?.player ?? playerFromRawTitle(row.title);
+  const player = row.sportsIdentity?.player ?? (isGameRow ? undefined : playerFromRawTitle(row.title));
   const team = row.sportsIdentity?.team ?? row.sportsIdentity?.awayTeam ?? teamFromRawTitle(row.title);
   const opponent = row.sportsIdentity?.opponent ?? row.sportsIdentity?.homeTeam;
   const injury = injuryPart(context);
@@ -1359,6 +1393,19 @@ function editorialDeck(row: SituationRowData, headline: string): string | undefi
   // directly above a "What happened" tile that had just said "Total 48.5 →
   // 54.5". The move belongs in one place, and `storyWhatHappened` is where it
   // leads, so the deck skips straight to whatever else the row can offer.
+  //
+  // A bare designation word ("out", "inactive") is not a deck, for the same
+  // reason it is not a "What happened" (BARE_DESIGNATION): it is ESPN's note
+  // when it has nothing to say, printed under an OUT badge that already said it.
+  //
+  // Nor is an in-game recap of a game that is now final ("Simon exited the
+  // second quarter of Sunday's contest ..."): it describes that finished game,
+  // and printed as the story's second sentence it reads as today's news. See
+  // withdrawFinishedInGameDesignations, which sets the flag.
+  //
+  // Omitted, not replaced: the next candidates are "market reaction quiet" and
+  // the signal type, which would put filler where the note was.
+  if (!row.marketMove && subtitleIsNotADeck(row)) return undefined;
   const candidates = (row.marketMove ? [] : [row.subtitle, row.marketReaction, row.market])
     .map((v) => cleanStoryLine(v))
     .filter(Boolean) as string[];
@@ -1371,6 +1418,14 @@ function editorialDeck(row: SituationRowData, headline: string): string | undefi
   // designations, snap share..." is the same sentence under every NFL headline
   // on the page. The deck is dropped instead.
   return undefined;
+}
+
+/** The subtitle is a bare designation word, or a recap of a game that is now final. */
+function subtitleIsNotADeck(row: SituationRowData): boolean {
+  const subtitle = cleanStoryLine(row.subtitle);
+  if (!subtitle) return false;
+  if (!specificOrNothing(subtitle)) return true;
+  return Boolean(row.recapOfFinishedGame && isInGameInjuryRecap(subtitle));
 }
 
 function situationDek(row: SituationRowData): string | undefined {
@@ -1419,7 +1474,10 @@ function relatedWatchItems(row: SituationRowData, lines: { headline: string; wha
   const items = [
     lines.watchNext,
     row.sourceProgressLabel ? cleanStoryLine(row.sourceProgressLabel) : undefined,
-    row.timingStageLabel ? (row.timingStageLabel.toLowerCase().includes("public confirmation") ? "ES Agents verified" : cleanStoryLine(row.timingStageLabel)) : undefined,
+    // "public confirmation" used to be rewritten to "ES Agents verified" here.
+    // It is the canonical lifecycle word, not a check anyone named, so it is
+    // printed as itself. See verifiedTimingStage.
+    row.timingStageLabel ? cleanStoryLine(row.timingStageLabel) : undefined,
   ].filter((item): item is string => Boolean(item) && !isSameClaim(item, lines.headline));
   return Array.from(new Set(items.map((item) => tightenSentence(item)))).slice(0, 4);
 }
@@ -1524,9 +1582,16 @@ function conciseHeadline(value: string, league?: string) {
   return `${words.slice(0, 11).join(" ")}`;
 }
 
+/**
+ * The name in "<Player> (<injury>) — <status>". Undefined for anything that
+ * cannot be a name: digits ("CAR @ TB 38", cut from a score) or a matchup
+ * separator.
+ */
 function playerFromRawTitle(value?: string) {
   const match = value?.match(/^([^()—-]{3,60})\s*(?:\(|—|-)/);
-  return match?.[1]?.trim();
+  const name = match?.[1]?.trim();
+  if (!name || /\d|@|\bvs\.?\b/i.test(name)) return undefined;
+  return name;
 }
 
 function teamFromRawTitle(value?: string) {

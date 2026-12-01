@@ -211,8 +211,11 @@ export function publicTimingLabel(value?: string | null, league?: string) {
   // Cooling / priced out / stale
   if (text.includes("cooling") || text.includes("priced") || text.includes("stale signal") || text.includes("no remaining edge"))
     return "Cooling";
-  // ES Agents verified
-  if (raw === "ES Agents verified") return "ES Agents verified";
+  // "ES Agents verified" used to pass through here as the Timing pill. Nothing
+  // on a card names what was verified or by whom, so the word is not printed;
+  // the board's own stage now says "<n> reports" (boardAdapters
+  // verifiedTimingStage). Any other source of the phrase falls to the
+  // "es agents" branch below.
   // Internal pipeline labels that should not reach the UI as-is
   if (
     text.includes("context moving") ||

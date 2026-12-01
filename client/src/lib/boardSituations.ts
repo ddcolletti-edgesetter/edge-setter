@@ -135,6 +135,11 @@ export type BoardSituation = {
   isLive: boolean;
   isActionable: boolean;
   relatedSignalIds: Array<string | number>;
+  /**
+   * Set by withdrawFinishedInGameDesignations: the detail is an in-game injury
+   * recap of a game that is now final, so it is not printed as the deck.
+   */
+  recapOfFinishedGame?: boolean;
   signal?: unknown;
   game?: unknown;
   canonicalSituation?: unknown;

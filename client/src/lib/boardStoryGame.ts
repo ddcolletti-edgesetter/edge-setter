@@ -288,16 +288,42 @@ export function withdrawFinishedInGameDesignations(
     if (!game || !gameStatusText(game).includes("final")) return situation;
     return {
       ...situation,
+      // The recap paragraph describes that finished game, so it is not the
+      // story's deck either. See BoardSituation.recapOfFinishedGame.
+      recapOfFinishedGame: true,
       signal: { ...(situation.signal as object), injuryDesignation: undefined, injuryDesignationSource: undefined },
     } as BoardSituation;
   });
 }
 
 /**
+ * Whether a games-table row is printing a story about a game that is final.
+ *
+ * A game row takes its headline, deck and evidence from the signals that match
+ * its teams (toBoardGameSituation), so once the game is final it is a pre-game
+ * story about a game that is over. On prod (2026-12-01) "CAR @ TB 38-20"
+ * carried SirVocea Dennis's pre-kickoff OUT as "CAR @ TB 38 back injury puts
+ * CAR availability in focus"; the Dennis signal row itself had already been
+ * dropped by the story rule below, and the game row survived only because game
+ * rows were exempt.
+ *
+ * A final game row with no matching signal is left alone: it is the score.
+ * Final only, not "started": a live game row is the board's live card.
+ */
+function isFinalGameRowCarryingStory(situation: BoardSituation, index: StoryGameIndex): boolean {
+  if (situation.kind !== "game") return false;
+  if (!situation.relatedSignalIds.length) return false;
+  const id = situation.gameId != null ? String(situation.gameId) : undefined;
+  const game = (id ? index.byId.get(id) : undefined) ?? (situation.game as StoryGameRow | undefined);
+  const status = game ? gameStatusText(game) : String(situation.statusLabel ?? "").toLowerCase();
+  return status.includes("final");
+}
+
+/**
  * The stories a board should still show: not about a game that is over, and
- * not a note with no subject. Game rows are left alone — they are the slate,
- * already windowed by publicGamesForLeague, and a final score is what a
- * finished fixture's card is for.
+ * not a note with no subject. Game rows are the slate, already windowed by
+ * publicGamesForLeague, and stay unless they are carrying a story about a game
+ * that is final (isFinalGameRowCarryingStory).
  */
 export function dropStoriesNoLongerLive(
   situations: readonly BoardSituation[],
@@ -307,7 +333,7 @@ export function dropStoriesNoLongerLive(
   const now = options.now ?? Date.now();
   const index = indexStoryGames(games);
   return situations.filter((situation) => {
-    if (situation.kind === "game") return true;
+    if (situation.kind === "game") return !isFinalGameRowCarryingStory(situation, index);
     if (situation.kind === "canonical" && isUntitledOperatorNote(situation)) return false;
     const match = resolveStoryGame(situation, index);
     return !match || !storyGameIsOver(match.game, options.kickoffTrusted, now);

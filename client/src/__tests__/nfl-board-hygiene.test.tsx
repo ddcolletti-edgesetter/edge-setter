@@ -127,8 +127,9 @@ describe("1. an in-game recap's OUT stops being a status once that game is final
     const text = document.body.textContent ?? "";
     expect(text).not.toMatch(/\bOUT\b/);
     expect(text).not.toMatch(/Reported out/i);
-    // The recap itself is still on the card, as the deck.
-    expect(text).toContain("Simon exited the second quarter");
+    // The recap describes the finished game, so it is not the deck either.
+    expect(story.dek).toBeUndefined();
+    expect(text).not.toContain("Simon exited the second quarter");
     cleanup();
   });
 

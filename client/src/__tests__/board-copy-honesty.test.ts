@@ -275,14 +275,16 @@ describe("the timing stage stops claiming verification it does not have", () => 
     expect(story.relatedItems ?? []).not.toContain("ES Agents verified");
   });
 
-  it("keeps the claim once a second source agrees", () => {
-    const { row } = rowFor(TWO_SOURCE_OUT);
-    expect(row.timingStageLabel).toBe("ES Agents verified");
+  it("prints the report count, not a verification, once a second source agrees", () => {
+    const { row, story } = rowFor(TWO_SOURCE_OUT);
+    expect(row.timingStageLabel).toBe("2 reports");
+    expect(story.timing).not.toMatch(/verified/i);
+    expect(JSON.stringify(story.relatedItems ?? [])).not.toMatch(/verified/i);
   });
 
-  it("keeps the claim on a lone official source", () => {
+  it("prints 'single report' on a lone official source", () => {
     const { row } = rowFor(OFFICIAL_SOURCE_OUT);
-    expect(row.timingStageLabel).toBe("ES Agents verified");
+    expect(row.timingStageLabel).toBe("single report");
   });
 
   it("stays neutral when the one source attached no showable designation", () => {
@@ -300,7 +302,7 @@ describe("the timing stage stops claiming verification it does not have", () => 
 
   it("applies the same gate to the signal-level timing advantage", () => {
     expect(signalTimingAdvantage(SINGLE_SOURCE_OUT as never)).toBe("single report");
-    expect(signalTimingAdvantage(TWO_SOURCE_OUT as never)).toBe("ES Agents verified");
+    expect(signalTimingAdvantage(TWO_SOURCE_OUT as never)).toBe("2 reports");
   });
 });
 
