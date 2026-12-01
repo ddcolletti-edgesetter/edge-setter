@@ -65,6 +65,17 @@ describe("sports-rss coaching classification", () => {
     expect(type("Raiders lose to Chiefs", "The team fired head coach Pete Carroll on Monday.")).not.toBe("coaching_change");
   });
 
+  it("the description must tie the headline's name to the title; a coach mentioned elsewhere doesn't count", () => {
+    const coachElsewhere = "Head coach Andy Reid said the offense found its rhythm in the second half.";
+    expect(type("Mahomes fires Kelce a touchdown pass", coachElsewhere)).not.toBe("coaching_change");
+    expect(type("Burrow fires Chase a 40-yard strike", coachElsewhere)).not.toBe("coaching_change");
+    expect(type("Rams part ways with Cooper Kupp", coachElsewhere)).not.toBe("coaching_change");
+    expect(type("Ravens parted ways with Odell Beckham", coachElsewhere)).not.toBe("coaching_change");
+    expect(type("Rams part ways with Cooper Kupp", "The Rams released wide receiver Cooper Kupp on Wednesday.")).not.toBe("coaching_change");
+    expect(type("Raiders fire Pete Carroll", "Las Vegas let go of head coach Pete Carroll.")).toBe("coaching_change");
+    expect(type("Raiders fire Pete Carroll", "Pete Carroll, the Raiders' head coach, was let go Monday.")).toBe("coaching_change");
+  });
+
   // Denials and hedges are left to the shared negation filter (a later PR).
   it.todo("\"Bears won't fire head coach Ben Johnson\" is not a coaching change");
   it.todo("\"Jets considering firing head coach\" is not a coaching change");

@@ -196,12 +196,21 @@ const COACHING_PATTERNS = [
 // headline too, so "WR was dismissed after arrest" isn't a coaching change.
 const PASSIVE_DISMISSED = /\b(?:was|were|is|been|gets|got|being)\s+dismissed\s+(?:as|after)\b/i;
 // No title in the headline: "Raiders fire Pete Carroll". The headline must have the
-// exit verb aimed at a capitalized name; the description may only CORROBORATE that
-// a coach/GM is involved — it never triggers on its own.
+// exit verb aimed at a capitalized name, and the description must tie THAT name to a
+// coach/GM title within 3 words ("head coach Pete Carroll", "Pete Carroll, the
+// Raiders' head coach"). A title elsewhere in the description doesn't count, so
+// "Mahomes fires Kelce a touchdown pass" or "Rams part ways with Cooper Kupp" stay
+// out. The description only corroborates; it never triggers on its own.
+const NAME = String.raw`([A-Z][a-z'’.-]+(?:\s+[A-Z][a-z'’.-]+){0,2})`;
 const NAMED_EXIT = [
-  /\b(?:[Ff]ire[sd]?|[Pp]art(?:s|ed)?\s+ways\s+with)\s+[A-Z][a-z'’.-]+/,
-  /\b[A-Z][a-z'’.-]+\s+(?:steps|stepped)\s+down\b/,
+  new RegExp(String.raw`\b(?:[Ff]ire[sd]?|[Pp]art(?:s|ed)?\s+ways\s+with)\s+${NAME}`),
+  new RegExp(String.raw`${NAME}\s+(?:steps|stepped)\s+down\b`),
 ];
+const GAP = String.raw`(?:[\w.'’-]+[,\s]+){0,3}?`;
+function descriptionTiesTitle(name: string, description: string): boolean {
+  const n = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+");
+  return new RegExp(String.raw`\b${COACH_TITLE}[,\s]+${GAP}${n}\b|\b${n}[,\s]+${GAP}${COACH_TITLE}\b`, "i").test(description);
+}
 // Never a coaching change: pep talk, criticism, and mailbag/notebook/newsletter or
 // question headlines (speculation about a change, not a change).
 const COACHING_REJECTIONS = [
@@ -215,7 +224,7 @@ function isCoachingHeadline(headline: string, description: string): boolean {
   if (COACHING_REJECTIONS.some(p => p.test(headline))) return false;
   if (COACHING_PATTERNS.some(p => p.test(headline))) return true;
   if (PASSIVE_DISMISSED.test(headline) && COACH_TITLE_RE.test(headline)) return true;
-  return NAMED_EXIT.some(p => p.test(headline)) && COACH_TITLE_RE.test(description);
+  return NAMED_EXIT.some(p => { const m = p.exec(headline); return !!m && descriptionTiesTitle(m[1], description); });
 }
 const INJURY_PATTERNS     = [/\binjur(?:ed|y)\b/i, /\btorn\s+(?:acl|mcl|achilles)\b/i, /\bout\s+(?:for\s+)?(?:season|year|game)\b/i, /\bdoubtful\b/i, /\bquestionable\b/i, /\bIR\b/, /\bIL-/i];
 const TRANSACTION_PATTERNS = [/\btrad(?:ed|e)\b/i, /\bsign(?:ed|s)\b/i, /\breleased\b/i, /\bwaived\b/i, /\bextension\b/i, /\bdrafted\b/i];
