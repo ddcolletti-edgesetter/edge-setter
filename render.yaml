@@ -18,10 +18,6 @@ services:
         fromGroup: edge-setter-env
       - key: BASE_URL
         fromGroup: edge-setter-env
-      - key: SUPABASE_URL
-        fromGroup: edge-setter-env
-      - key: SUPABASE_ANON_KEY
-        fromGroup: edge-setter-env
       - key: STRIPE_SECRET_KEY
         fromGroup: edge-setter-env
       - key: STRIPE_PRO_PRICE_ID

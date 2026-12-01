@@ -10,7 +10,7 @@ Edge Setter is a fully autonomous sports intelligence platform at **edgesetter.n
 - Codebase: github.com/ddcolletti-edgesetter/edge-setter
 - Deployed on: Render (Starter plan, $7/mo, persistent disk)
 - Database: SQLite/Drizzle ORM (pipeline.db + storage.db)
-- Auth: Supabase
+- Auth: no Supabase (removed Dec 2026; it was only a boot-time data mirror, never auth)
 - Billing: Stripe
 - Email: Resend (**domain now verified as of May 3**)
 - Stack: TypeScript/Node.js backend, React/Tailwind/shadcn frontend
