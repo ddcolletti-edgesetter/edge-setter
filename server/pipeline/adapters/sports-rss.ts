@@ -166,17 +166,94 @@ const LOCKEDON_CFB_FEEDS: { team: string; url: string; label: string }[] = [
 // ─── Signal classification ────────────────────────────────────────────────────
 
 const ELIGIBILITY_PATTERNS = [/\beligib(?:le|ility)\b/i, /\bwaiver\b/i, /\breinstate/i, /\bcleared\s+to\s+play\b/i, /\bgranted\s+eligibility\b/i];
-const COACHING_PATTERNS    = [/\bhired\s+as\b/i, /\bcoaching\s+change\b/i, /\bfired\b/i, /\bhead\s+coach\b/i];
-const INJURY_PATTERNS      = [/\binjur(?:ed|y)\b/i, /\btorn\s+(?:acl|mcl|achilles)\b/i, /\bout\s+(?:for\s+)?(?:season|year|game)\b/i, /\bdoubtful\b/i, /\bquestionable\b/i, /\bIR\b/, /\bIL-/i];
+// NFL-only fix; other leagues pending census. Every league except NFL (today: CFB,
+// mid firing/hiring season) keeps these exact legacy patterns on headline +
+// description, so "Florida moves on from Billy Napier" with "head coach" in the
+// description is still a coaching_change there.
+const LEGACY_COACHING_PATTERNS = [/\bhired\s+as\b/i, /\bcoaching\s+change\b/i, /\bfired\b/i, /\bhead\s+coach\b/i];
+// NFL: coaching patterns run on the HEADLINE ONLY (see classifyText). They used to be
+// bare /head coach/ and /fired/ over headline+description, and because coaching
+// is checked before injury, any coach quote, mailbag or notebook that mentioned
+// "head coach Dan Campbell" anywhere filed as coaching_change — including
+// "Campbell: Hutchinson out for season with knee injury".
+// A coaching change now needs a hire verb near "head coach", or an exit verb near
+// a coaching or GM title. "dismiss" and "resign" have common non-exit senses
+// ("dismisses talk of a rift", "resigned to playing without Rodgers"), so they
+// only count in their exit shapes: "resigns as …", "dismiss head coach X",
+// "was dismissed as/after …".
+const COACH_TITLE = String.raw`(?:(?:interim|acting|assistant|associate)\s+)?(?:head\s+coach|coach(?:ing\s+staff)?|(?:offensive|defensive|special\s+teams)\s+coordinator|coordinator|general\s+manager|GM)`;
+const COACH_TITLE_RE = new RegExp(String.raw`\b${COACH_TITLE}\b`, "i");
+// Exit verbs safe in either order around a title.
+const EXIT_VERB = String.raw`(?:fire[sd]?|firing|part(?:s|ed|ing)?\s+ways\s+with|steps?\s+down|stepped\s+down|stepping\s+down)`;
+const COACHING_PATTERNS = [
+  // "Raiders hire X as head coach", "X named interim head coach", "promoted to head coach"
+  new RegExp(String.raw`\b(?:hire[sd]?|hiring|name[sd]?|naming|appoint(?:s|ed|ing)?|promote[sd]?|promoting)\b(?:\s+[\w.'’-]+){0,5}?\s+(?:to\s+|as\s+)?(?:(?:the|its|their)\s+)?(?:new\s+)?(?:(?:interim|acting)\s+)?head\s+coach\b`, "i"),
+  /\bhired\s+as\b/i,
+  /\bcoaching\s+change\b/i,
+  // "Bears fire head coach X", "Saints part ways with offensive coordinator", "X resigns as head coach"
+  new RegExp(String.raw`\b(?:${EXIT_VERB}|resign(?:s|ed|ing)?\s+as)\b(?:\s+[\w.'’-]+){0,4}?\s+(?:as\s+)?${COACH_TITLE}\b`, "i"),
+  // "Lions dismiss defensive coordinator X": the title is the direct object
+  new RegExp(String.raw`\bdismiss(?:es|ed|ing)?\s+(?:(?:the|its|their)\s+)?${COACH_TITLE}\b`, "i"),
+  // "Head coach X fired after 3-9 start", "GM steps down" (no dismiss/resign here)
+  new RegExp(String.raw`\b${COACH_TITLE}\b[^.!?:]{0,60}?\b${EXIT_VERB}\b`, "i"),
+];
+// Passive dismissal: "Coordinator X was dismissed after …". Needs a title in the
+// headline too, so "WR was dismissed after arrest" isn't a coaching change.
+const PASSIVE_DISMISSED = /\b(?:was|were|is|been|gets|got|being)\s+dismissed\s+(?:as|after)\b/i;
+// No title in the headline: "Raiders fire Pete Carroll". The headline must have the
+// exit verb aimed at a capitalized name, and the description must tie THAT name to a
+// coach/GM title within 3 words ("head coach Pete Carroll", "Pete Carroll, the
+// Raiders' head coach"). A title elsewhere in the description doesn't count, so
+// "Mahomes fires Kelce a touchdown pass" or "Rams part ways with Cooper Kupp" stay
+// out. The description only corroborates; it never triggers on its own.
+const NAME = String.raw`([A-Z][a-z'’.-]+(?:\s+[A-Z][a-z'’.-]+){0,2})`;
+const NAMED_EXIT = [
+  new RegExp(String.raw`\b(?:[Ff]ire[sd]?|[Pp]art(?:s|ed)?\s+ways\s+with)\s+${NAME}`),
+  new RegExp(String.raw`${NAME}\s+(?:steps|stepped)\s+down\b`),
+];
+// Title-first: directly adjacent, no words between ("head coach Pete Carroll").
+// Name-first: comma-bound, at most "the" plus 2 words before the title ("Pete
+// Carroll, the Raiders' head coach"); "Aaron Rodgers, who played for coach X" fails.
+function descriptionTiesTitle(name: string, description: string): boolean {
+  const n = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+");
+  return new RegExp(String.raw`\b${COACH_TITLE}\s+${n}\b|\b${n},\s+(?:the\s+)?(?:[\w.'’-]+\s+){0,2}${COACH_TITLE}\b`, "i").test(description);
+}
+// Never a coaching change: pep talk, criticism, and mailbag/notebook/newsletter or
+// question headlines (speculation about a change, not a change).
+const COACHING_REJECTIONS = [
+  /\bfire[sd]?\s+up\b/i,
+  /\bunder\s+fire\b/i,
+  /\bfire[sd]?\s+back\b/i,
+  /\b(?:mail\s?bag|mailbox|newsletter|notebook)\b/i,
+  /\?\s*["'”’)\]]*\s*$/,
+];
+function isCoachingHeadline(headline: string, description: string): boolean {
+  if (COACHING_REJECTIONS.some(p => p.test(headline))) return false;
+  if (COACHING_PATTERNS.some(p => p.test(headline))) return true;
+  if (PASSIVE_DISMISSED.test(headline) && COACH_TITLE_RE.test(headline)) return true;
+  return NAMED_EXIT.some(p => { const m = p.exec(headline); return !!m && descriptionTiesTitle(m[1], description); });
+}
+const INJURY_PATTERNS     = [/\binjur(?:ed|y)\b/i, /\btorn\s+(?:acl|mcl|achilles)\b/i, /\bout\s+(?:for\s+)?(?:season|year|game)\b/i, /\bdoubtful\b/i, /\bquestionable\b/i, /\bIR\b/, /\bIL-/i];
 const TRANSACTION_PATTERNS = [/\btrad(?:ed|e)\b/i, /\bsign(?:ed|s)\b/i, /\breleased\b/i, /\bwaived\b/i, /\bextension\b/i, /\bdrafted\b/i];
 const LINEUP_PATTERNS      = [/\bstarting\b/i, /\binactive\b/i, /\bscratched\b/i, /\bgame\s+time\s+decision\b/i, /\bGTD\b/i, /\bdepth\s+chart\b/i];
 const TRANSFER_PATTERNS    = [/\btransfer\s+portal\b/i, /\bcommits?\s+to\b/i, /\bdecommit/i];
 
 type EventType = "eligibility_ruling" | "coaching_change" | "transaction" | "injury_update" | "lineup_change";
 
-function classifyText(text: string, tierBonus: number): { eventType: EventType; confidence: number; signalType: string } | null {
+/**
+ * NFL: coaching patterns trigger on the headline only, so a description that
+ * merely mentions a coach can't win; the description may only corroborate a title
+ * for a title-less headline exit ("Raiders fire Pete Carroll"). Other leagues use
+ * LEGACY_COACHING_PATTERNS on headline + description (NFL-only fix; other leagues
+ * pending census). Every other class runs on headline + description, as before.
+ */
+export function classifyText(league: string, headline: string, description: string, tierBonus: number): { eventType: EventType; confidence: number; signalType: string } | null {
+  const text = `${headline} ${description}`;
+  const coaching = league === "NFL"
+    ? isCoachingHeadline(headline, description)
+    : LEGACY_COACHING_PATTERNS.some(p => p.test(text));
   if (ELIGIBILITY_PATTERNS.some(p => p.test(text))) return { eventType: "eligibility_ruling", confidence: Math.min(95, 88 + tierBonus), signalType: "eligibility_ruling" };
-  if (COACHING_PATTERNS.some(p => p.test(text)))    return { eventType: "coaching_change",    confidence: Math.min(95, 82 + tierBonus), signalType: "coaching_change" };
+  if (coaching)                                     return { eventType: "coaching_change",    confidence: Math.min(95, 82 + tierBonus), signalType: "coaching_change" };
   if (INJURY_PATTERNS.some(p => p.test(text)))      return { eventType: "injury_update",      confidence: Math.min(92, 74 + tierBonus), signalType: "injury_update" };
   if (LINEUP_PATTERNS.some(p => p.test(text)))      return { eventType: "lineup_change",      confidence: Math.min(90, 70 + tierBonus), signalType: "lineup_change" };
   if (TRANSACTION_PATTERNS.some(p => p.test(text))) return { eventType: "transaction",        confidence: Math.min(90, 72 + tierBonus), signalType: "transaction" };
@@ -390,7 +467,7 @@ async function processFeed(
       continue;
     }
 
-    const classified = classifyText(combined, confidenceBonus);
+    const classified = classifyText(league, item.title, item.description, confidenceBonus);
     if (!classified) { skipped++; continue; }
 
     const player = extractPlayer(item.title);
