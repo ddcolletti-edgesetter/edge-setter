@@ -43,6 +43,32 @@ describe("sports-rss coaching classification", () => {
     expect(type("Stafford fired a dart to St. Brown")).toBeNull();
   });
 
+  it("non-exit senses of dismiss/resign are not coaching changes", () => {
+    expect(type("Head coach Dan Campbell dismisses talk of rift with Goff")).not.toBe("coaching_change");
+    expect(type("Coach Sirianni dismissed criticism of play-calling")).not.toBe("coaching_change");
+    expect(type("Lions dismiss talk about head coach future")).not.toBe("coaching_change");
+    expect(type("Head coach Mike Tomlin resigns himself to a slow start")).not.toBe("coaching_change");
+    expect(type("Jets coach resigned to playing without Rodgers")).not.toBe("coaching_change");
+  });
+
+  it("exit senses of dismiss/resign are coaching changes", () => {
+    expect(type("Mike Vrabel resigns as head coach")).toBe("coaching_change");
+    expect(type("Lions dismiss defensive coordinator Aaron Glenn")).toBe("coaching_change");
+    expect(type("Offensive coordinator Joe Brady was dismissed after loss")).toBe("coaching_change");
+    expect(type("WR was dismissed after arrest")).not.toBe("coaching_change");
+  });
+
+  it("a title-less headline exit counts only when the description corroborates a coach/GM title", () => {
+    expect(type("Raiders fire Pete Carroll", "The Raiders fired head coach Pete Carroll on Monday after a 3-12 season.")).toBe("coaching_change");
+    expect(type("Raiders fire Pete Carroll", "")).not.toBe("coaching_change");
+    // The description alone never triggers: no exit verb aimed at a name in the headline.
+    expect(type("Raiders lose to Chiefs", "The team fired head coach Pete Carroll on Monday.")).not.toBe("coaching_change");
+  });
+
+  // Denials and hedges are left to the shared negation filter (a later PR).
+  it.todo("\"Bears won't fire head coach Ben Johnson\" is not a coaching change");
+  it.todo("\"Jets considering firing head coach\" is not a coaching change");
+
   it("re-signing ('resign') a player is not a coach resigning", () => {
     expect(type("Chiefs resign punter to one-year deal")).not.toBe("coaching_change");
   });
