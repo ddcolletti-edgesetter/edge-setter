@@ -277,10 +277,12 @@ describe("4. no 'confirmed scratch' claim, and no VERIFIED on a single source", 
     expect(text).not.toContain("Verified");
   });
 
-  it("keeps both on two sources", () => {
+  it("prints the report count, not VERIFIED, on two sources", () => {
+    // Two reports with no source-independence flag and nothing naming what was
+    // verified or by whom: the count, no verification word.
     const text = cardText(2);
-    expect(text).toContain("VERIFIED");
-    expect(text).toContain("Verified");
+    expect(text).not.toMatch(/verified/i);
+    expect(text).toContain("2 reports");
   });
 });
 

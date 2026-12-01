@@ -128,6 +128,8 @@ export interface SituationRowData {
   injuryDesignation?: string;
   /** live_signals.injury_designation_source, carried so the story-card gate can read it. */
   injuryDesignationSource?: string;
+  /** See BoardSituation.recapOfFinishedGame: the subtitle is a recap of a final game, not a deck. */
+  recapOfFinishedGame?: boolean;
   actionLabel?: string;
   lifecycleLabel?: string;
   lifecycleState?: SituationLifecycleState;

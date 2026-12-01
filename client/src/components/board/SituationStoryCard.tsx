@@ -70,7 +70,7 @@ export function SituationStoryCard({ story, compact, featured, className, onOpen
               : <>⚡ EdgeSetter flagged {story.row.detectionLeadTime} before public confirmation</>}
           </div>
         )}
-        <SituationProgressBar state={story.row.lifecycleVisualState} singleSource={isSingleSource(story)} consensusBacked={consensusIsBacked(story)} />
+        <SituationProgressBar state={story.row.lifecycleVisualState} singleSource={isSingleSource(story)} consensusBacked={consensusIsBacked(story)} reportCount={story.sourceCount} />
         {story.dek && !compact && (
           <p className="mt-2 max-w-3xl break-words text-sm font-medium leading-snug text-muted-foreground">
             {story.dek}
@@ -90,9 +90,8 @@ export function SituationStoryCard({ story, compact, featured, className, onOpen
           <ProofPill label="Source trail" value={sourceCountText(story.sourceCount)} />
           <ProofPill label="Timing" value={story.timing ?? story.lifecycle ?? story.row.statusLabel ?? "Developing"} />
           <ProofPill label="Evidence" value={story.evidence ?? evidenceCountText(story.row.evidenceCount)} />
-          {(story.row.escalationState === "verified" || story.row.escalationState === "official") && !isSingleSource(story)
-            ? <ProofPill label="Verified" value="VERIFIED" />
-            : story.row.confidenceJourney
+          {/* No "Verified" pill: see VERIFIED_STAGE. */}
+          {story.row.confidenceJourney
             ? <ProofPill label="Confidence" value={story.row.confidenceJourney} />
             : story.confidence && <ProofPill label="Confidence" value={story.confidence} />}
           {featured && (
@@ -296,13 +295,23 @@ function consensusIsBacked(story: SituationStoryCardData) {
 }
 
 const CONSENSUS_STAGE = PROGRESS_STAGES.indexOf("Consensus forming");
+/**
+ * The last stage never prints "Verified". The word says someone checked a
+ * claim, and nothing on the card names what was checked or by whom; the count
+ * that reaches this stage is not a count of independent sources either (a game
+ * row sums its signals, a canonical row counts the engine's snapshots). The
+ * bar still fills, and the stage prints the report count instead: "2 reports".
+ * One report or none prints nothing, as before.
+ */
+const VERIFIED_STAGE = PROGRESS_STAGES.indexOf("Verified");
 /** The word a demoted card prints instead, under the stage its bar stops at. */
 const DEMOTED_CONSENSUS_LABEL = "Developing";
 
-function SituationProgressBar({ state, singleSource, consensusBacked = true }: {
+function SituationProgressBar({ state, singleSource, consensusBacked = true, reportCount }: {
   state?: string;
   singleSource?: boolean;
   consensusBacked?: boolean;
+  reportCount?: number;
 }) {
   // The bar still fills — how far along its lifecycle a story is stays true —
   // but the last stage's word is withheld when it would claim verification.
@@ -312,8 +321,12 @@ function SituationProgressBar({ state, singleSource, consensusBacked = true }: {
   // stands for consensus, and that last filled segment reads "Developing".
   const demoted = lifecycleStage === CONSENSUS_STAGE && !consensusBacked;
   const active = demoted ? CONSENSUS_STAGE - 1 : lifecycleStage;
-  const labelFor = (label: string) => (demoted ? DEMOTED_CONSENSUS_LABEL : label);
-  const showLabel = (label: string) => !(singleSource && label === "Verified");
+  const labelFor = (label: string) => {
+    if (demoted) return DEMOTED_CONSENSUS_LABEL;
+    if (label === PROGRESS_STAGES[VERIFIED_STAGE]) return `${reportCount ?? 0} reports`;
+    return label;
+  };
+  const showLabel = (label: string) => !(label === PROGRESS_STAGES[VERIFIED_STAGE] && (singleSource || (reportCount ?? 0) < 2));
   return (
     <div data-testid="story-progress" data-filled={active + 1} className="mt-1.5 flex min-w-0 items-center gap-1">
       {PROGRESS_STAGES.map((label, i) => (

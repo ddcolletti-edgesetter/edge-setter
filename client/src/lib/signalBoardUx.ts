@@ -219,11 +219,9 @@ export function signalConfidenceNarrative(signal: BoardSignalLike) {
     sourceCount > 1 ? `${sourceCount} reports aligned` : sourceCount === 1 ? "single-report read" : null,
     officialSourcePresent(signal) ? "official report attached" : null,
     signalHasMovement(signal) ? "market reaction" : null,
-    lifecycle === "Early"
-      ? "early development"
-      : lifecycle === "Confirmed" && verifiedClaimIsBacked({ sourceCount, officialSource: officialSourcePresent(signal) })
-        ? "ES Agents verified"
-        : null,
+    // No "ES Agents verified" driver: the report count above already says what
+    // backs the read, and nothing names a check. See signalTimingAdvantage.
+    lifecycle === "Early" ? "early development" : null,
   ].filter(Boolean);
 
   // "Strong evidence support" claims more than a lone unverified source can back;
@@ -270,10 +268,16 @@ export function signalTimingAdvantage(signal: BoardSignalLike) {
     // Same unbacked-verification gate as the board's timing stage. One wire
     // reporting a designation is a report; "ES Agents verified" says Edge
     // Setter corroborated it. See verifiedClaimIsBacked.
+    //
+    // Two or more reports print the count, not "ES Agents verified": nothing on
+    // the card names what was verified or by whom, and source_count is not a
+    // source-independence flag.
     if (!verifiedClaimIsBacked({ sourceCount: signalSourceCount(signal), officialSource: officialSourcePresent(signal) })) {
       return hasMovement ? "single report; context shifted" : "single report";
     }
-    return hasMovement ? "ES Agents verified — context shifted" : "ES Agents verified";
+    const count = signalSourceCount(signal);
+    const reports = count >= 2 ? `${count} reports` : "single report";
+    return hasMovement ? `${reports}; context shifted` : reports;
   }
   if (lifecycle === "Widely Known") return "widely known; fully priced";
   if (lifecycle === "Stale" || lifecycle === "Expiring") return "stale signal; no remaining edge";
