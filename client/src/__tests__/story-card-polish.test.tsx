@@ -159,11 +159,20 @@ describe("item 4 — a read is omitted rather than filled with boilerplate", () 
     expect(screen.queryByText(/Watch for practice participation/)).not.toBeInTheDocument();
   });
 
-  it("keeps Watch next when the situation has real timing", () => {
-    const built = story({ timingStageLabel: "Final report due Friday afternoon" });
+  it("keeps Watch next when the situation has a specific open question", () => {
+    const built = story({ uncertaintyLabel: "Final report due Friday afternoon" });
     expect(built.watchNext).toContain("Final report");
     render(<SituationStoryCard story={built} />);
     expect(screen.getByText("Watch next")).toBeInTheDocument();
+  });
+
+  it("does not fill Watch next with a timing stage word", () => {
+    // timingStageLabel is a fixed vocabulary ("Early market reaction",
+    // "Reported out", "ES Agents verified" ...) the TIMING pill already prints.
+    for (const stage of ["Early market reaction", "Reported out", "ES Agents verified", "developing window"]) {
+      const built = story({ timingStageLabel: stage });
+      expect(built.watchNext).toBeUndefined();
+    }
   });
 
   it("omits the deck entirely rather than printing a per-league sentence", () => {

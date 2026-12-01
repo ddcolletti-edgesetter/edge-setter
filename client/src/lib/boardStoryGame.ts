@@ -167,6 +167,133 @@ export function isUntitledOperatorNote(situation: BoardSituation): boolean {
 }
 
 /**
+ * A canonical operator note whose title is "<something> operator note" and
+ * whose only fact is a coaching label: "DEN — coaching change",
+ * "Monday Press Conference (SEA) — coaching change", "SEA — coaching hire".
+ *
+ * These are the sports-rss coaching misfiles #140 stopped at the source: a bare
+ * "head coach" anywhere in a team-site post (press conference transcripts, game
+ * previews, notebooks) classified the post as coaching_change, and the engine
+ * bucketed every such post on the team into one note. On prod (2026-12-01) the
+ * NFL feed carried dozens, the worst being DEN at 139 events, all one wire. The
+ * card had no headline beyond its type and no fact beyond the label, so there
+ * is nothing on it a reader can use. Existing rows were not reclassified, so
+ * they are hidden here until the server retires them.
+ *
+ * Narrow on purpose: a note that says anything besides the label (an
+ * eligibility ruling, a named hire) is kept.
+ */
+export function isCoachingLabelOperatorNote(situation: BoardSituation): boolean {
+  if (situation.kind !== "canonical") return false;
+  if (!/^.+\soperator note\s*$/i.test(situation.title ?? "")) return false;
+  // "<TEAM> — coaching change", or "<name> (<TEAM>) — coaching change" where
+  // the name is the one the title already repeats.
+  return /^\s*(?:[^—–()]*?\s)?(?:\(\s*[A-Z]{2,4}\s*\)|[A-Z]{2,4})\s*[—–-]\s*coaching (?:change|hire)\s*$/.test(situation.detail ?? "");
+}
+
+/* ── In-game injury recaps ──────────────────────────────────────────────────
+ *
+ * ESPN's NFL injury feed files an in-game injury the moment the team rules a
+ * player out of THAT game, with a recap for the note ("Simon exited the second
+ * quarter of Sunday's contest ... will not return") and "Out" as the
+ * designation. Once that game is final the designation describes a game that is
+ * over, and printing it as the player's status — an OUT badge, "Reported out" —
+ * says he is out of the next one, which nothing in the report claims.
+ */
+
+/** A noun that ties "exited" / "will not return" to a game in progress. */
+const IN_GAME_NOUN = /\b(?:game|contest|quarter|half)\b/i;
+
+/**
+ * Whether the text reads as an in-game injury recap. Matched per sentence, so a
+ * game noun in one sentence cannot promote an "exited" in another.
+ *
+ * Deliberately narrow. Not matched: "will miss the remainder of the season"
+ * (a real status), "did not return to practice", "exited practice early".
+ */
+export function isInGameInjuryRecap(text?: string | null): boolean {
+  for (const sentence of String(text ?? "").split(/(?<=[.!?])\s+/)) {
+    if (/\b(?:rest|remainder) of (?:[\w']+\s+){0,3}(?:game|contest)\b/i.test(sentence)) return true;
+    if (/\bexited\b/i.test(sentence) && IN_GAME_NOUN.test(sentence)) return true;
+    if (
+      /\b(?:will not|won't|did not|didn't) return\b/i.test(sentence)
+      && !/\breturn to practice\b/i.test(sentence)
+      && (IN_GAME_NOUN.test(sentence) || /\breturn\s*[.!]?\s*$/i.test(sentence))
+    ) return true;
+  }
+  return false;
+}
+
+/**
+ * How long after kickoff a recap of that game can still arrive. ESPN's notes
+ * land hours to a day after the game (on prod: 19h and 25h). Bounded so a
+ * report filed days later, which is about the NEXT game, is never pinned to the
+ * last one.
+ */
+const RECAP_MAX_AFTER_KICKOFF_MS = 72 * 60 * 60 * 1000;
+
+function reportTimeMs(situation: BoardSituation): number {
+  const signal = situation.signal as {
+    isoTimestamp?: string | null;
+    signal_time?: string | null;
+    created_at?: string | null;
+  } | undefined;
+  const raw = signal?.isoTimestamp ?? signal?.signal_time ?? signal?.created_at ?? lastUpdatedIso(situation);
+  const ms = raw ? new Date(raw).getTime() : NaN;
+  return Number.isFinite(ms) ? ms : NaN;
+}
+
+/**
+ * The game an in-game recap is about: the story's team's most recent game in
+ * its own league that kicked off at or before the report, within
+ * RECAP_MAX_AFTER_KICKOFF_MS. Undefined when there is no such game, and a story
+ * we cannot place keeps its designation.
+ */
+export function recapGameFor(situation: BoardSituation, index: StoryGameIndex): StoryGameRow | undefined {
+  const league = leagueKey(situation.league);
+  const team = storyLoneTeam(situation);
+  const reportMs = reportTimeMs(situation);
+  if (!league || SINGLE_TEAM_EXCLUDED_LEAGUES.has(league) || !team || !Number.isFinite(reportMs)) return undefined;
+  const games = index.byTeam.get(teamKey(league, team)) ?? [];
+  let latest: StoryGameRow | undefined;
+  for (const game of games) {
+    const kickoff = gameTimeMs(game);
+    if (kickoff === null || kickoff > reportMs) continue;
+    if (reportMs - kickoff <= RECAP_MAX_AFTER_KICKOFF_MS) latest = game;
+  }
+  return latest;
+}
+
+/**
+ * The situations with every designation that came from an in-game recap of a
+ * now-final game removed from the signal, so no surface — the badge, the
+ * "Verified" timing word, the tags, the drawer — can print it. Everything else
+ * about the story is left as it was: this is a copy fix, not a re-ranking.
+ *
+ * There is no other structured designation on the client to fall back to (the
+ * ESPN item that carried the recap carried the designation), so the card shows
+ * no status. A later injury report for the next game arrives as its own signal.
+ */
+export function withdrawFinishedInGameDesignations(
+  situations: readonly BoardSituation[],
+  games: readonly StoryGameRow[],
+): BoardSituation[] {
+  const index = indexStoryGames(games);
+  return situations.map((situation) => {
+    if (situation.kind !== "signal") return situation;
+    const signal = situation.signal as { injuryDesignation?: string | null; detail?: string | null } | undefined;
+    if (!signal?.injuryDesignation) return situation;
+    if (!isInGameInjuryRecap(`${signal.detail ?? ""} ${situation.detail ?? ""}`)) return situation;
+    const game = recapGameFor(situation, index);
+    if (!game || !gameStatusText(game).includes("final")) return situation;
+    return {
+      ...situation,
+      signal: { ...(situation.signal as object), injuryDesignation: undefined, injuryDesignationSource: undefined },
+    } as BoardSituation;
+  });
+}
+
+/**
  * The stories a board should still show: not about a game that is over, and
  * not a note with no subject. Game rows are left alone — they are the slate,
  * already windowed by publicGamesForLeague, and a final score is what a

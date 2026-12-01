@@ -14,7 +14,7 @@ import { useNFLSignals } from "../hooks/useSignals";
 import { scoreAndRankSignals } from "../lib/signalScorer";
 import { boardFilterFeedback, boardSortFeedback, compareSignals, signalIsActionable, signalLifecycle, type BoardSortMode } from "../lib/signalBoardUx";
 import { buildBoardSituations, withinBoardAge, rankBoardSituations, type BoardGameInput, type BoardSituation } from "../lib/boardSituations";
-import { dropStoriesNoLongerLive } from "../lib/boardStoryGame";
+import { dropStoriesNoLongerLive, isCoachingLabelOperatorNote, withdrawFinishedInGameDesignations } from "../lib/boardStoryGame";
 import { kickoffIsTrustedForLeague } from "../components/board/boardAdapters";
 import { BoardShowMoreCards, useBoardCardCap } from "../components/board/BoardCardCap";
 import { selectFeaturedSituation } from "../lib/leadRanker";
@@ -207,7 +207,15 @@ function NFLBoardInner() {
       allGames,
       { kickoffTrusted: kickoffIsTrustedForLeague("NFL") },
     );
-    return live
+    // Two NFL hygiene passes, both client-only until the server catches up:
+    // coaching-label operator notes have nothing on them to read (see
+    // isCoachingLabelOperatorNote), and an in-game "will not return" recap's
+    // OUT stops being a status once that game is final (see
+    // withdrawFinishedInGameDesignations).
+    return withdrawFinishedInGameDesignations(
+      live.filter((situation) => !isCoachingLabelOperatorNote(situation)),
+      allGames,
+    )
       .filter((situation) => showConfirmed || situation.lane !== "confirmed")
       .filter((situation) => situationMatchesPriority(situation, urgencyFilter));
   }, [activeFilter, allGames, canonicalSituations, liveGames, showConfirmed, urgencyFilter, visibleSignals]);
