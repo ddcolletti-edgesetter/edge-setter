@@ -787,7 +787,7 @@ export function FeaturedEdgeCard({ signal, sport = "NBA" }: FeaturedEdgeProps) {
           </div>
 
           <div style={{ fontFamily: "'Barlow Condensed', sans-serif", fontSize: 12, color: T.textMuted, lineHeight: 1.5, marginBottom: 9 }}>
-            {signal.detail.slice(0, 130)}…
+            {signal.detail}
           </div>
 
           <div style={{ background: "rgba(245,184,65,0.07)", border: "1px solid rgba(245,184,65,0.2)", borderRadius: 2, padding: "7px 10px", marginBottom: 9 }}>

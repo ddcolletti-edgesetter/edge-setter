@@ -41,6 +41,8 @@ export type SignalDetailLike = {
   headline?: string | null;
   title?: string | null;
   detail?: string | null;
+  /** The feed's own text, for classifiers only. Never rendered. */
+  sourceText?: string | null;
   summary?: string | null;
   player?: string | null;
   player_name?: string | null;
@@ -288,11 +290,11 @@ function impactRows(signal: SignalDetailLike) {
 function downstreamImpactInput(signal: SignalDetailLike, movement: LineMovementLike | null | undefined) {
   const movementDetail = movement?.open && movement.current ? `Market reaction: ${movement.open} to ${movement.current}` : movement?.note ?? movement?.direction;
   return {
-    text: [signalTitle(signal), signal.detail, signal.summary, signal.why_it_matters, signal.whyItMatters, signal.lineupStatus, signal.rotationNote, signal.matchupEdge, signal.type, signal.signal_type].filter(Boolean).join(" "),
+    text: [signalTitle(signal), signal.sourceText ?? signal.detail, signal.summary, signal.why_it_matters, signal.whyItMatters, signal.lineupStatus, signal.rotationNote, signal.matchupEdge, signal.type, signal.signal_type].filter(Boolean).join(" "),
     market: movementDetail,
     fantasyRelevance: signal.fantasyRelevance,
     bettingRelevance: signal.bettingRelevance,
-    dfsRelevance: /\bdfs\b/i.test([signal.detail, signal.summary, signal.action_takeaway].filter(Boolean).join(" ")),
+    dfsRelevance: /\bdfs\b/i.test([signal.sourceText ?? signal.detail, signal.summary, signal.action_takeaway].filter(Boolean).join(" ")),
     fantasyDetail: signal.fantasyRelevance === false ? "No direct fantasy impact flagged." : signal.rotationNote ?? signal.lineupStatus,
     bettingDetail: signal.bettingRelevance === false ? "No direct betting impact flagged." : movementDetail,
   };

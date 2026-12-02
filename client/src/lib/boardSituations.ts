@@ -94,7 +94,10 @@ export type BoardSituation = {
    * Same split, and the same reason, as `matchup` / `matchupLabel`.
    */
   titleLabel?: string;
+  /** Built from structured facts (lib/sourceText). Never the feed's prose. */
   detail?: string;
+  /** The feed's own text, for classifiers only. No component renders it. */
+  sourceText?: string;
   gameId?: string | number;
   awayTeam?: string;
   homeTeam?: string;
@@ -150,6 +153,7 @@ export type BoardSignalInput = BoardEscalationInput & {
   id?: string | number;
   headline?: string | null;
   detail?: string | null;
+  sourceText?: string | null;
   player?: string | null;
   team?: string | null;
   opponent?: string | null;
@@ -222,6 +226,7 @@ export function toBoardSignalSituation(signal: BoardSignalInput, league: Sport, 
     escalation,
     title: signal.headline ?? "Untitled signal",
     detail: signal.detail ?? undefined,
+    sourceText: signal.sourceText ?? undefined,
     ...(own ? {
       game: own,
       gameId: own.id,
@@ -375,7 +380,7 @@ export function buildBoardSituations({
 
 function isOpeningLineOnlyBoardSignal(signal: BoardSignalInput) {
   const type = String(signal.type ?? "").toLowerCase();
-  const text = `${signal.headline ?? ""} ${signal.detail ?? ""} ${(signal as { action_takeaway?: string | null }).action_takeaway ?? ""}`;
+  const text = `${signal.headline ?? ""} ${signal.sourceText ?? signal.detail ?? ""} ${(signal as { action_takeaway?: string | null }).action_takeaway ?? ""}`;
   if (type !== "line_move" || !/\bopening line|market baseline|opened at\b/i.test(text)) return false;
   const movement = (signal as { lineMovement?: { open?: string | number | null; current?: string | number | null; note?: string | null } | null }).lineMovement;
   if (!movement) return true;

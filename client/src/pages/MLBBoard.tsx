@@ -415,7 +415,7 @@ function isCleanMlbSituation(situation: BoardSituation) {
   return hasCleanPublicTeamIdentity(situation.team, situation.opponent, situation.awayTeam, situation.homeTeam)
     && hasCleanPublicText(
       situation.title,
-      situation.detail,
+      situation.sourceText ?? situation.detail,
       situation.player,
       situation.statusLabel,
       situation.movementLabel,
@@ -450,7 +450,7 @@ function isRenderableMlbStoryItem(item: {
 function isHighQualityMlbLeadSituation(situation: BoardSituation) {
   if (!isCleanMlbSituation(situation)) return false;
   if (situation.kind === "game" && situation.escalation === "Quiet") return false;
-  const text = `${situation.title} ${situation.detail ?? ""} ${situation.signalType ?? ""} ${situation.movementLabel ?? ""} ${situation.marketReaction ?? ""}`.toLowerCase();
+  const text = `${situation.title} ${situation.sourceText ?? situation.detail ?? ""} ${situation.signalType ?? ""} ${situation.movementLabel ?? ""} ${situation.marketReaction ?? ""}`.toLowerCase();
   const hasTeamSpecificContext = Boolean(situation.player || situation.team || situation.awayTeam || situation.homeTeam);
   const hasSportsDriver = /\b(lineup|scratch|pitcher|starter|bullpen|weather|injury|availability|roster|source|confirmed|late)\b/i.test(text);
   const isMarketOnly = /\b(market|line move|movement|spread|total|odds)\b/i.test(text) && !hasSportsDriver;
@@ -463,7 +463,7 @@ function isLowQualityMlbMarketItem(item: {
 }) {
   const text = [
     item.situation.title,
-    item.situation.detail,
+    item.situation.sourceText ?? item.situation.detail,
     item.situation.signalType,
     item.situation.movementLabel,
     item.situation.marketReaction,

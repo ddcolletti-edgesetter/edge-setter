@@ -281,9 +281,9 @@ export function withdrawFinishedInGameDesignations(
   const index = indexStoryGames(games);
   return situations.map((situation) => {
     if (situation.kind !== "signal") return situation;
-    const signal = situation.signal as { injuryDesignation?: string | null; detail?: string | null } | undefined;
+    const signal = situation.signal as { injuryDesignation?: string | null; detail?: string | null; sourceText?: string | null } | undefined;
     if (!signal?.injuryDesignation) return situation;
-    if (!isInGameInjuryRecap(`${signal.detail ?? ""} ${situation.detail ?? ""}`)) return situation;
+    if (!isInGameInjuryRecap(`${signal.sourceText ?? signal.detail ?? ""} ${situation.sourceText ?? situation.detail ?? ""}`)) return situation;
     const game = recapGameFor(situation, index);
     if (!game || !gameStatusText(game).includes("final")) return situation;
     return {

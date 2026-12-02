@@ -76,6 +76,8 @@ export type AnyBoardSignal = {
   id?: string | number;
   headline?: string | null;
   detail?: string | null;
+  /** The feed's own text, for classifiers only. Never rendered. */
+  sourceText?: string | null;
   why_it_matters?: string | null;
   action_takeaway?: string | null;
   player?: string | null;
@@ -334,7 +336,7 @@ export function toSituationRowData(situation: BoardSituation): SituationRowData 
       // badgeableInjuryDesignation. The raw value is kept rather than the
       // normalized one: this is a plain tag, not the badge, and its casing is
       // not ours to change.
-      badgeableInjuryDesignation(signal?.injuryDesignation, `${situation.title} ${situation.detail ?? ""}`, signal?.injuryDesignationSource)
+      badgeableInjuryDesignation(signal?.injuryDesignation, `${situation.title} ${situation.sourceText ?? situation.detail ?? ""}`, signal?.injuryDesignationSource)
         ? signal?.injuryDesignation
         : undefined,
       signal?.conference,
@@ -1660,7 +1662,7 @@ function cleanPublicMatchupLabel(matchup?: string, team?: string, opponent?: str
 function fanFirstTitle(situation: BoardSituation, canonical?: CanonicalSituation) {
   if (!storyTitleHasValidPlayerName(situation.title)) {
     const team = situation.team ?? situation.awayTeam ?? canonical?.teams?.[0]
-    const context = `${situation.signalType ?? ''} ${situation.detail ?? ''}`.toLowerCase()
+    const context = `${situation.signalType ?? ''} ${situation.sourceText ?? situation.detail ?? ''}`.toLowerCase()
     if (team) {
       if (context.includes('eligibility')) return `${team} eligibility ruling under review`
       if (context.includes('injury') || context.includes('availability')) return `${team} availability update under review`
@@ -1732,7 +1734,7 @@ function fanIdentityLabel(situation: BoardSituation, canonical?: CanonicalSituat
 }
 
 function fanContextLabel(situation: BoardSituation) {
-  const text = `${situation.signalType ?? ""} ${situation.detail ?? ""} ${situation.title}`.toLowerCase();
+  const text = `${situation.signalType ?? ""} ${situation.sourceText ?? situation.detail ?? ""} ${situation.title}`.toLowerCase();
   if (text.includes("injury") || text.includes("questionable") || text.includes("dnp") || text.includes("availability")) return "availability update";
   if (text.includes("lineup") || text.includes("starter") || text.includes("rotation")) return "lineup watch";
   if (text.includes("role") || text.includes("depth")) return "role change";

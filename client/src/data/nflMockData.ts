@@ -50,6 +50,8 @@ export interface NFLSignal {
   gameId?: string;
   headline: string;
   detail: string;
+  /** The feed's own text. Classifiers only: never rendered (see lib/sourceText). */
+  sourceText?: string;
   why_it_matters: string;
   action_takeaway: string;
   verdict: Verdict;

@@ -39,6 +39,8 @@ export interface SignalForImpact {
   opponent?: string;
   confidence?: number;
   detail?: string;
+  /** The feed's own text, for classifiers only. Never rendered. */
+  sourceText?: string;
   lineMovement?: {
     open: string | number;
     current: string | number;
@@ -63,7 +65,7 @@ function injuryImpact(s: SignalForImpact): ComputedImpact {
   // Same display gate as the story card. A missing designation is NOT "Q": it
   // stays missing, and so does a QUESTIONABLE without an official structured
   // source (see @/lib/injuryDesignation).
-  const d      = badgeableInjuryDesignation(s.injuryDesignation, s.detail, s.injuryDesignationSource);
+  const d      = badgeableInjuryDesignation(s.injuryDesignation, s.sourceText ?? s.detail, s.injuryDesignationSource);
   const isOut  = d !== undefined && ["OUT", "DNP", "IL-60", "IL-15", "IL-10"].includes(d);
   const isDoubt = d === "DOUBTFUL";
 
@@ -146,7 +148,7 @@ function lineupImpact(s: SignalForImpact): ComputedImpact {
 }
 
 function weatherImpact(s: SignalForImpact): ComputedImpact {
-  const raw       = s.weather_note ?? s.detail ?? s.lineMovement?.note ?? "";
+  const raw       = s.weather_note ?? s.sourceText ?? s.detail ?? s.lineMovement?.note ?? "";
   const windMatch = String(raw).match(/(\d+)\s*MPH/i);
   const tempMatch = String(raw).match(/(\d+)°F/);
   const windMph   = windMatch ? parseInt(windMatch[1]) : null;
@@ -263,7 +265,7 @@ function schemeImpact(s: SignalForImpact): ComputedImpact {
 }
 
 function transactionImpact(s: SignalForImpact): ComputedImpact {
-  const d    = badgeableInjuryDesignation(s.injuryDesignation, s.detail, s.injuryDesignationSource);
+  const d    = badgeableInjuryDesignation(s.injuryDesignation, s.sourceText ?? s.detail, s.injuryDesignationSource);
   const isIL = d?.includes("IL") ?? false;
 
   const dfs: DFSImpact = {

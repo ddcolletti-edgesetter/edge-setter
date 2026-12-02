@@ -224,8 +224,8 @@ function CFBBoardInner() {
 
   const allStoryItems = situations
     .filter((situation) => {
-      const signal = situation.signal as { headline?: string; detail?: string } | undefined;
-      return !isSourceNoise(signal?.headline) && !isSourceNoise(signal?.detail);
+      const signal = situation.signal as { headline?: string; detail?: string; sourceText?: string } | undefined;
+      return !isSourceNoise(signal?.headline) && !isSourceNoise(signal?.sourceText ?? signal?.detail);
     })
     .map((situation) => {
       const row = toSituationRowData(situation);
