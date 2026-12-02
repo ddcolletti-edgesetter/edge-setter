@@ -29,7 +29,7 @@ import { matchConfirmationSource, maybeRecordPublicConfirmation } from "./public
 import { sourceScorerOnOutcome } from "../agents";
 import { storage } from "../storage";
 import { trackJob, yieldToLoop } from "../event-loop-monitor";
-import type { RawEvent, LiveSignal, League, SignalType, LineMovement, LineMoveMarket } from "./types";
+import { ODDS_FEED_SOURCE_KEY, type RawEvent, type LiveSignal, type League, type SignalType, type LineMovement, type LineMoveMarket } from "./types";
 import {
   formatInjuryDesignationSource,
   isOfficialInjuryDesignationSource,
@@ -500,15 +500,15 @@ function buildScoreInputs(league: League, fields: Partial<LiveSignal>, raw: RawE
 
 /* ─── Evidence merge ────────────────────────────────────────
  * Combines an existing signal's evidence with the incoming event's.
- * Sources are deduped by identity (name, falling back to id) so a
+ * Sources are deduped by identity (see sourceIdentityKey) so a
  * re-poll of the same feed never counts as corroboration; confidence
  * gets +3 per distinct corroborating source beyond the first, capped
  * at 92 (never below the base evaluation itself). raw_event_ids
  * accumulates instead of being overwritten, preserving provenance.
  */
-function mergeSignalEvidence(
+export function mergeSignalEvidence(
   existing: LiveSignal | null,
-  incomingSources: Array<{ id?: string; name: string; type: string }>,
+  incomingSources: Array<{ id?: string; key?: string; name: string; type: string }>,
   rawEventId: string,
   baseConfidence: number,
 ): Pick<LiveSignal, "sources" | "source_count" | "raw_event_ids" | "confidence"> {
@@ -519,8 +519,8 @@ function mergeSignalEvidence(
     // objects — parse them so identity dedup still applies.
     let src = entry;
     if (typeof src === "string") { try { src = JSON.parse(src); } catch { return; } }
-    const s = src as { id?: string; name?: string; type?: string };
-    const key = String(s.name ?? s.id ?? "").trim().toLowerCase();
+    const s = src as { id?: string; key?: string; name?: string; type?: string };
+    const key = sourceIdentityKey(s);
     if (!key || seen.has(key)) return;
     seen.add(key);
     merged.push({ ...s, name: s.name ?? s.id ?? "unknown", type: s.type ?? "unknown" });
@@ -536,6 +536,27 @@ function mergeSignalEvidence(
     Math.min(92, baseConfidence + 3 * Math.max(0, merged.length - 1)),
   );
   return { sources: merged, source_count: merged.length, raw_event_ids, confidence };
+}
+
+/**
+ * What makes two source entries the same source. An explicit `key` wins (the
+ * odds feed sets one, because its display name is whichever bookmaker it
+ * quoted this poll). A `sportsbook` entry without a key is a row the odds
+ * feed wrote before it set one — no other adapter writes that type — so it
+ * gets the same key, and the first poll after deploy does not read FanDuel
+ * (stored) + DraftKings (incoming) as two sources. The raw.source_id fallback
+ * an odds_open event gets ({ id/name: "the_odds_api", type: "api" }) already
+ * keys to the same value by name. Everything else keys on its name, falling
+ * back to id, exactly as before.
+ *
+ * Stored rows heal on their next update: the merge rebuilds the list from the
+ * stored entries through this key, so a row holding FanDuel + DraftKings drops
+ * to one source and its confidence is recomputed from the base without the +3.
+ */
+export function sourceIdentityKey(s: { id?: string; key?: string; name?: string; type?: string }): string {
+  if (s.key) return String(s.key).trim().toLowerCase();
+  if (String(s.type ?? "").toLowerCase() === "sportsbook") return ODDS_FEED_SOURCE_KEY;
+  return String(s.name ?? s.id ?? "").trim().toLowerCase();
 }
 
 /* ─── Main process function ─────────────────────────────── */

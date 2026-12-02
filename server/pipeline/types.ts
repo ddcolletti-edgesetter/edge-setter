@@ -186,9 +186,25 @@ export interface LineMovement {
   direction: "up" | "down" | "flat";
 }
 
+/**
+ * The odds feed's independence key (see SignalSource.key and the-odds-api's
+ * oddsFeedSource). Lives here so the processor can read it without importing
+ * the adapter.
+ */
+export const ODDS_FEED_SOURCE_KEY = "the_odds_api";
+
 export interface SignalSource {
+  /** Display name. For the odds feed this is the bookmaker it quoted. */
   name: string;
   type: string;
+  /**
+   * Independence key: two entries with the same key are one source, whatever
+   * their names. Set by a feed whose display name varies between polls (the
+   * odds feed names whichever bookmaker it picked). Absent → the name is the key.
+   */
+  key?: string;
+  /** The odds feed's bookmaker key ("draftkings"), display metadata only. */
+  bookmaker?: string;
 }
 
 export interface ScoreBreakdown {
