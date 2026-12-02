@@ -8,20 +8,31 @@
  *   - ProFootballTalk (NFL news, injuries, transactions)
  *   - Rotowire (injury reports, lineup news)
  *   - ESPN NFL/CFB RSS
- *   - NFL.com news
- *   - The Athletic (public RSS)
- *   - LockedOn podcast network (team-specific daily updates)
+ *   - NFL team official sites
+ *   - Beat writers (Kansas City Star, Philadelphia Inquirer)
+ *
+ * Removed 2026-12-01 after a probe from Render's IP, no verifiable RSS replacement:
+ *   - nfl_official (feedburner → JS redirect) and nfl_official_news (nfl.com
+ *     homepage): nfl.com publishes no RSS.
+ *   - dmn_cowboys, sfchronicle_49ers: 404 on Render; every other path sits
+ *     behind a JavaScript "Client Challenge" page.
+ *   - buffalo_news_bills: 429 to every non-browser User-Agent tried.
+ * Per-feed health is logged every poll (see sports-rss-health.ts).
  */
 
 import { insertRawEvent, getRawEvents, loadRssSeenHashes, insertRssSeenHash, purgeOldRssSeenHashes, getTeamRoster, getTeamStaff, setPlayerCandidate } from "../store";
 import { matchRosterPlayer } from "../roster-matcher";
 import { ensureRssSeenItemsSeeded, hasRssSeenItem, recordRssSeenItem, rssGuidKey, rssLegacyKey } from "../rss-seen-items";
 import { createHash } from "crypto";
+import { FeedHealthTracker, formatFeedHealthLine, type FeedPollResult } from "./sports-rss-health";
 
 const SPORTS_RSS_FEEDS = [
   // ── NFL ────────────────────────────────────────────────────────────────────
   {
-    url: "https://www.profootballtalk.com/feed/",
+    // profootballtalk.com/feed/ redirects to an HTML section page; the .rss
+    // sibling of the section's own <link rel="alternate"> Atom URL is RSS 2.0
+    // (the Atom one has no <item>s for parseRSS).
+    url: "https://www.nbcsports.com/nfl/profootballtalk.rss",
     label: "profootballtalk",
     league: "NFL" as const,
     sourceName: "Pro Football Talk",
@@ -43,14 +54,6 @@ const SPORTS_RSS_FEEDS = [
     sourceName: "Rotowire CFB",
     tier: "tier2",
     confidenceBonus: 8,
-  },
-  {
-    url: "https://feeds.feedburner.com/nfl/news",
-    label: "nfl_official",
-    league: "NFL" as const,
-    sourceName: "NFL.com",
-    tier: "tier1",
-    confidenceBonus: 12, // Official source
   },
   {
     url: "https://www.espn.com/espn/rss/nfl/news",
@@ -98,7 +101,9 @@ const SPORTS_RSS_FEEDS = [
   { url: "https://www.packers.com/rss/news", label: "packers_official", league: "NFL" as const, sourceName: "Green Bay Packers Official", tier: "tier1", confidenceBonus: 12, team: "GB" },
   // ── NFL Beat Writers ────────────────────────────────────────────────────────
   {
-    url: "https://www.kansascity.com/sports/nfl/rss",
+    // Chiefs section feed, from the <link rel="alternate"> on
+    // kansascity.com/sports/nfl/kansas-city-chiefs/ (old /sports/nfl/rss is 404).
+    url: "https://feeds.mcclatchy.com/kansascity/sections/sports/nfl/kansas-city-chiefs/stories",
     label: "kc_star_nfl",
     league: "NFL" as const,
     sourceName: "Kansas City Star NFL",
@@ -107,48 +112,15 @@ const SPORTS_RSS_FEEDS = [
     team: "KC",
   },
   {
-    url: "https://buffalonews.com/sports/bills/rss",
-    label: "buffalo_news_bills",
-    league: "NFL" as const,
-    sourceName: "Buffalo News Bills",
-    tier: "tier2",
-    confidenceBonus: 7,
-    team: "BUF",
-  },
-  {
-    url: "https://www.dallasnews.com/sports/dallas-cowboys/rss",
-    label: "dmn_cowboys",
-    league: "NFL" as const,
-    sourceName: "Dallas Morning News Cowboys",
-    tier: "tier2",
-    confidenceBonus: 7,
-    team: "DAL",
-  },
-  {
-    url: "https://www.inquirer.com/sports/eagles/rss",
+    // Arc outbound feed; the category is "eagles", not "sports/eagles" (that one
+    // is a valid but permanently empty channel).
+    url: "https://www.inquirer.com/arc/outboundfeeds/rss/category/eagles/?outputType=xml",
     label: "inquirer_eagles",
     league: "NFL" as const,
     sourceName: "Philadelphia Inquirer Eagles",
     tier: "tier2",
     confidenceBonus: 7,
     team: "PHI",
-  },
-  {
-    url: "https://www.sfchronicle.com/sports/49ers/rss",
-    label: "sfchronicle_49ers",
-    league: "NFL" as const,
-    sourceName: "SF Chronicle 49ers",
-    tier: "tier2",
-    confidenceBonus: 7,
-    team: "SF",
-  },
-  {
-    url: "https://www.nfl.com/rss/rsslanding?searchString=news",
-    label: "nfl_official_news",
-    league: "NFL" as const,
-    sourceName: "NFL.com News",
-    tier: "tier1",
-    confidenceBonus: 12,
   },
 ];
 
@@ -401,10 +373,14 @@ function getSeenHashes(): Set<string> {
   return _seenHashes;
 }
 
-async function fetchFeed(url: string, timeoutMs = 8000): Promise<string | null> {
+// Feed health is per process: counters reset on deploy (no DB table by design).
+const feedHealth = new FeedHealthTracker();
+
+/** Status, content-type and body for one poll; status null on fetch error/timeout. Never throws. */
+async function fetchFeed(url: string, timeoutMs = 8000): Promise<Omit<FeedPollResult, "items">> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
     const res = await fetch(url, {
       signal: controller.signal,
       headers: {
@@ -412,13 +388,24 @@ async function fetchFeed(url: string, timeoutMs = 8000): Promise<string | null> 
         "Accept": "application/rss+xml, application/xml, text/xml, */*",
       },
     });
-    clearTimeout(timer);
-    if (!res.ok) { console.warn(`[sports-rss] HTTP ${res.status} for ${url}`); return null; }
-    return await res.text();
+    const contentType = res.headers?.get?.("content-type") ?? null;
+    // Non-2xx bodies are not parsed; the status alone marks the poll failed.
+    const body = res.ok ? await res.text() : null;
+    return { status: res.status, contentType, body };
   } catch (err: any) {
-    if (err.name !== "AbortError") console.warn(`[sports-rss] Fetch error for ${url}: ${err.message}`);
-    return null;
+    const timedOut = err?.name === "AbortError" || err?.name === "TimeoutError";
+    return { status: null, contentType: null, body: null, error: timedOut ? "timeout" : String(err?.message ?? err) };
+  } finally {
+    clearTimeout(timer);
   }
+}
+
+/** One health line per feed per poll; ERROR from the 3rd consecutive failure on. */
+function logFeedHealth(label: string, result: FeedPollResult): void {
+  const verdict = feedHealth.record(label, result);
+  const line = formatFeedHealthLine(label, result, verdict);
+  if (verdict.isError) console.error(line);
+  else console.log(line);
 }
 
 // ─── Process one feed ─────────────────────────────────────────────────────────
@@ -433,10 +420,11 @@ async function processFeed(
   team: string | null,
   seenPayloadHashes: Set<string>,
 ): Promise<{ created: number; skipped: number }> {
-  const xml = await fetchFeed(url);
-  if (!xml) return { created: 0, skipped: 0 };
+  const fetched = await fetchFeed(url);
+  const items = fetched.body ? parseRSS(fetched.body) : [];
+  logFeedHealth(label, { ...fetched, items: items.length });
+  if (!fetched.body) return { created: 0, skipped: 0 };
 
-  const items = parseRSS(xml);
   let created = 0;
   let skipped = 0;
 
