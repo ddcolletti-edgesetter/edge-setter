@@ -81,9 +81,14 @@ describe("StoryCard — verification-state display", () => {
 
 describe("confidenceDisplay — flag-gated word mapping", () => {
   it("maps each verification word to a tone when the flag is on", () => {
-    expect(confidenceDisplay({ verification: { state: "Verified", basis: "" } }, true)).toEqual({
+    expect(confidenceDisplay({ verification: { state: "Verified", basis: "" }, sourceSummary: { count: 2 } }, true)).toEqual({
       text: "Verified",
       tone: "verified",
+    });
+    // One source, not Official: "Verified" is not earned.
+    expect(confidenceDisplay({ verification: { state: "Verified", basis: "" }, sourceSummary: { count: 1 } }, true)).toEqual({
+      text: "Reported",
+      tone: "forming",
     });
     expect(confidenceDisplay({ verification: { state: "Escalating", basis: "" } }, true)).toEqual({
       text: "Escalating",

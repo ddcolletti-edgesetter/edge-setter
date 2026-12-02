@@ -9,7 +9,7 @@ import { evidenceCountText, humanizeSignalType, marketFocusHeadline, publicConfi
 import { toTeamAbbr } from "@/components/v2/SportVisuals";
 import { cfbGamesSchool, storedGameNames, teamDisplayLabel, teamDisplayName } from "@/lib/teamDisplayNames";
 import type { MarketMove } from "@/lib/marketMove";
-import { printedReportCount, reportCountText } from "@/lib/reportCount";
+import { evidenceStageLabel, printedReportCount, reportCountText } from "@/lib/reportCount";
 import type { LiveGamePillData, LiveGameStatus, BoardUrgency } from "./LiveGamePill";
 import type { SituationEscalationState, SituationEvidenceStep, SituationLifecycleVisualState, SituationMetric, SituationRowData } from "./SituationRow";
 
@@ -324,7 +324,9 @@ export function toSituationRowData(situation: BoardSituation): SituationRowData 
     verificationState: verification?.state,
     verificationBasis: verification?.basis,
     metrics: [
-      { label: "Confidence", value: publicConfidenceLabel(situation.confidence, strengthContext), tone: situation.confidence >= 80 ? "positive" : situation.confidence >= 60 ? "warning" : "default" },
+      // The evidence stage, not a confidence tier: the tier's top band read
+      // "Strong pattern match" and no pattern matching exists. See evidenceStageLabel.
+      { label: "Confidence", value: evidenceStageLabel(reports), tone: (reports ?? 0) >= 2 ? "positive" : "default" },
     ].filter(Boolean) as SituationMetric[],
     // Case-insensitively unique: on a canonical row trustLabel IS the
     // situation's confidenceLabel, so the strip printed "medium medium".
@@ -699,7 +701,8 @@ const verification = publicStoryText(mappedVerification, row.league);
       : undefined,
     storyType,
     timestamp: row.timestamp,
-    confidence: confidence ? publicConfidenceLabel(confidence, strengthContext) : undefined,
+    // The evidence stage off the one printed count. See evidenceStageLabel.
+    confidence: reports ? evidenceStageLabel(reports) : undefined,
     // The printed count, not the row's stored sourceCount: see printedReportCount.
     sourceCount: reports,
     // "Confirmed" next to "1 report" is the same unbacked claim the timing
@@ -849,7 +852,7 @@ export function featuredCopy(situation: BoardSituation | null, league: Sport) {
     secondaryRead: undefined,
     metrics: [
       { label: "Story priority", value: editorialCopy ? publicUrgencyLabel(situation.score) : urgencyLabel(situation.score), tone: situation.score >= 82 ? "danger" : situation.score >= 65 ? "warning" : "default" },
-      { label: "Confidence", value: publicConfidenceLabel(situation.confidence, strengthContext), tone: situation.confidence >= 80 ? "positive" : "default" },
+      { label: "Confidence", value: evidenceStageLabel(reports), tone: (reports ?? 0) >= 2 ? "positive" : "default" },
       confidenceDeltaMetric,
       // The report count, not evidenceCount (one feed re-polled): see evidenceLabel.
       canonical ? { label: "Evidence", value: editorialCopy ? evidenceCountText(reports) : (reports ?? 0), tone: (reports ?? 0) >= 3 ? "positive" : "default" } : null,
@@ -877,7 +880,7 @@ export function sortModeFromPriority(sortId: string): BoardSortMode {
 export function laneLabel(lane: SituationLane) {
   if (lane === "live") return "Live Game Watch";
   if (lane === "decision") return "Decision Windows";
-  if (lane === "confirmed") return "Verified Stories";
+  if (lane === "confirmed") return "Status Reports";
   if (lane === "background") return "Background Watch";
   return "Escalating Stories";
 }
@@ -1002,7 +1005,7 @@ function confidenceMovementSummary(canonical: CanonicalSituation) {
   const delta = canonical.confidenceHistoryPreview[0]?.delta;
   if (typeof delta === "number" && delta > 0) return `building +${Math.round(delta)}`;
   if (typeof delta === "number" && delta < 0) return `cooling ${Math.round(delta)}`;
-  if (canonical.confidence >= 75) return "strong pattern match";
+  if (canonical.confidence >= 75) return "strong support";
   if (canonical.confidence >= 55) return "forming";
   return "thin";
 }
@@ -1116,12 +1119,12 @@ function fallbackSourceStage(situation: BoardSituation) {
 }
 
 function fallbackConfidenceStage(situation: BoardSituation) {
-  // "strong pattern match" needs a second report to have matched anything
-  // against. With one, a high signal confidence is the pipeline's prior for
+  // "strong support" needs a second report to have supported anything.
+  // With one, a high signal confidence is the pipeline's prior for
   // that one wire, and publicConfidenceLabel already caps the same row to
   // "Still forming" a few pixels away; this says the same thing.
   if (situation.confidence >= 80 && (printedReportCount(situation) ?? 0) <= 1) return "forming";
-  if (situation.confidence >= 80) return "strong pattern match";
+  if (situation.confidence >= 80) return "strong support";
   if (situation.confidence >= 60) return "building";
   return "forming";
 }

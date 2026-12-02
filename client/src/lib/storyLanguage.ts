@@ -50,7 +50,6 @@ export function publicStoryText(value?: string | number | null, league?: string)
     .replace(/\bfull confirmed update\b/gi, "public confirmation")
     .replace(/\bpublic confirmation\b/gi, "public confirmation")
     .replace(/\bofficial confirmation\b/gi, "official update")
-    .replace(/\bstrong pattern match\b/gi, "Strong pattern match")
     .replace(/\bforming\b/gi, "Still forming")
     .replace(/\bthin\b/gi, "Needs more confirmation")
     .replace(/\bStill Still forming\b/gi, "Still forming")
@@ -154,13 +153,13 @@ export function publicConfidenceLabel(value?: string | number | null, context?: 
   const text = String(value ?? "").trim();
   const parsed = Number.parseFloat(text.replace("%", ""));
   const label = !Number.isNaN(parsed)
-    ? parsed >= 85
-      ? "Strong pattern match"
-      : parsed >= 70
-        ? "Strong support"
-        : parsed >= 55
-          ? "Still forming"
-          : "Needs more confirmation"
+    // No "Strong pattern match" band: no historical matching exists anywhere
+    // in the system, so nothing stands behind the word "pattern".
+    ? parsed >= 70
+      ? "Strong support"
+      : parsed >= 55
+        ? "Still forming"
+        : "Needs more confirmation"
     : publicStoryText(text || "Still forming");
   // A single, unverified source can't read as "Strong ..." in the same view that
   // shows its lone report count. Downgrade only that wording; everything else

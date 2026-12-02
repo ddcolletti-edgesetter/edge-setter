@@ -52,3 +52,32 @@ export function liveSignalDistinctSources(signal: {
   if (keys.size) return keys.size;
   return Math.max(0, Number(signal.source_count ?? 0) || 0);
 }
+
+/**
+ * The evidence stage a pill prints in place of a confidence tier: "Single
+ * source" / "N sources", read off distinct sources. The tier's top band was
+ * "Strong pattern match", and no historical matching exists anywhere in the
+ * system. Same words as the Signal Feed rail (#148).
+ */
+export function evidenceStageLabel(count: number | null | undefined): string {
+  if (count && count >= 2) return `${count} sources`;
+  if (count === 1) return "Single source";
+  return "Detected";
+}
+
+/** What a surface prints where an unbacked "Verified" used to be. */
+export const UNBACKED_VERIFIED_LABEL = "Reported";
+
+/**
+ * Whether the word "Verified" is earned: two or more distinct sources, or an
+ * official-source flag. Same rule as storyLanguage.verifiedClaimIsBacked, for
+ * callers that hold a bare count and flag.
+ */
+export function verifiedWordIsBacked(distinctSources: number | null | undefined, officialSource: boolean | null | undefined): boolean {
+  return Boolean(officialSource) || (distinctSources ?? 0) >= 2;
+}
+
+/** The canonical lineage: distinct sources, or the engine's own "official" state. */
+export function canonicalVerifiedIsBacked(situation: { distinctRealSources?: number | null; lifecycleState?: string | null }): boolean {
+  return verifiedWordIsBacked(printedReportCount({ ...situation, kind: "canonical" }), situation.lifecycleState === "official");
+}

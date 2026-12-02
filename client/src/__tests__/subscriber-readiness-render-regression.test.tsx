@@ -55,7 +55,8 @@ describe("subscriber readiness render regressions", () => {
 
     const text = document.body.textContent ?? "";
     expect(text).toContain("Story watch 4");
-    expect(text).toContain("Verified notes 4");
+    expect(text).toContain("Status notes 4");
+    expect(text).not.toContain("Verified notes");
     expect(text).not.toContain("Alert 4");
     expect(text).not.toContain("Confirmed 4");
   });

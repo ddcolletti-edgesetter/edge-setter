@@ -199,7 +199,7 @@ describe("signal feed grouped confidence", () => {
       (row) => row.querySelector(".bloomberg-league")?.textContent?.trim() === "NBA",
     );
     expect(singleRow).toBeDefined();
-    expect(singleRow!.querySelector(".bloomberg-conf")?.textContent).toBe("Strong pattern match");
+    expect(singleRow!.querySelector(".bloomberg-conf")?.textContent).toBe("Strong support");
     expect(singleRow!.textContent).not.toMatch(/\d+%/);
   });
 });

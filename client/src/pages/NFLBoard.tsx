@@ -292,7 +292,7 @@ function NFLBoardInner() {
 
         <LiveGameStrip
           title={profile.liveStripLabel}
-          summary="Games stay quiet unless verified source-backed story pressure attaches to a real game window."
+          summary="Games stay quiet unless a source-backed story attaches to a real game window."
           games={livePills}
           density="compact"
           activeGameId={activeGameId}
@@ -410,7 +410,7 @@ function laneSummary(lane: SituationLaneType) {
     escalating: "Injury, practice, weather, and line stories where source agreement or market reaction is accelerating.",
     live: "Game-window watch states that stay elevated only when verification, timing, or market reaction is attached.",
     decision: "Participation, depth chart, role, weather, and line windows that still need a timing call.",
-    confirmed: "Verified context from official reports, local beats, markets, and source agreement.",
+    confirmed: "Status reports from official reports, local beats, and other sources, with each source count shown.",
     background: "Lower-priority monitoring across matchups, fantasy impact, team/fan impact, camp notes, and cooling/resolved stories.",
   };
   return copy[lane];

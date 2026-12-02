@@ -1,11 +1,13 @@
 import V2Shell from "../components/V2Shell";
 import { useCanonicalSituation, isEdgeShowcaseEligible, type CanonicalSituationLifecycleState } from "../lib/situationsApi";
 import { publicConfidenceLabel } from "../lib/storyLanguage";
+import { canonicalVerifiedIsBacked, printedReportCount, reportCountText, UNBACKED_VERIFIED_LABEL } from "../lib/reportCount";
 
-function displayState(state: CanonicalSituationLifecycleState) {
+function displayState(state: CanonicalSituationLifecycleState, backed: boolean) {
   if (state === "confirmed" || state === "official") {
     return {
-      label: "Verified",
+      // "Verified" needs 2+ distinct sources or the official state.
+      label: backed ? "Verified" : UNBACKED_VERIFIED_LABEL,
       colorClass: "text-green-500",
       bgClass: "bg-green-500/10 border-green-500/30",
     };
@@ -76,8 +78,12 @@ function StoryDetailInner({ id }: { id: string }) {
     );
   }
 
-  const state = displayState(situation.lifecycleState);
-  const isVerified = situation.lifecycleState === "confirmed" || situation.lifecycleState === "official";
+  const backed = canonicalVerifiedIsBacked(situation);
+  const state = displayState(situation.lifecycleState, backed);
+  const isVerified = (situation.lifecycleState === "confirmed" || situation.lifecycleState === "official") && backed;
+  // The one printed count (distinct sources), never sourceCount: that counts
+  // the engine's own snapshots, so one feed read "2 sources tracked".
+  const reports = printedReportCount({ ...situation, kind: "canonical" });
 
   return (
     <main className="mx-auto max-w-3xl px-4 py-6 sm:py-8">
@@ -126,7 +132,7 @@ function StoryDetailInner({ id }: { id: string }) {
             ))}
           </div>
           <p className="mt-3 text-xs text-muted-foreground">
-            {situation.sourceCount} {situation.sourceCount === 1 ? "source" : "sources"} tracked · {situation.evidenceCount} evidence events
+            {reportCountText(reports)}
           </p>
         </section>
       )}
@@ -142,7 +148,7 @@ function StoryDetailInner({ id }: { id: string }) {
             <span className="text-sm text-muted-foreground">{situation.confidenceLabel}</span>
           </div>
           <div className="text-xs text-muted-foreground">
-            {situation.sourceCount} {situation.sourceCount === 1 ? "source" : "sources"} tracked
+            {reportCountText(reports)}
           </div>
         </div>
         {situation.confidenceFactors.evidenceThatMattersMost.length > 0 && (
@@ -187,7 +193,7 @@ function StoryDetailInner({ id }: { id: string }) {
           </p>
           {situation.publicConfirmation && (
             <p className="mt-1 text-xs text-muted-foreground">
-              ES Agents verified {new Date(situation.firstSeenAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+              First seen {new Date(situation.firstSeenAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
               {" · "}Wire pickup {new Date(situation.publicConfirmation).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
             </p>
           )}

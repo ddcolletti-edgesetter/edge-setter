@@ -17,7 +17,7 @@ const LEGACY_LANE_LABELS: Record<SituationLane, string> = {
   escalating: "Stories to Watch",
   live: "Live Game Watch",
   decision: "Watch Next",
-  confirmed: "Verified Notes",
+  confirmed: "Status Notes",
   background: "Background Watch",
 };
 

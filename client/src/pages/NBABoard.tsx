@@ -435,7 +435,7 @@ function laneSummary(league: "NBA", lane: SituationLaneType) {
     escalating: "Fresh changes where source agreement, signal strength, or public context are moving faster than the broad board.",
     live: "In-game stories tied to active source checks, market reaction, fantasy impact, or role changes still in progress.",
     decision: "Pre-tip windows where timing depends on the next warmup, lineup, or market reaction.",
-    confirmed: "Verified rotation and injury stories with the confirmation chain preserved for downstream reads.",
+    confirmed: "Rotation and injury status reports, with each source count shown.",
     background: "Lower-urgency monitoring across rotations, trends, source checks, and cooling/resolved stories.",
   };
   return copy[lane];
@@ -446,7 +446,7 @@ function emptyLaneCopy(lane: SituationLaneType) {
     escalating: "No urgent NBA developing story is above threshold.",
     live: "No live watch item is driving priority.",
     decision: "No pre-tip decision window is open.",
-    confirmed: "No verified update is queued.",
+    confirmed: "No status report is queued.",
     background: "Background rotation, source, and market reaction monitoring remain active.",
   };
   return copy[lane];

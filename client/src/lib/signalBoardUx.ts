@@ -340,6 +340,11 @@ export function signalReplayChain(signal: BoardSignalLike): string[] {
   return chain.slice(0, 4);
 }
 
+/** An official source (injury report, depth chart, transaction wire) is among the signal's sources. */
+export function signalHasOfficialSource(signal: BoardSignalLike) {
+  return officialSourcePresent(signal);
+}
+
 function officialSourcePresent(signal: BoardSignalLike) {
   const text = [...(signal.sourceLabels ?? []), ...(signal.sourceTypes ?? [])].join(" ").toLowerCase();
   return text.includes("official") || text.includes("injury report") || text.includes("depth chart") || text.includes("transaction wire");

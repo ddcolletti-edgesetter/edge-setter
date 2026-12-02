@@ -219,7 +219,7 @@ describe("4. an in-game recap of a final game is not the deck", () => {
 
 /* ── 5. fallbackConfidenceStage ──────────────────────────────────────────── */
 
-describe("5. 'strong pattern match' needs more than one report", () => {
+describe("5. 'strong support' needs more than one report (never 'pattern match')", () => {
   const confidenceStep = (s: BoardSituation) =>
     toSituationRowData(s).evidenceChain?.find((step) => step.label === "Confidence")?.value;
 
@@ -230,8 +230,8 @@ describe("5. 'strong pattern match' needs more than one report", () => {
     expect(confidenceStep(row)).toBe("forming");
   });
 
-  it("keeps 'strong pattern match' at two reports", () => {
+  it("says 'strong support' at two reports", () => {
     const row = board([], [dennis({ source_count: 2 })]).find((s) => s.kind === "signal")!;
-    expect(toSituationRowData(row).confidenceMovementLabel).toBe("strong pattern match");
+    expect(toSituationRowData(row).confidenceMovementLabel).toBe("strong support");
   });
 });

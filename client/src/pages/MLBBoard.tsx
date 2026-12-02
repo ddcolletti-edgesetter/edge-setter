@@ -510,7 +510,7 @@ function laneSummary(lane: SituationLaneType) {
     escalating: "Lineup, pitcher, weather, scratch, and source-backed stories where the verification chain is moving now.",
     live: "Inning, bullpen, fantasy impact, and live-game stories with source checks or context changes still active.",
     decision: "Pregame windows where lineup-card, pitcher, weather, or market reaction controls timing.",
-    confirmed: "Verified lineup, pitcher, and conditions stories with source agreement kept visible.",
+    confirmed: "Lineup, pitcher, and conditions status reports, with each source count shown.",
     background: "Lower-urgency monitoring across parks, trends, source checks, and cooling/resolved stories.",
   };
   return copy[lane];

@@ -23,7 +23,7 @@ const legacyLaneLabels: Record<SituationLaneType, string> = {
   escalating: "Escalating Stories",
   live: "Live Game Watch",
   decision: "Decision Windows",
-  confirmed: "Verified Stories",
+  confirmed: "Status Reports",
   background: "Background Watch",
 };
 

@@ -5,7 +5,8 @@ import { AgentCalibrationBadge } from "@/components/AgentCalibration";
 import { StoryImpactBlocks } from "@/components/StoryImpactBlocks";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { printedReportCount, reportCountText } from "@/lib/reportCount";
+import { printedReportCount, reportCountText, UNBACKED_VERIFIED_LABEL } from "@/lib/reportCount";
+import { verifiedClaimIsBacked } from "@/lib/storyLanguage";
 import { cn } from "@/lib/utils";
 import { EvidenceChain, SportsIdentityLine, SportsIdentityMark, type SituationMetric, type SituationRowData, type SituationSportsIdentity } from "./SituationRow";
 import { SportsStoryVisual } from "@/components/SportsMedia";
@@ -78,9 +79,11 @@ export function FeaturedSituation({
   // Only surface the raw engine verification word ("Verified" / "Escalating" /
   // "Developing") when the flag is on — mirroring the homepage. Otherwise fall
   // back to plain public status copy so the internal word never leaks to fans.
+  // "Verified" only with 2+ distinct sources or an official source attached.
+  const verifiedBacked = verifiedClaimIsBacked({ sourceCount: printedReportCount(situation), officialSource: situation?.officialSource });
   const verificationStateRead = verificationStateEnabled && situation?.verificationState
-    ? situation.verificationState
-    : plainStatusLabel(situation?.statusLabel ?? escalation);
+    ? (situation.verificationState === "Verified" && !verifiedBacked ? UNBACKED_VERIFIED_LABEL : situation.verificationState)
+    : plainStatusLabel(situation?.statusLabel ?? escalation, verifiedBacked);
 
   if (presentation === "story") {
     const baseStory = situation
@@ -518,9 +521,11 @@ function parseMetricPercent(value?: string | number) {
   return Number.isNaN(parsed) ? null : parsed;
 }
 
-function plainStatusLabel(status?: string) {
+function plainStatusLabel(status: string | undefined, backed: boolean) {
   const value = (status ?? "monitoring").toLowerCase();
-  if (value.includes("verified") || value.includes("official")) return "ES Agents verified";
+  // Not "ES Agents verified": nothing records what Edge Setter checked. With
+  // backing the story is verified; without it, it was reported.
+  if (value.includes("verified") || value.includes("official")) return backed ? "Verified" : UNBACKED_VERIFIED_LABEL;
   if (value.includes("urgent")) return "Escalating";
   if (value.includes("develop")) return "Developing before confirmation";
   // Any other state (monitoring, watch, escalated, elevated, breaking, …) must

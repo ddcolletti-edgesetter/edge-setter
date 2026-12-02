@@ -5,7 +5,6 @@ import V2Shell from "../components/V2Shell";
 import { AlertCircle, Award, CheckCircle, Clock, GitBranch, History, ShieldCheck, TrendingUp } from "lucide-react";
 import {
   AgentCalibrationBadge,
-  HistoricalPatternMatch,
   WhatToWatchNext,
 } from "@/components/AgentCalibration";
 
@@ -229,7 +228,6 @@ function AccuracyTrustLayer({
         />
       </div>
       <div className="grid gap-2 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-        <HistoricalPatternMatch input={calibrationInput} compact />
         <WhatToWatchNext
           compact
           confirm="Official confirmation, multiple reliable sources, matching market movement, or settled outcome data."

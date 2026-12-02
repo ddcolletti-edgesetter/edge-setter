@@ -303,7 +303,7 @@ function CFBBoardInner() {
 
         <LiveGameStrip
           title={profile.liveStripLabel}
-          summary="Scheduled games recede unless verified source-backed story pressure attaches."
+          summary="Scheduled games recede unless a source-backed story attaches."
           games={livePills}
           density="compact"
           activeGameId={activeGameId}
@@ -475,7 +475,7 @@ function laneSummary(lane: SituationLaneType) {
     escalating: "Injury, local-source, coaching, weather, and spread stories where source agreement or market reaction is accelerating.",
     live: "Conference and slate watch states that stay elevated while verification or market reaction is unresolved.",
     decision: "Depth chart, travel, weather, coaching, and spread windows that still require a timing call.",
-    confirmed: "Verified context from local reporting, markets, conference clusters, and team sources.",
+    confirmed: "Status reports from local reporting, conference clusters, and team sources.",
     background: "Lower-priority monitoring across conferences, matchups, trends, roster context, team/fan impact, and cooling/resolved stories.",
   };
   return copy[lane];

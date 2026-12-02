@@ -124,9 +124,10 @@ describe("NFL board render regressions", () => {
     // the TIMING pill already shows.
     expect(text).not.toContain("Watch next");
     expect(text).not.toMatch(/Reported out/i);
-    expect(text).toContain("Games stay quiet unless verified source-backed story pressure attaches");
+    expect(text).toContain("Games stay quiet unless a source-backed story attaches");
     expect(text).toContain("Story watch 4");
-    expect(text).toContain("Verified notes 4");
+    expect(text).toContain("Status notes 4");
+    expect(text).not.toContain("Verified notes");
     expect(text).not.toContain("Evidence review");
     expect(text).not.toContain("source check complete");
     expect(text).not.toContain("timing check complete");
