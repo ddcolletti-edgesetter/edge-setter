@@ -2,6 +2,7 @@ import { apiRequest } from "./queryClient";
 import { fetchSignals, type LiveSignal } from "./signalsApi";
 import { publicGamesForLeague } from "./publicDisplayHygiene";
 import { publicConfidenceLabel } from "./storyLanguage";
+import { liveSignalDistinctSources } from "./reportCount";
 import { badgeableInjuryDesignation } from "./injuryDesignation";
 import { attachSignalsToGames, makeGameView, makeSignalView, type GameAttachView, type SignalAttachView } from "./signalGameAttachment";
 import { deriveVerificationState, evidenceFromLiveSignal, type VerificationStateResult } from "@shared/verification-state";
@@ -316,7 +317,10 @@ export function adaptSignalToSituation(
     },
     sources,
     sourceSummary: {
-      count: signal.source_count,
+      // Distinct sources by the server's identity rule, not source_count: for
+      // the odds feed that was the number of bookmakers quoted. Every count the
+      // homepage prints for this story reads this one.
+      count: liveSignalDistinctSources(signal),
       convergence: sourceConvergence(signal),
     },
     validators: {
@@ -383,11 +387,12 @@ function buildTimeline(signal: LiveSignal, state: EscalationState, confidence: n
     },
   ];
 
-  if (signal.source_count > 0) {
+  const sources = liveSignalDistinctSources(signal);
+  if (sources > 0) {
     timeline.push({
       at: signal.signal_time ?? signal.created_at,
       label: "Source chain attached",
-      detail: `${signal.source_count} source ${signal.source_count === 1 ? "check" : "checks"} connected to this situation.`,
+      detail: `${sources} source ${sources === 1 ? "check" : "checks"} connected to this situation.`,
       confidence: Math.max(30, confidence - 5),
       state: signal.source_count > 1 ? "Emerging" : "Monitoring",
     });
@@ -417,9 +422,14 @@ function buildTimeline(signal: LiveSignal, state: EscalationState, confidence: n
 function sourceConvergence(signal: LiveSignal) {
   const confirmation = signal.confirmation_strength.toLowerCase();
   if (confirmation.includes("official")) return "Official source";
-  if (confirmation.includes("consensus") || confirmation.includes("confirmed")) return "Confirmed source chain";
-  if (confirmation.includes("corroborated") || signal.source_count >= 2) return "Corroborated";
-  if (signal.source_count === 1) return "Single source";
+  // Every word below is a count (a chain, corroboration, a single source), and
+  // the homepage prints "Multiple sources tracking" for the first two. So they
+  // follow the distinct count: a confirmation string from one source is still
+  // one source.
+  const sources = liveSignalDistinctSources(signal);
+  if ((confirmation.includes("consensus") || confirmation.includes("confirmed")) && sources >= 2) return "Confirmed source chain";
+  if (sources >= 2) return "Corroborated";
+  if (sources === 1) return "Single source";
   return "Awaiting confirmed source";
 }
 
@@ -438,7 +448,7 @@ function confidenceExplanation(
 ) {
   const movement = delta === null ? "Initial live read" : delta > 0 ? `Up ${delta} points` : delta < 0 ? `Down ${Math.abs(delta)} points` : "Holding steady";
   const drivers = [
-    signal.source_count ? `${signal.source_count} source checks` : null,
+    liveSignalDistinctSources(signal) ? `${liveSignalDistinctSources(signal)} source ${liveSignalDistinctSources(signal) === 1 ? "check" : "checks"}` : null,
     signal.confirmation_strength ? signal.confirmation_strength : null,
     signal.line_movement ? "context shift" : null,
     signal.urgency_reason || null,

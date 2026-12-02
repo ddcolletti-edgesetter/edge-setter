@@ -7,6 +7,7 @@ import { StoryImpactBlocks } from "@/components/StoryImpactBlocks";
 import { Button } from "@/components/ui/button";
 import { resolveSportsImageAsset } from "@/lib/sportsImageAssets";
 import { hasCleanPublicTeamIdentity, hasCleanPublicText, publicFallbackLabel } from "@/lib/publicDisplayHygiene";
+import { reportCountText } from "@/lib/reportCount";
 import { cn } from "@/lib/utils";
 import type { SituationStoryCardData } from "./boardAdapters";
 
@@ -215,7 +216,7 @@ export function EditorialLeadStory({ story, quiet, onOpen, onEvidence }: Editori
       <div className="border-t border-border/70 bg-muted/10 px-4 py-3 sm:px-5">
         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
           <span className="data-label mr-1 text-primary">EdgeSetter Intelligence</span>
-          <ProofPill label="Source trail" value={story.sourceCount ? `${story.sourceCount} reports` : story.verification ?? "Monitoring"} />
+          <ProofPill label="Source trail" value={story.sourceCount ? reportCountText(story.sourceCount) : story.verification ?? "Monitoring"} />
           <ProofPill label="Timing" value={story.timing ?? "Monitoring"} />
           <ProofPill label="Evidence" value={story.evidence ?? (quiet ? "Nothing verified yet" : "Review attached")} />
           {!quiet && (

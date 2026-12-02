@@ -5,10 +5,11 @@ import type { Sport } from "@/lib/leagueModifiers";
 import type { CanonicalSituation } from "@/lib/situationsApi";
 import { hasCleanPublicTeamIdentity, hasCleanPublicText, hasMalformedPublicMatchup, isValidTeamToken, publicFallbackLabel, storyTitleHasValidPlayerName } from "@/lib/publicDisplayHygiene";
 import { deriveSignalVerificationState } from "@/lib/signalVerification";
-import { evidenceCountText, humanizeSignalType, marketFocusHeadline, publicConfidenceLabel, publicLifecycleLabel, publicStoryText, publicTimingLabel, publicUrgencyLabel, sourceCountText, isGenericUncertaintyLine, verifiedClaimIsBacked } from "@/lib/storyLanguage";
+import { evidenceCountText, humanizeSignalType, marketFocusHeadline, publicConfidenceLabel, publicLifecycleLabel, publicStoryText, publicTimingLabel, publicUrgencyLabel, isGenericUncertaintyLine, verifiedClaimIsBacked } from "@/lib/storyLanguage";
 import { toTeamAbbr } from "@/components/v2/SportVisuals";
 import { cfbGamesSchool, storedGameNames, teamDisplayLabel, teamDisplayName } from "@/lib/teamDisplayNames";
 import type { MarketMove } from "@/lib/marketMove";
+import { printedReportCount, reportCountText } from "@/lib/reportCount";
 import type { LiveGamePillData, LiveGameStatus, BoardUrgency } from "./LiveGamePill";
 import type { SituationEscalationState, SituationEvidenceStep, SituationLifecycleVisualState, SituationMetric, SituationRowData } from "./SituationRow";
 
@@ -288,10 +289,12 @@ export function toSituationRowData(situation: BoardSituation): SituationRowData 
   // so we derive from the signal when present and otherwise leave it undefined.
   const verification = signal ? deriveSignalVerificationState(signal) : undefined;
   const escalationState = escalationStateForSituation(situation);
+  // The card's one report count. Every count this row prints reads it.
+  const reports = printedReportCount(situation);
   // Single-source evidence-strength cap context, shared with the drawer via the
   // verification word so the card and the drawer agree for the same signal.
   const strengthContext = {
-    sourceCount: situation.sourceCount,
+    sourceCount: reports,
     verified: isSituationVerified({ verificationState: verification?.state, escalationState }),
   };
 
@@ -349,12 +352,12 @@ export function toSituationRowData(situation: BoardSituation): SituationRowData 
     confidenceMovementLabel: canonical ? confidenceMovementSummary(canonical) : fallbackConfidenceStage(situation),
     evidenceCount: canonical?.evidenceCount,
     evidenceGrowthLabel: canonical ? evidenceGrowthLabel(canonical) : withoutTemplateSentences(fanSafeContext(signal?.why_it_matters ?? signal?.detail)),
-    sourceProgressLabel: canonical ? sourceProgressLabel(canonical) : fallbackSourceProgress(situation),
-    sourceConvergenceStage: canonical ? sourceConvergenceStage(canonical) : fallbackSourceStage(situation),
+    sourceProgressLabel: canonical ? sourceProgressLabel(canonical, reports) : fallbackSourceProgress(situation),
+    sourceConvergenceStage: canonical ? sourceConvergenceStage(canonical, reports) : fallbackSourceStage(situation),
     sourceReliabilityLabel: canonical ? sourceReliabilityLabel(canonical) : situation.trustLabel,
     uncertaintyLabel: canonical?.confidenceFactors.whatRemainsUncertain[0],
     timingStageLabel: canonical ? timingStageLabel(canonical) : fallbackTimingStage(situation),
-    evidenceChain: canonical ? evidenceChain(canonical) : fallbackEvidenceChain(situation),
+    evidenceChain: canonical ? evidenceChain(canonical, reports) : fallbackEvidenceChain(situation),
     sportsIdentity: sportsIdentityForSituation(situation, canonical),
     confidenceNote: situation.confidenceNote,
     confidenceJourney: situation.confidenceJourney,
@@ -623,8 +626,10 @@ export function toSituationStoryCardData(
   const gameMatch = findGameForStory(identity, games);
   const storyType = storyTypeFromRow(row);
   const confidence = confidenceFromRow(row);
+  // The card's one report count: every count the card prints reads it.
+  const reports = printedReportCount(row);
   const strengthContext = {
-    sourceCount: row.sourceCount,
+    sourceCount: reports,
     verified: isSituationVerified({ verificationState: row.verificationState, escalationState: row.escalationState }),
   };
   const rawVerification = row.sourceProgressLabel ?? row.sourceSummary ?? row.statusLabel ?? row.escalationState;
@@ -642,11 +647,11 @@ const verification = publicStoryText(mappedVerification, row.league);
   // and downstream sports impact." said exactly that on every card. The tile is
   // omitted instead.
   const knownParts = [
-    // sourceCountLabel answers "Source check pending" for a row with no count,
+    // reportCountText answers "Source check pending" for a row with no count,
     // which is the placeholder, not a thing we know. Contribute nothing
     // instead, so a row with no source trail, no confidence and no timing drops
     // the tile rather than printing three stubs.
-    row.sourceProgressLabel ?? (row.sourceCount ? sourceCountLabel(row.sourceCount) : undefined),
+    row.sourceProgressLabel ?? (reports ? reportCountText(reports) : undefined),
     confidence ? publicConfidenceLabel(confidence, strengthContext) : undefined,
     row.timingStageLabel ?? row.timingAdvantage,
   ].filter(Boolean);
@@ -693,11 +698,12 @@ const verification = publicStoryText(mappedVerification, row.league);
     storyType,
     timestamp: row.timestamp,
     confidence: confidence ? publicConfidenceLabel(confidence, strengthContext) : undefined,
-    sourceCount: row.sourceCount,
+    // The printed count, not the row's stored sourceCount: see printedReportCount.
+    sourceCount: reports,
     // "Confirmed" next to "1 report" is the same unbacked claim the timing
     // stage was making. See verifiedClaimIsBacked.
     lifecycle: publicLifecycleLabel(row.lifecycleLabel, {
-      sourceCount: row.sourceCount,
+      sourceCount: reports,
       officialSource: row.officialSource,
     }),
     verification,
@@ -824,8 +830,9 @@ export function featuredCopy(situation: BoardSituation | null, league: Sport) {
     ? { label: "Confidence move", value: `${confidenceDelta > 0 ? "+" : ""}${Math.round(confidenceDelta)}`, tone: confidenceDelta > 0 ? "positive" : "warning" }
     : null;
   const escalationState = escalationStateForSituation(situation);
+  const reports = printedReportCount(situation);
   const strengthContext = {
-    sourceCount: situation.sourceCount,
+    sourceCount: reports,
     verified: isSituationVerified({ escalationState }),
   };
   return {
@@ -842,7 +849,8 @@ export function featuredCopy(situation: BoardSituation | null, league: Sport) {
       { label: "Story priority", value: editorialCopy ? publicUrgencyLabel(situation.score) : urgencyLabel(situation.score), tone: situation.score >= 82 ? "danger" : situation.score >= 65 ? "warning" : "default" },
       { label: "Confidence", value: publicConfidenceLabel(situation.confidence, strengthContext), tone: situation.confidence >= 80 ? "positive" : "default" },
       confidenceDeltaMetric,
-      canonical ? { label: "Evidence", value: editorialCopy ? evidenceCountText(canonical.evidenceCount) : canonical.evidenceCount, tone: canonical.evidenceCount >= 3 ? "positive" : "default" } : null,
+      // The report count, not evidenceCount (one feed re-polled): see evidenceLabel.
+      canonical ? { label: "Evidence", value: editorialCopy ? evidenceCountText(reports) : (reports ?? 0), tone: (reports ?? 0) >= 3 ? "positive" : "default" } : null,
       // A metric LABELLED "Verification" is the last place an unbacked
       // "Confirmed" belongs. See verifiedClaimIsBacked.
       { label: "Verification", value: editorialCopy ? publicLifecycleLabel(situation.lifecycleStage, verifiedClaimContextFor(situation)) : lifecycleDisplayLabel(situation.lifecycleStage), tone: situation.lifecycleStage === "Context Moving" ? "warning" : situation.lifecycleStage === "Resolved / Stale" ? "default" : "positive" },
@@ -936,27 +944,36 @@ function lifecycleVisualStateForLabel(label?: string): SituationLifecycleVisualS
   return "developing";
 }
 
-function sourceProgressLabel(canonical: CanonicalSituation) {
+/**
+ * "Single report / Validator agreement is partial". The count is the card's
+ * one report count. It used to be the canonical `sourceCount` (the engine's
+ * snapshots counted as a source, so one feed read "2 reports"), and the
+ * no-agreement branch added "12 evidence events": one feed re-polled, a third
+ * number on the same card. The agreement is the only thing printed next to it.
+ */
+function sourceProgressLabel(canonical: CanonicalSituation, reports: number | undefined) {
   const agreement = canonical.latestEvidence.find((event) => event.validatorAgreement)?.validatorAgreement;
-  const sourceCount = `${canonical.sourceCount} ${canonical.sourceCount === 1 ? "report" : "reports"}`;
-  const evidenceCount = `${canonical.evidenceCount} evidence ${canonical.evidenceCount === 1 ? "event" : "events"}`;
+  const sourceCount = reportCountText(reports);
   if (agreement) return `${sourceCount} / ${agreement}`;
-  return `${sourceCount} / ${evidenceCount}`;
+  return sourceCount;
 }
 
-function evidenceChain(canonical: CanonicalSituation): SituationEvidenceStep[] {
+function evidenceChain(canonical: CanonicalSituation, reports: number | undefined): SituationEvidenceStep[] {
   const hasMarket = canonical.latestEvidence.some((event) => event.marketImpact);
   const hasOfficial = canonical.lifecycleState === "official" || canonical.lifecycleState === "confirmed";
   const uncertain = canonical.confidenceFactors.whatRemainsUncertain.length > 0;
-  const sourceState = canonical.sourceCount >= 3 ? "complete" : canonical.sourceCount >= 2 ? "active" : "caution";
+  const count = reports ?? 0;
+  const sourceState = count >= 3 ? "complete" : count >= 2 ? "active" : "caution";
   const confidenceState = canonical.confidence >= 75 ? "complete" : canonical.confidence >= 55 ? "active" : "caution";
   const timingState = canonical.timingPressure === "critical" || canonical.timingPressure === "high"
     ? "active"
     : canonical.timingPressure === "inactive" ? "quiet" : "complete";
 
   return [
-    { label: "Reports", value: sourceConvergenceStage(canonical), state: sourceState },
-    { label: "Evidence", value: `${canonical.evidenceCount} event${canonical.evidenceCount === 1 ? "" : "s"}`, state: canonical.evidenceCount >= 3 ? "complete" : "active" },
+    { label: "Reports", value: sourceConvergenceStage(canonical, reports), state: sourceState },
+    // The report count, not evidenceCount: the odds feed writes an evidence
+    // event per poll, so "12 events" was one feed counted twelve times.
+    { label: "Evidence", value: reportCountText(reports), state: sourceState },
     { label: "Confidence", value: confidenceMovementSummary(canonical), state: confidenceState },
     { label: "Timing", value: timingStageLabel(canonical), state: timingState },
     {
@@ -968,11 +985,11 @@ function evidenceChain(canonical: CanonicalSituation): SituationEvidenceStep[] {
 }
 
 function fallbackEvidenceChain(situation: BoardSituation): SituationEvidenceStep[] {
-  const sourceCount = Math.max(0, situation.sourceCount ?? 0);
+  const sourceCount = printedReportCount(situation) ?? 0;
   const hasMarket = Boolean(situation.movementLabel);
   return [
     { label: "Reports", value: fallbackSourceStage(situation), state: sourceCount > 1 ? "active" : "caution" },
-    { label: "Evidence", value: sourceCount > 1 ? `${sourceCount} reports` : "1 report", state: sourceCount > 1 ? "active" : "caution" },
+    { label: "Evidence", value: reportCountText(sourceCount), state: sourceCount > 1 ? "active" : "caution" },
     { label: "Confidence", value: fallbackConfidenceStage(situation), state: situation.confidence >= 75 ? "complete" : situation.confidence >= 55 ? "active" : "caution" },
     { label: "Timing", value: fallbackTimingStage(situation), state: situation.isActionable ? "active" : "quiet" },
     { label: hasMarket ? "Market reaction" : "Watch next", value: hasMarket ? "Early market reaction" : "Quiet", state: hasMarket ? "active" : "quiet" },
@@ -1054,11 +1071,11 @@ export function withoutTemplateSentences(value?: string | null): string | undefi
   return text || undefined;
 }
 
-function sourceConvergenceStage(canonical: CanonicalSituation) {
+function sourceConvergenceStage(canonical: CanonicalSituation, reports: number | undefined) {
   const agreement = canonical.latestEvidence.find((event) => event.validatorAgreement)?.validatorAgreement;
   if (agreement) return agreement;
-  if (canonical.sourceCount >= 3) return "source agreement";
-  if (canonical.sourceCount >= 2) return "corroborated";
+  if ((reports ?? 0) >= 3) return "source agreement";
+  if ((reports ?? 0) >= 2) return "corroborated";
   return "single-source";
 }
 
@@ -1082,14 +1099,15 @@ function timingStageLabel(canonical: CanonicalSituation) {
 }
 
 function fallbackSourceProgress(situation: BoardSituation) {
-  const count = Math.max(0, situation.sourceCount ?? 0);
+  const count = printedReportCount(situation) ?? 0;
   if (count >= 3) return `${count} reports attached`;
   if (count >= 2) return `${count} reports / corroborated`;
-  return "1 report / Needs more confirmation";
+  if (count === 1) return "Single report / Needs more confirmation";
+  return "Source check pending";
 }
 
 function fallbackSourceStage(situation: BoardSituation) {
-  const count = Math.max(0, situation.sourceCount ?? 0);
+  const count = printedReportCount(situation) ?? 0;
   if (count >= 3) return "reports attached";
   if (count >= 2) return "corroborated";
   return "single-source";
@@ -1100,7 +1118,7 @@ function fallbackConfidenceStage(situation: BoardSituation) {
   // against. With one, a high signal confidence is the pipeline's prior for
   // that one wire, and publicConfidenceLabel already caps the same row to
   // "Still forming" a few pixels away; this says the same thing.
-  if (situation.confidence >= 80 && (situation.sourceCount ?? 0) <= 1) return "forming";
+  if (situation.confidence >= 80 && (printedReportCount(situation) ?? 0) <= 1) return "forming";
   if (situation.confidence >= 80) return "strong pattern match";
   if (situation.confidence >= 60) return "building";
   return "forming";
@@ -1143,14 +1161,14 @@ function fallbackTimingStage(situation: BoardSituation) {
  * badgeableInjuryDesignation.
  */
 function verifiedTimingStage(situation: BoardSituation) {
-  const count = Math.max(0, situation.sourceCount ?? 0);
+  const count = printedReportCount(situation) ?? 0;
   return count >= 2 ? `${count} reports` : "single report";
 }
 
 /** The source context that decides whether a situation's "Verified" is earned. */
 function verifiedClaimContextFor(situation: BoardSituation) {
   return {
-    sourceCount: situation.sourceCount,
+    sourceCount: printedReportCount(situation),
     officialSource: hasOfficialSource(situation.signal as AnyBoardSignal | undefined),
   };
 }
@@ -1240,14 +1258,16 @@ function confidenceFromRow(row: SituationRowData) {
   return row.confidenceNote?.match(/\d+%/)?.[0];
 }
 
+/**
+ * The Evidence tile prints the card's one report count. It used to print
+ * evidenceCount as "reports": the odds feed writes an evidence event per poll,
+ * so PHI@ATL read "12 reports" beside "Single report" (prod, 2026-12-02).
+ */
 function evidenceLabel(row: SituationRowData) {
-  if (row.evidenceCount != null) return evidenceCountText(row.evidenceCount);
+  const reports = printedReportCount(row);
+  if (reports) return evidenceCountText(reports);
   if (row.evidenceGrowthLabel) return publicStoryText(row.evidenceGrowthLabel, row.league);
-  return row.sourceCount ? `${row.sourceCount} report${row.sourceCount === 1 ? "" : "s"}` : undefined;
-}
-
-function sourceCountLabel(sourceCount?: number) {
-  return sourceCountText(sourceCount);
+  return undefined;
 }
 
 function cleanStoryLine(value?: string) {

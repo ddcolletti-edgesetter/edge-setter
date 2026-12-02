@@ -5,6 +5,7 @@ import { AgentCalibrationBadge } from "@/components/AgentCalibration";
 import { StoryImpactBlocks } from "@/components/StoryImpactBlocks";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { printedReportCount, reportCountText } from "@/lib/reportCount";
 import { cn } from "@/lib/utils";
 import { EvidenceChain, SportsIdentityLine, SportsIdentityMark, type SituationMetric, type SituationRowData, type SituationSportsIdentity } from "./SituationRow";
 import { SportsStoryVisual } from "@/components/SportsMedia";
@@ -291,7 +292,7 @@ function EditorialLeadBlock({ story, onOpen }: { story: SituationStoryCardData; 
         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
           <span className="data-label mr-1 text-primary">EdgeSetter Intelligence</span>
           <ProofPill label="Evidence strength" value={story.confidence ?? "Monitoring"} />
-          <ProofPill label="Reports" value={story.sourceCount ? `${story.sourceCount} report${story.sourceCount === 1 ? "" : "s"}` : story.verification ?? "Checking sources"} />
+          <ProofPill label="Reports" value={story.sourceCount ? reportCountText(story.sourceCount) : story.verification ?? "Checking sources"} />
           <ProofPill label="Timing" value={story.timing ?? "Monitoring"} />
           <ProofPill label="Evidence" value={story.evidence ?? "Nothing verified yet"} />
           <AgentCalibrationBadge
@@ -491,12 +492,10 @@ function PlainRead({ label, value }: { label: string; value: string }) {
 
 function plainConfidenceLabel(metric?: SituationMetric, situation?: SituationRowData) {
   const value = metric?.value ?? situation?.confidenceNote?.match(/\d+%/)?.[0] ?? "source/context support";
-  if (situation?.evidenceCount) {
-    return `${situation.evidenceCount} evidence event${situation.evidenceCount === 1 ? "" : "s"}`;
-  }
-  if (situation?.sourceCount) {
-    return `${situation.sourceCount} report${situation.sourceCount === 1 ? "" : "s"} attached`;
-  }
+  // The lead's one report count (see printedReportCount). evidenceCount is not
+  // printed: one feed re-polled read "12 evidence events" beside "Single report".
+  const reports = printedReportCount(situation);
+  if (reports) return reports === 1 ? "Single report attached" : `${reports} reports attached`;
   if (value === "source/context support") return value;
   return `${value} support signal`;
 }
@@ -504,7 +503,7 @@ function plainConfidenceLabel(metric?: SituationMetric, situation?: SituationRow
 function calibrationInput(situation: SituationRowData, metric?: SituationMetric) {
   return {
     confidence: parseMetricPercent(metric?.value),
-    sourceCount: situation.sourceCount,
+    sourceCount: printedReportCount(situation),
     timingLabel: situation.timingStageLabel ?? situation.timingAdvantage,
     storyType: situation.market ?? situation.lifecycleLabel ?? situation.title,
     marketReaction: situation.marketReaction,
@@ -532,7 +531,8 @@ function plainStatusLabel(status?: string) {
 
 function plainSupportLabel(situation?: SituationRowData) {
   if (situation?.sourceProgressLabel) return situation.sourceProgressLabel;
-  if (situation?.sourceCount) return situation.sourceCount === 1 ? "Single confirmed report" : `${situation.sourceCount} confirmed reports`;
+  const reports = printedReportCount(situation);
+  if (reports) return reportCountText(reports);
   return "Awaiting stronger report support";
 }
 

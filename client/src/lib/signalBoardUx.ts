@@ -1,5 +1,6 @@
 import { shouldCapSingleSourceStrength, verifiedClaimIsBacked } from "./storyLanguage";
 import type { MarketMove } from "./marketMove";
+import { signalSourceKeys } from "./sourceIdentity";
 
 export type SignalLifecycle = "Early" | "Developing" | "Confirmed" | "Widely Known" | "Expiring" | "Stale";
 export type OperationalLifecycle =
@@ -162,9 +163,26 @@ export function signalSourceCount(signal: BoardSignalLike) {
   return signal.sourceLabels?.length ?? 0;
 }
 
+/**
+ * The distinct sources behind ONE signal, for printing: its source identity
+ * keys (lib/sourceIdentity) when it names any, else its own count.
+ *
+ * signalSourceCount reads `source_count` first. For the odds feed that has
+ * been the number of bookmakers quoted, so one feed printed "2 reports
+ * aligned" beside a card's "Single report". Every printed "N reports" built
+ * from a single signal reads this count. Ranking and lifecycle keep reading
+ * signalSourceCount; only the printed words moved.
+ */
+export function signalDistinctSourceCount(signal: BoardSignalLike) {
+  const keys = new Set(signalSourceKeys(signal));
+  return keys.size || signalSourceCount(signal);
+}
+
 export function signalTrustReasons(signal: BoardSignalLike) {
   const reasons: string[] = [];
-  const sources = signalSourceCount(signal);
+  // Printed (the row's trust tag), so the distinct count: one odds feed
+  // quoting four books read "4 source checks / Multiple reports".
+  const sources = signalDistinctSourceCount(signal);
   const confidence = signalConfidence(signal);
   const lifecycle = signalLifecycle(signal);
 
@@ -215,7 +233,7 @@ export function signalOperationalLifecycle(signal: BoardSignalLike): Operational
 
 export function signalConfidenceNarrative(signal: BoardSignalLike) {
   const confidence = signalConfidence(signal);
-  const sourceCount = signalSourceCount(signal);
+  const sourceCount = signalDistinctSourceCount(signal);
   const lifecycle = signalLifecycle(signal);
   const drivers = [
     sourceCount > 1 ? `${sourceCount} reports aligned` : sourceCount === 1 ? "single-report read" : null,
@@ -241,7 +259,7 @@ export function signalConfidenceNarrative(signal: BoardSignalLike) {
 
 export function signalSourceSummary(signal: BoardSignalLike) {
   const labels = signal.sourceLabels ?? [];
-  const sourceCount = signalSourceCount(signal);
+  const sourceCount = signalDistinctSourceCount(signal);
   const confirmation = (signal.confirmationStrength ?? "").toLowerCase();
   const hasOfficial = officialSourcePresent(signal);
   const hasMarket = marketSourcePresent(signal) || signalHasMovement(signal);
@@ -274,10 +292,10 @@ export function signalTimingAdvantage(signal: BoardSignalLike) {
     // Two or more reports print the count, not "ES Agents verified": nothing on
     // the card names what was verified or by whom, and source_count is not a
     // source-independence flag.
-    if (!verifiedClaimIsBacked({ sourceCount: signalSourceCount(signal), officialSource: officialSourcePresent(signal) })) {
+    if (!verifiedClaimIsBacked({ sourceCount: signalDistinctSourceCount(signal), officialSource: officialSourcePresent(signal) })) {
       return hasMovement ? "single report; context shifted" : "single report";
     }
-    const count = signalSourceCount(signal);
+    const count = signalDistinctSourceCount(signal);
     const reports = count >= 2 ? `${count} reports` : "single report";
     return hasMovement ? `${reports}; context shifted` : reports;
   }
