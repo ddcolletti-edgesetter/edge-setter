@@ -19,7 +19,13 @@ import { compareLeadRank } from "@/lib/boardSituations";
 import { publicConfidenceLabel } from "@/lib/storyLanguage";
 import { HOMEPAGE_LEAD_FRESH_HOURS, HOMEPAGE_LEAD_MAX_AGE_HOURS, LEAD_MAX_AGE_HOURS, ageHoursFrom, homepageLeadAgeHours, homepageLeadPool } from "@/lib/leadRanker";
 import { badgeableInjuryDesignation } from "@/lib/injuryDesignation";
-import { buildLeadCardSlots } from "@/lib/leadCardSlots";
+import { buildLeadCardSlots, officialSourceFlag } from "@/lib/leadCardSlots";
+import { UNBACKED_VERIFIED_LABEL, verifiedWordIsBacked } from "@/lib/reportCount";
+
+/** "Verified" on the homepage: 2+ distinct sources, the official flag, or the Official state. */
+function homepageVerifiedIsBacked(situation: IntelligenceSituation): boolean {
+  return verifiedWordIsBacked(situation.sourceSummary.count, officialSourceFlag(situation) || situation.escalationState === "Official");
+}
 import { sourceIdentityKey } from "@/lib/sourceIdentity";
 import { AlertTriangle, RefreshCw, ShieldCheck, Zap } from "lucide-react";
 import { Link, useLocation } from "wouter";
@@ -89,7 +95,9 @@ const leagueWorld = {
     movement: "Transfer / QB / reports",
     color: "#B06EFF",
     href: "/cfb",
-    logo: "https://a.espncdn.com/i/teamlogos/leagues/500/ncaa.png",
+    // ESPN serves no college football league logo (leagues/500/ncaa.png is a
+    // 404), and there is no local asset. No logo: the tab prints its label.
+    logo: null,
   },
 } as const;
 
@@ -251,7 +259,7 @@ export default function LiveIntelligenceHome() {
                     aria-current={activeLeague === league ? "page" : undefined}
                     style={{ "--league-color": meta.color } as CSSProperties}
                   >
-                    <img
+                    {meta.logo && <img
                       className="media-league-tab-logo"
                       src={meta.logo}
                       alt=""
@@ -259,7 +267,7 @@ export default function LiveIntelligenceHome() {
                       height={20}
                       loading="lazy"
                       onError={(event) => { event.currentTarget.style.display = "none"; }}
-                    />
+                    />}
                     <span>{league}</span>
                     <strong>{leagueWatchLabel(count)}</strong>
                   </Link>
@@ -357,10 +365,12 @@ export function buildHomepageStoryModel({
   if (cleanFeatured) usedSituationIds.add(cleanFeatured.id);
 
   const railSource = uniqueSituations([
-  cleanEditorial && ageHoursFrom(cleanEditorial.timing.firstSeen) <= LEAD_MAX_AGE_HOURS ? cleanEditorial : null,
+  // "Developing now" takes the lead's 24h age cap (HOMEPAGE_LEAD_MAX_AGE_HOURS),
+  // not the canonical ranker's 7 days: a five-day-old story is not developing now.
+  cleanEditorial && ageHoursFrom(cleanEditorial.timing.firstSeen) < HOMEPAGE_LEAD_MAX_AGE_HOURS ? cleanEditorial : null,
   ...cleanSituations.filter((situation) =>
     situation.id !== cleanFeatured?.id &&
-    ageHoursFrom(situation.timing.firstSeen) <= LEAD_MAX_AGE_HOURS &&
+    ageHoursFrom(situation.timing.firstSeen) < HOMEPAGE_LEAD_MAX_AGE_HOURS &&
     !(situation.raw.signal_type === "line_move" && !situation.subject.player && !situation.raw.injury_designation)
   ),
 ]);
@@ -618,7 +628,7 @@ function HomepageSupportStack({
     { label: "Stories to Watch", value: storyWatch },
     { label: "Source Trail", value: sourceTrail },
     { label: "Quiet Board Context", value: pressure.changed },
-    { label: "Latest Verified Notes", value: latestNote },
+    { label: "Latest Notes", value: latestNote },
   ];
 
   return (
@@ -640,7 +650,9 @@ function bloombergConfText(situation: IntelligenceSituation): string {
   if (situation.isSummary) return "";
   const conf = situation.confidence?.current;
   const state = situation.escalationState;
-  if (state === "Official" || (typeof conf === "number" && conf >= 100)) return "Verified";
+  // "Verified" needs 2+ distinct sources or the official flag; a confidence of
+  // 100 is the pipeline's mark for a confirmed verdict, not a check.
+  if (state === "Official" || (typeof conf === "number" && conf >= 100)) return homepageVerifiedIsBacked(situation) ? "Verified" : UNBACKED_VERIFIED_LABEL;
   if (typeof conf !== "number") return "Developing";
   return publicConfidenceLabel(Math.round(conf));
 }
@@ -659,7 +671,7 @@ function bloombergConfTone(situation: IntelligenceSituation): string {
 
 function bloombergStatusBadge(situation: IntelligenceSituation): string {
   const state = situation.escalationState ?? "Monitoring";
-  if (state === "Official") return "Verified";
+  if (state === "Official") return homepageVerifiedIsBacked(situation) ? "Verified" : UNBACKED_VERIFIED_LABEL;
   if (state === "Confirming" || state === "Significant" || state === "Escalating") return "Escalating";
   if (state === "Emerging") return "Developing";
   return "Watch";
@@ -767,7 +779,7 @@ function HomepageQuietLead({ loading, situations }: { loading: boolean; situatio
           const count = leagueCounts[tile.league] ?? 0;
           return (
             <Link key={tile.league} href={meta.href} className="homepage-quiet-league-tile">
-              <img src={meta.logo} alt="" aria-hidden="true" width={28} height={28} />
+              {meta.logo && <img src={meta.logo} alt="" aria-hidden="true" width={28} height={28} />}
               <div>
                 <strong>{tile.league}</strong>
                 <span>{count > 0 ? `${count} ${count === 1 ? "story" : "stories"} tracked` : "No stories tracked"}</span>
@@ -1987,7 +1999,8 @@ function sanitizeOutletReferences(text: string): string {
   return text
     .replace(NAMED_OUTLET_RE, "wire service")
     .replace(/\bSingle\s+source:\s+wire\s+service\b/gi, "Single wire source")
-    .replace(/\bpublic\s+confirmation\b/gi, "ES Agents verified");
+    // Not "ES Agents verified": nothing records what Edge Setter checked.
+    .replace(/\bpublic\s+confirmation\b/gi, "wider confirmation");
 }
 
 // Team nicknames are resolved with (league, abbreviation) as a compound key

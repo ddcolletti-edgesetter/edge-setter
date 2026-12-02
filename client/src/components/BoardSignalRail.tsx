@@ -1,6 +1,7 @@
 import { distinctSignalSources, type BoardSignalInput, type BoardSituation } from "@/lib/boardSituations";
-import { printedReportCount } from "@/lib/reportCount";
-import { signalAgeMinutes, type BoardSignalLike } from "@/lib/signalBoardUx";
+import { evidenceStageLabel, printedReportCount } from "@/lib/reportCount";
+import { signalAgeMinutes, signalHasOfficialSource, type BoardSignalLike } from "@/lib/signalBoardUx";
+import { verifiedClaimIsBacked } from "@/lib/storyLanguage";
 
 const STALE_THRESHOLD_MINUTES = 48 * 60;
 
@@ -114,9 +115,15 @@ const SIGNAL_RAIL_CSS = `
 }
 `;
 
-function statusBadge(lane: string, confidence: number): { label: string; cls: string } {
+/**
+ * `backed`: two or more distinct sources, or an official source attached
+ * (verifiedClaimIsBacked). The confirmed lane holds every row whose verdict is
+ * "confirmed", which one wire reporting a designation is enough for; without
+ * backing the row says what happened, "Reported", not "Verified".
+ */
+function statusBadge(lane: string, confidence: number, backed: boolean): { label: string; cls: string } {
   const s = lane.toLowerCase();
-  if (s === "confirmed") return { label: "Verified", cls: "is-verified" };
+  if (s === "confirmed") return backed ? { label: "Verified", cls: "is-verified" } : { label: "Reported", cls: "is-developing" };
   if (s === "escalating") return { label: "Escalating", cls: "is-escalating" };
   if (s === "live" || s === "decision") return { label: "Developing", cls: "is-developing" };
   // "background" and any other unmapped lane: derive from confidence threshold
@@ -134,10 +141,7 @@ function statusBadge(lane: string, confidence: number): { label: string; cls: st
  * many distinct sources stand behind it.
  */
 function evidenceStage(sources: number): { label: string; cls: string } {
-  if (sources >= 3) return { label: `${sources} sources`, cls: "is-strong" };
-  if (sources === 2) return { label: "2 sources", cls: "is-developing" };
-  if (sources === 1) return { label: "Single source", cls: "is-forming" };
-  return { label: "Detected", cls: "is-forming" };
+  return { label: evidenceStageLabel(sources), cls: sources >= 3 ? "is-strong" : sources === 2 ? "is-developing" : "is-forming" };
 }
 
 /**
@@ -209,7 +213,11 @@ function SignalRow({ s }: { s: BoardSituation }) {
     : rawTopic.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
   const subject = s.player ?? s.team ?? "";
   const conf = Math.round(s.confidence);
-  const { label, cls } = statusBadge(s.lane, conf);
+  const backed = verifiedClaimIsBacked({
+    sourceCount: s.distinctRealSources ?? 0,
+    officialSource: s.signal ? signalHasOfficialSource(s.signal as BoardSignalLike) : false,
+  });
+  const { label, cls } = statusBadge(s.lane, conf, backed);
   const stage = evidenceStage(s.distinctRealSources ?? 0);
   return (
     <div className="bloomberg-row">

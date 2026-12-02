@@ -1,4 +1,5 @@
 import type { CanonicalSituation } from "@/lib/situationsApi";
+import { canonicalVerifiedIsBacked } from "@/lib/reportCount";
 
 const TICKER_CSS = `
 .live-intel-ticker {
@@ -116,7 +117,9 @@ export function LiveTicker({ items, className }: { items: string[]; className?: 
 export function buildBoardTickerItems(situations: CanonicalSituation[]): string[] {
   const verified = situations
     .filter((s) => s.detectionLeadMinutes && s.detectionLeadMinutes >= 15 &&
-      (s.lifecycleState === "confirmed" || s.lifecycleState === "official"))
+      (s.lifecycleState === "confirmed" || s.lifecycleState === "official") &&
+      // "ES Agents verified" needs 2+ distinct sources or an official state.
+      canonicalVerifiedIsBacked(s))
     .slice(0, 2)
     .map((s) => {
       const mins = s.detectionLeadMinutes!;

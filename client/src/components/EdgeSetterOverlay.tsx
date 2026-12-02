@@ -1,6 +1,7 @@
 import { Clock3, History, ShieldCheck } from "lucide-react";
 
-import { AgentCalibrationBadge, HistoricalPatternMatch } from "@/components/AgentCalibration";
+import { AgentCalibrationBadge } from "@/components/AgentCalibration";
+import { UNBACKED_VERIFIED_LABEL, verifiedWordIsBacked } from "@/lib/reportCount";
 import { ConfidenceMovement, EscalationBadge, SourceChainMini } from "@/components/intelligence/SituationCard";
 import type { EscalationState, IntelligenceSituation, TimingWindow } from "@/lib/intelligenceSituationsApi";
 import type { VerificationStateResult } from "@shared/verification-state";
@@ -57,8 +58,10 @@ export function EdgeSetterOverlay({ data, situation, compact, copyVariant = "leg
   const delta = data.confidence?.delta;
   const publicCopy = copyVariant === "editorial";
   const showVerificationWord = verificationStateEnabled && data.verification != null;
+  // "Verified" needs 2+ distinct sources or the official state.
+  const verifiedBacked = verifiedWordIsBacked(data.sourceSummary?.count, data.escalationState === "Official");
   const confidenceLabel = showVerificationWord
-    ? data.verification!.state
+    ? (data.verification!.state === "Verified" && !verifiedBacked ? UNBACKED_VERIFIED_LABEL : data.verification!.state)
     : typeof confidence === "number"
     ? publicConfidenceLabel(confidence)
     : "Awaiting verification";
@@ -135,7 +138,6 @@ export function EdgeSetterOverlay({ data, situation, compact, copyVariant = "leg
           </div>
           <div className="mt-1 flex min-w-0 flex-wrap gap-1.5">
             <AgentCalibrationBadge input={calibrationInput} compact={compact} copyVariant={copyVariant} />
-            {!compact && <HistoricalPatternMatch input={calibrationInput} compact />}
           </div>
         </>
       )}

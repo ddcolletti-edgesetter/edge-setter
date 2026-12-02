@@ -2,7 +2,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Bell, Bookmark, CheckCircle2, Clock3, History, LineChart, ShieldCheck, TrendingUp, X } from "lucide-react";
 
-import { AgentCalibrationBadge, ChainReactionPreview, HistoricalPatternMatch, WhatToWatchNext } from "@/components/AgentCalibration";
+import { AgentCalibrationBadge, ChainReactionPreview, WhatToWatchNext } from "@/components/AgentCalibration";
+import { evidenceStageLabel, UNBACKED_VERIFIED_LABEL } from "@/lib/reportCount";
+import { signalHasOfficialSource } from "@/lib/signalBoardUx";
+import { verifiedClaimIsBacked } from "@/lib/storyLanguage";
 import { SportsStoryVisual } from "@/components/SportsMedia";
 import { storyImpactSections } from "@/components/StoryImpactBlocks";
 import { resolveSportsImageAsset } from "@/lib/sportsImageAssets";
@@ -115,10 +118,23 @@ function readSourceCount(signal: SignalDetailLike) {
   return readSignalSourceCount(signal);
 }
 
-function confidenceLabel(value: number, context?: EvidenceStrengthContext) {
-  if (!value) return "Unavailable";
-  if (value >= 100) return "VERIFIED";
-  return publicConfidenceLabel(value, context);
+/**
+ * Distinct sources behind the drawer's signal: its sources' identity keys
+ * (lib/sourceIdentity via the adapters' `sourceKeys`), so one odds feed
+ * naming four books is one source. Without keys, the shared counter.
+ */
+function distinctSourceCount(signal: SignalDetailLike) {
+  const keys = (signal as { sourceKeys?: readonly string[] | null }).sourceKeys;
+  if (keys?.length) return new Set(keys.filter(Boolean)).size;
+  return readSourceCount(signal);
+}
+
+/** Two or more distinct sources, or an official source attached. */
+function verifiedBacked(signal: SignalDetailLike) {
+  return verifiedClaimIsBacked({
+    sourceCount: distinctSourceCount(signal),
+    officialSource: signalHasOfficialSource(signal as Parameters<typeof signalHasOfficialSource>[0]),
+  });
 }
 
 function confidenceBand(value: number, editorial = false) {
@@ -139,10 +155,10 @@ function confidenceBand(value: number, editorial = false) {
  */
 function evidenceStrengthDisplay(confidence: number, sources: number, verified: boolean, editorial = false) {
   const context: EvidenceStrengthContext = { sourceCount: sources, verified };
-  // `value` is capped by the shared publicConfidenceLabel path via `context`, so
-  // the single-source rule lives in exactly one place (shared with the board
-  // cards). Only the drawer-specific `detail` band is reconciled here.
-  const value = confidenceLabel(confidence, context);
+  // The evidence stage off distinct sources, as on the card's pill: never
+  // "VERIFIED" off a confirmed verdict, never a confidence tier whose top band
+  // read "Strong pattern match". Only the `detail` band reads confidence.
+  const value = confidence ? evidenceStageLabel(sources) : "Unavailable";
   const detail = confidenceBand(confidence, editorial);
   if (shouldCapSingleSourceStrength(context)) {
     return {
@@ -250,9 +266,11 @@ function storyContext(signal: SignalDetailLike, sport?: string, editorial = fals
 }
 
 function verificationState(signal: SignalDetailLike, confidence: number, sources: number, editorial = false) {
-  const status = (signal.verdict ?? signal.status_tag ?? "").toLowerCase();
+  // A confirmed verdict is one wire reporting a designation. "Verified" only
+  // with 2+ distinct sources or an official source; otherwise the count reads.
+  const status = verifiedBacked(signal) ? (signal.verdict ?? signal.status_tag ?? "").toLowerCase() : "";
   if (!editorial) {
-    if (status.includes("confirmed") || status.includes("verified")) return "Verified by agent consensus";
+    if (status.includes("confirmed") || status.includes("verified")) return "Verified by sources";
     if (sources >= 3 && confidence >= 72) return "Source-confirmed posture forming";
     if (sources >= 2) return "Corroborated, still developing";
     if (sources === 1) return "Single-source verification watch";
@@ -611,8 +629,10 @@ export function SignalDetailDrawer({ open, signal, sport, onClose }: SignalDetai
   // the flag is on. Off => the public status phrase, so card and drawer stay
   // consistent and neither leaks the internal word while the flag is off.
   const verificationStateEnabled = import.meta.env.VITE_VERIFICATION_STATE_HOMEPAGE === "true";
-  const verificationDisplayWord = verificationStateEnabled ? verificationWord.state : storyVerificationState;
-  const evidenceStrength = evidenceStrengthDisplay(model.confidence, model.sources, verificationWord.state === "Verified", editorialCopy);
+  const verificationDisplayWord = verificationStateEnabled
+    ? (verificationWord.state === "Verified" && !verifiedBacked(signal) ? UNBACKED_VERIFIED_LABEL : verificationWord.state)
+    : storyVerificationState;
+  const evidenceStrength = evidenceStrengthDisplay(model.confidence, distinctSourceCount(signal), verificationWord.state === "Verified", editorialCopy);
   const storyImpactRows = impactRows(signal);
   const downstreamImpacts = storyImpactSections(downstreamImpactInput(signal, movement));
   const nextRows = confirmWeakenRows(signal, model.timing);
@@ -820,7 +840,6 @@ export function SignalDetailDrawer({ open, signal, sport, onClose }: SignalDetai
 
           <Section title={editorialCopy ? "Source trail" : "EdgeSetter evidence layer"} icon={<LineChart size={14} />}>
             <div className="mb-2 grid min-w-0 gap-1.5 sm:grid-cols-2">
-              <HistoricalPatternMatch input={calibrationInput} />
               <ChainReactionPreview input={calibrationInput} />
             </div>
             <div className="signal-driver-stack">

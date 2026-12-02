@@ -1,4 +1,4 @@
-import { render } from "@testing-library/react";
+import { cleanup, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { FeaturedSituation } from "@/components/board/FeaturedSituation";
@@ -46,15 +46,25 @@ describe("FeaturedSituation — verification-state flag gating", () => {
     expect(container.textContent).not.toContain("Verified");
   });
 
-  it("shows the raw verification word when the flag is on (explicit prop)", () => {
+  it("shows the raw verification word when the flag is on (explicit prop), only when backed", () => {
     const { container } = render(
       <FeaturedSituation
-        situation={makeRow({ verificationState: "Verified", statusLabel: "monitoring" })}
+        situation={makeRow({ verificationState: "Verified", statusLabel: "monitoring", distinctRealSources: 2 })}
         metrics={[]}
         verificationStateEnabled
       />,
     );
     expect(verificationStateValue(container)).toBe("Verified");
+    cleanup();
+    // One source and no official source: "Verified" is not earned.
+    const single = render(
+      <FeaturedSituation
+        situation={makeRow({ verificationState: "Verified", statusLabel: "monitoring", distinctRealSources: 1 })}
+        metrics={[]}
+        verificationStateEnabled
+      />,
+    );
+    expect(verificationStateValue(single.container)).toBe("Reported");
   });
 
   it("defaults to the build-time flag being off: no word", () => {
@@ -117,15 +127,25 @@ describe("FeaturedSituation — plainStatusLabel never leaks a raw lowercase sta
     expect(value).not.toBe(statusLabel.toLowerCase());
   });
 
-  it("keeps the mapped copy for verified / official states", () => {
-    const { container } = render(
+  it("verified / official states print Verified only when backed, Reported otherwise", () => {
+    const backed = render(
+      <FeaturedSituation
+        situation={makeRow({ verificationState: undefined, statusLabel: "official", officialSource: true })}
+        metrics={[]}
+        verificationStateEnabled={false}
+      />,
+    );
+    expect(verificationStateValue(backed.container)).toBe("Verified");
+    cleanup();
+    const unbacked = render(
       <FeaturedSituation
         situation={makeRow({ verificationState: undefined, statusLabel: "official" })}
         metrics={[]}
         verificationStateEnabled={false}
       />,
     );
-    expect(verificationStateValue(container)).toBe("ES Agents verified");
+    expect(verificationStateValue(unbacked.container)).toBe("Reported");
+    expect(unbacked.container.textContent).not.toContain("ES Agents verified");
   });
 
   it("uses escalationState when no statusLabel is present, still cased", () => {

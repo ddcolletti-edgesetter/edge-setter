@@ -31,7 +31,8 @@ describe("confidence display honesty — qualitative tiers, never a bare percent
       expect(label).not.toMatch(PERCENT);
     }
     // Exact band boundaries (locks the vocabulary the UI depends on).
-    expect(publicConfidenceLabel(92)).toBe("Strong pattern match");
+    // No "Strong pattern match" band: no historical matching exists.
+    expect(publicConfidenceLabel(92)).toBe("Strong support");
     expect(publicConfidenceLabel(72)).toBe("Strong support");
     expect(publicConfidenceLabel(60)).toBe("Still forming");
     expect(publicConfidenceLabel(40)).toBe("Needs more confirmation");
@@ -67,7 +68,8 @@ describe("confidence display honesty — qualitative tiers, never a bare percent
   it("EdgeSetterOverlay renders a tier, not a percentage, in its confidence-support cell (flag off)", () => {
     const { container } = render(<EdgeSetterOverlay data={overlay()} copyVariant="editorial" />);
     const text = container.textContent ?? "";
-    expect(text).toContain("Strong pattern match");
+    expect(text).toContain("Strong support");
+    expect(text).not.toMatch(/pattern match/i);
     expect(text).not.toMatch(PERCENT);
   });
 
