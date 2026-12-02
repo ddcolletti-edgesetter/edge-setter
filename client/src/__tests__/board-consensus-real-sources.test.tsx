@@ -109,9 +109,11 @@ function renderBar(situation: BoardSituation) {
 afterEach(() => cleanup());
 
 describe("story card: Consensus forming needs two real sources", () => {
-  it("one feed + the engine (sourceCount 2, distinctRealSources 1) is demoted to Developing", () => {
+  it("one feed + the engine (sourceCount 2, distinctRealSources 1) reads as a single report", () => {
+    // Since the game-attachment PR: one distinct source prints "Single report"
+    // (it used to print "Developing") and the bar still stops at two of four.
     const bar = renderBar(canonicalSituationToBoardSituation(canonical()));
-    expect(bar.label).toBe("Developing");
+    expect(bar.label).toBe("Single report");
     // The bar stops at the second of four segments, short of the consensus one.
     expect(bar.filled).toBe(2);
     expect(bar.filledSegments).toBe(2);
@@ -130,20 +132,29 @@ describe("story card: Consensus forming needs two real sources", () => {
   });
 
   it("signal rows gate on their own source count", () => {
-    expect(renderBar(signalSituation(1)).label).toBe("Developing");
+    expect(renderBar(signalSituation(1)).label).toBe("Single report");
     cleanup();
     expect(renderBar(signalSituation(2)).label).toBe("Consensus forming");
   });
 
-  it("other stages are untouched by the gate", () => {
-    // developing → "Signals aligning", whatever the source count
-    expect(renderBar(canonicalSituationToBoardSituation(canonical({ lifecycleState: "developing" }))).label).toBe("Signals aligning");
+  it("other stages are untouched by the consensus gate", () => {
+    // developing → "Signals aligning" on two real sources...
+    expect(renderBar(canonicalSituationToBoardSituation(canonical({ lifecycleState: "developing", distinctRealSources: 2 }))).label).toBe("Signals aligning");
     cleanup();
-    // confirmed with sourceCount 2 fills the last stage, which prints the report
-    // count, never "Verified" (nothing on the card names a check)
-    const verified = renderBar(canonicalSituationToBoardSituation(canonical({ lifecycleState: "confirmed" })));
+    // ...and "Single report" on one.
+    expect(renderBar(canonicalSituationToBoardSituation(canonical({ lifecycleState: "developing" }))).label).toBe("Single report");
+    cleanup();
+    // confirmed on two real sources fills the last stage, which prints the
+    // report count, never "Verified" (nothing on the card names a check)
+    const verified = renderBar(canonicalSituationToBoardSituation(canonical({ lifecycleState: "confirmed", distinctRealSources: 2 })));
     expect(verified.label).toBe("2 reports");
     expect(verified.filled).toBe(4);
+    cleanup();
+    // confirmed on one real source (one feed + the engine) no longer fills the
+    // bar: it stops at two of four and says what it is.
+    const single = renderBar(canonicalSituationToBoardSituation(canonical({ lifecycleState: "confirmed" })));
+    expect(single.label).toBe("Single report");
+    expect(single.filled).toBe(2);
   });
 });
 

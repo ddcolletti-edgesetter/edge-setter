@@ -39,6 +39,7 @@ import type { LiveGamePillData } from "../components/board/LiveGamePill";
 import type { SituationLaneType } from "../components/board/SituationRow";
 import { fetchWithTimeout } from "../lib/fetchWithTimeout";
 import { publicGamesForLeague } from "../lib/publicDisplayHygiene";
+import { countSignalsForGame, type BoardAttachSignal } from "@/lib/signalGameAttachment";
 
 type NFLLiveGame = {
   id: number | string;
@@ -223,7 +224,7 @@ function NFLBoardInner() {
   const featured = selectFeaturedSituation(situations);
   const featuredDetails = featuredCopy(featured, "NFL");
   const livePills: LiveGamePillData[] = useMemo(
-    () => liveGames.map((game) => toLiveGamePillData(game, relatedSignalCount(game, rankedNFL), "nfl")),
+    () => liveGames.map((game) => toLiveGamePillData(game, relatedSignalCount(game, rankedNFL, liveGames), "nfl")),
     [liveGames, rankedNFL],
   );
   const visibleLanes = profile.laneOrder.filter((lane) => activeLane === "all" || activeLane === lane);
@@ -395,14 +396,13 @@ function canonicalTypeForFilter(filter: string) {
   return map[filter] ?? null;
 }
 
-function relatedSignalCount(game: NFLLiveGame, signals: { team?: string | null; opponent?: string | null }[]) {
-  const away = game.awayTeam?.toLowerCase() ?? "";
-  const home = game.homeTeam?.toLowerCase() ?? "";
-  return signals.filter((signal) => {
-    const team = signal.team?.toLowerCase() ?? "";
-    const opponent = signal.opponent?.toLowerCase() ?? "";
-    return team === away || team === home || opponent === away || opponent === home;
-  }).length;
+/**
+ * How many signals belong to this game, by the shared rule in
+ * lib/signalGameAttachment: the signal's own game_id, else its team(s) when
+ * exactly one game on the slate fits. Never a bare team-token match.
+ */
+function relatedSignalCount(game: NFLLiveGame, signals: readonly BoardAttachSignal[], slate: readonly NFLLiveGame[]) {
+  return countSignalsForGame(game, signals, slate, "NFL");
 }
 
 function laneSummary(lane: SituationLaneType) {

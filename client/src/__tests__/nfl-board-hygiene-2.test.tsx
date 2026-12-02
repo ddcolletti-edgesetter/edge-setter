@@ -141,11 +141,13 @@ describe("2. no 'Verified' / 'ES Agents verified' on the card", () => {
   it("prints the report count on the prod CAR @ TB row instead", () => {
     const gameRow = board([CAR_TB], [dennis(), ...teammates]).find((s) => s.kind === "game")!;
     const story = storyOf(gameRow);
-    expect(story.row.timingStageLabel).toBe("4 reports");
+    // Four rows, each one report with no source names: one source as far as
+    // anyone can tell, not four (see distinctSignalSources).
+    expect(story.row.timingStageLabel).toBe("single report");
     expect(story.timing).not.toMatch(/verified/i);
     const text = cardText(gameRow);
     expect(text).not.toMatch(/verified/i);
-    expect(text).toContain("4 reports");
+    expect(text).not.toContain("4 reports");
   });
 
   it("prints '2 reports' on two reports with no independence flag", () => {

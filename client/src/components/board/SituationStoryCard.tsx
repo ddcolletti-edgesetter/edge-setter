@@ -70,7 +70,7 @@ export function SituationStoryCard({ story, compact, featured, className, onOpen
               : <>⚡ EdgeSetter flagged {story.row.detectionLeadTime} before public confirmation</>}
           </div>
         )}
-        <SituationProgressBar state={story.row.lifecycleVisualState} singleSource={isSingleSource(story)} consensusBacked={consensusIsBacked(story)} reportCount={story.sourceCount} />
+        <SituationProgressBar state={story.row.lifecycleVisualState} singleSource={isSingleSource(story)} consensusBacked={consensusIsBacked(story)} reportCount={distinctSources(story)} />
         {story.dek && !compact && (
           <p className="mt-2 max-w-3xl break-words text-sm font-medium leading-snug text-muted-foreground">
             {story.dek}
@@ -87,7 +87,7 @@ export function SituationStoryCard({ story, compact, featured, className, onOpen
         </div>
 
         <div className="mt-3 flex min-w-0 flex-wrap items-center gap-1.5 border-t border-border/65 pt-2">
-          <ProofPill label="Source trail" value={sourceCountText(story.sourceCount)} />
+          <ProofPill label="Source trail" value={sourceTrailText(story)} />
           <ProofPill label="Timing" value={story.timing ?? story.lifecycle ?? story.row.statusLabel ?? "Developing"} />
           <ProofPill label="Evidence" value={story.evidence ?? evidenceCountText(story.row.evidenceCount)} />
           {/* No "Verified" pill: see VERIFIED_STAGE. */}
@@ -280,7 +280,22 @@ function stageIndex(state?: string): number {
  * the four boards printed it.
  */
 function isSingleSource(story: SituationStoryCardData) {
-  return (story.sourceCount ?? 0) <= 1;
+  return distinctSources(story) <= 1;
+}
+
+/**
+ * The distinct sources behind the card: the row's distinctRealSources when it
+ * carries one (canonical rows from the server, signal and game rows from
+ * distinctSignalSources), else its sourceCount.
+ */
+function distinctSources(story: SituationStoryCardData) {
+  return story.row.distinctRealSources ?? story.sourceCount ?? 0;
+}
+
+/** The Source trail pill: the distinct count, and one source in those words. */
+function sourceTrailText(story: SituationStoryCardData) {
+  const count = distinctSources(story);
+  return count === 1 ? SINGLE_SOURCE_LABEL : sourceCountText(count);
 }
 
 /**
@@ -297,13 +312,19 @@ function consensusIsBacked(story: SituationStoryCardData) {
 const CONSENSUS_STAGE = PROGRESS_STAGES.indexOf("Consensus forming");
 /**
  * The last stage never prints "Verified". The word says someone checked a
- * claim, and nothing on the card names what was checked or by whom; the count
- * that reaches this stage is not a count of independent sources either (a game
- * row sums its signals, a canonical row counts the engine's snapshots). The
- * bar still fills, and the stage prints the report count instead: "2 reports".
- * One report or none prints nothing, as before.
+ * claim, and nothing on the card names what was checked or by whom. The bar
+ * fills only on two or more distinct sources, and the stage prints the count
+ * instead: "2 reports". One report or none never reaches it (see
+ * SINGLE_SOURCE_STAGE).
  */
 const VERIFIED_STAGE = PROGRESS_STAGES.indexOf("Verified");
+/**
+ * Where a single-report bar stops. One source can be detected and can line up
+ * with the market, but it cannot be a consensus or a checked claim, so the bar
+ * never fills past the second segment on one source, whatever the lifecycle.
+ */
+const SINGLE_SOURCE_STAGE = PROGRESS_STAGES.indexOf("Signals aligning");
+const SINGLE_SOURCE_LABEL = "Single report";
 /** The word a demoted card prints instead, under the stage its bar stops at. */
 const DEMOTED_CONSENSUS_LABEL = "Developing";
 
@@ -319,10 +340,14 @@ function SituationProgressBar({ state, singleSource, consensusBacked = true, rep
   // A consensus stage without two real sources is demoted for display only.
   // The bar stops one segment short, so it never fills the segment that
   // stands for consensus, and that last filled segment reads "Developing".
-  const demoted = lifecycleStage === CONSENSUS_STAGE && !consensusBacked;
-  const active = demoted ? CONSENSUS_STAGE - 1 : lifecycleStage;
+  // A single report never fills past SINGLE_SOURCE_STAGE, and says what it is.
+  const singleReport = Boolean(singleSource) && (reportCount ?? 0) === 1;
+  const capped = Boolean(singleSource) && lifecycleStage > SINGLE_SOURCE_STAGE;
+  const demoted = !singleSource && lifecycleStage === CONSENSUS_STAGE && !consensusBacked;
+  const active = capped ? SINGLE_SOURCE_STAGE : demoted ? CONSENSUS_STAGE - 1 : lifecycleStage;
   const labelFor = (label: string) => {
-    if (demoted) return DEMOTED_CONSENSUS_LABEL;
+    if (singleReport) return SINGLE_SOURCE_LABEL;
+    if (capped || demoted) return DEMOTED_CONSENSUS_LABEL;
     if (label === PROGRESS_STAGES[VERIFIED_STAGE]) return `${reportCount ?? 0} reports`;
     return label;
   };

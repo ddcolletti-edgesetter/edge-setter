@@ -6,6 +6,7 @@ import {
   adaptSignalsToSituations,
   fetchGamesTable,
   fetchLiveGamesForSituations,
+  situationsForGames,
   type EscalationState,
   type GamesTableRow,
   type IntelligenceSituation,
@@ -366,7 +367,7 @@ export function buildHomepageStoryModel({
   railSource.slice(0, 3).forEach((situation) => usedSituationIds.add(situation.id));
 
   const gameStories = games.slice(0, 3).map((game) => {
-    const matchedSituation = cleanSituations.find((situation) => gameMatchesSituation(game, situation));
+    const matchedSituation = cleanSituations.find((situation) => gameMatchesSituation(game, situation, games));
     if (matchedSituation) usedSituationIds.add(matchedSituation.id);
     return gameToStoryCard(game, matchedSituation);
   });
@@ -1174,27 +1175,22 @@ function editorialDepthBoost(situation: IntelligenceSituation) {
   return score;
 }
 
-function gameMatchesSituation(game: LiveGameSituation, situation: IntelligenceSituation) {
+/**
+ * Does this story belong to this game card? Only when the shared rule in
+ * lib/signalGameAttachment attached it there (fetchLiveGamesForSituations
+ * records the ids). The text match it replaced read the headline and found
+ * "sas" in "Marcus Sasser", so a Mavericks story led the SAS @ MIL card.
+ * A row without recorded ids (hand-built) is matched by the same rule against
+ * the games beside it.
+ */
+function gameMatchesSituation(game: LiveGameSituation, situation: IntelligenceSituation, games: readonly LiveGameSituation[] = [game]) {
   if (game.league !== situation.league) return false;
-  const situationText = normalizeMatchupText([
-    situation.subject.team,
-    situation.subject.matchup,
-    situation.subject.player,
-    situation.headline,
-    situation.currentRead,
-  ].filter(Boolean).join(" "));
-  const away = normalizeMatchupText(game.awayTeam);
-  const home = normalizeMatchupText(game.homeTeam);
-
-  return Boolean(
-    (away.length > 2 && situationText.includes(away)) ||
-    (home.length > 2 && situationText.includes(home)) ||
-    (situationText.includes(shortTeam(game.awayTeam).toLowerCase()) && situationText.includes(shortTeam(game.homeTeam).toLowerCase())),
-  );
-}
-
-function normalizeMatchupText(value: string) {
-  return value.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  if (game.situationIds) return game.situationIds.includes(situation.id);
+  const slate = games.filter((other) => other.league === game.league);
+  const index = slate.indexOf(game);
+  if (index === -1) return false;
+  const rows = slate.map((other) => ({ id: other.id, away_team: other.awayTeam, home_team: other.homeTeam, game_time: other.gameTime }));
+  return situationsForGames([situation], rows, game.league)[index].length > 0;
 }
 
 // Number of days ahead within which an upcoming game means the league is

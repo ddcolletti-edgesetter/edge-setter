@@ -32,6 +32,7 @@ import {
   type BoardSignalLike,
   type SignalLifecycle,
 } from "./signalBoardUx";
+import { attachSignalsToGames, boardGameView, boardSignalView, normalizeTeamToken } from "./signalGameAttachment";
 
 /**
  * How stale a row may be and still appear on a board, and how many cards a
@@ -108,10 +109,9 @@ export type BoardSituation = {
   sourceCount: number;
   /**
    * Distinct real sources behind the story: the server's distinctRealSources
-   * for a canonical row, the signal's own source count for a signal row (no
-   * engine events are counted there), and undefined for a games-table row,
-   * whose sourceCount is a sum over signals rather than a distinct count.
-   * Gates only the story card's "Consensus forming" stage.
+   * for a canonical row, and for a signal row or a games-table row the number
+   * of distinct source names across its signals (see distinctSignalSources).
+   * Gates the story card's "Consensus forming" stage and its single-report bar.
    */
   distinctRealSources?: number;
   trustLabel: string;
@@ -234,8 +234,8 @@ export function toBoardSignalSituation(signal: BoardSignalInput, league: Sport, 
     movementLabel: movementLabel(signal),
     score: signalPriorityScore(signal),
     confidence: signalConfidence(signal),
-    sourceCount: signalSourceCount(signal),
-    distinctRealSources: signalSourceCount(signal),
+    sourceCount: distinctSignalSources([signal]),
+    distinctRealSources: distinctSignalSources([signal]),
     trustLabel: signalTrustLabel(signal),
     lifecycle,
     lifecycleStage: signalOperationalLifecycle(signal),
@@ -260,6 +260,7 @@ export function toBoardGameSituation(
   const statusLabel = game.statusDescription ?? game.status ?? "Scheduled";
   const isLive = isLiveStatus(statusLabel);
   const topSignal = rankSignals(relatedSignals)[0];
+  const distinctSources = distinctSignalSources(relatedSignals);
   const marketMove = resolveSignalMarketMove(topSignal as { team?: string | null; lineMovement?: unknown } | undefined, {
     league,
     ...gameOpeners(game),
@@ -309,7 +310,9 @@ export function toBoardGameSituation(
     movementLabel: game.lineMovement ? "Market reaction" : topSignal ? movementLabel(topSignal) : undefined,
     score: topSignal ? signalPriorityScore(topSignal) + (isLive ? 8 : 0) : isLive ? 38 : 12,
     confidence: topSignal ? signalConfidence(topSignal) : 0,
-    sourceCount: relatedSignals.reduce((sum, signal) => sum + signalSourceCount(signal), 0),
+    // Distinct sources, not a sum: five rows from one feed are one source.
+    sourceCount: distinctSources,
+    distinctRealSources: distinctSources,
     trustLabel: topSignal ? signalTrustLabel(topSignal) : "Monitoring",
     lifecycle: topLifecycle,
     lifecycleStage: topSignal ? signalOperationalLifecycle(topSignal) : isLive ? "Developing" : "Detected",
@@ -345,25 +348,27 @@ export function buildBoardSituations({
   const publicSignals = signals.filter((signal) => hasValidPublicSignalIdentity(signal) && !isOpeningLineOnlyBoardSignal(signal));
   const byId = new Map<string, BoardGameInput>();
   for (const game of [...allGames, ...games]) if (game.id != null) byId.set(String(game.id), game);
+  // Which slate game each signal belongs to, by the one shared rule (see
+  // lib/signalGameAttachment): its own game_id, else its team(s) when exactly
+  // one game on the slate fits. A signal lands under at most one game.
+  const relatedByGame = attachSignalsToGames(publicSignals, games, boardSignalView, boardGameView, league);
+  const slateGameOf = new Map<BoardSignalInput, BoardGameInput>();
+  relatedByGame.forEach((related, i) => related.forEach(signal => slateGameOf.set(signal, games[i])));
   // The signal's own game, so its market move can be checked against that
-  // game's openers: the row its `game_id` names first, then the same predicate
-  // the game rows below use to collect their related signals, read the other
-  // way round. Ambiguous is the same as absent, because an opener from the
-  // wrong game is worse than no opener at all.
+  // game's openers: the row its `game_id` names first (from the whole table,
+  // not only the slate), then the slate game the rule above attached it to.
+  // Unattached is the same as absent, because an opener from the wrong game
+  // is worse than no opener at all.
   const gameForSignal = (signal: BoardSignalInput): { game?: BoardGameInput; own: boolean } => {
     const own = signal.gameId ? byId.get(String(signal.gameId)) : undefined;
     if (own) return { game: own, own: true };
-    const matches = games.filter(game => signalMatchesGame(signal, game));
-    return { game: matches.length === 1 ? matches[0] : undefined, own: false };
+    return { game: slateGameOf.get(signal), own: false };
   };
   const signalSituations = publicSignals.map(signal => {
     const { game, own } = gameForSignal(signal);
     return toBoardSignalSituation(signal, league, game, own);
   });
-  const gameSituations = games.map(game => {
-    const related = publicSignals.filter(signal => signalMatchesGame(signal, game));
-    return toBoardGameSituation(game, league, related);
-  });
+  const gameSituations = games.map((game, i) => toBoardGameSituation(game, league, relatedByGame[i]));
   return rankBoardSituations([...gameSituations, ...signalSituations]);
 }
 
@@ -648,24 +653,43 @@ export function groupSituationsByLane(situations: BoardSituation[]) {
   }));
 }
 
-function signalMatchesGame(signal: BoardSignalInput, game: BoardGameInput) {
-  const tokens = [
-    game.away,
-    game.home,
-    game.awayFull,
-    game.homeFull,
-    game.awayTeam,
-    game.homeTeam,
-    game.away_team,
-    game.home_team,
-  ].map(normalizeTeamToken).filter(Boolean);
+/** Words that name a league, not an outlet: "ESPN NFL" and "ESPN" are one source. */
+const LEAGUE_WORDS = new Set(["nfl", "nba", "mlb", "nhl", "cfb", "ncaa", "ncaaf", "ncaab", "wnba"]);
 
-  const signalTokens = [signal.team, signal.opponent].map(normalizeTeamToken).filter(Boolean);
-  return signalTokens.some(token => tokens.includes(token));
+/** One source name, reduced to the outlet it names. Empty when nothing is left. */
+export function normalizeSourceName(name?: string | null): string {
+  return String(name ?? "")
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(word => word && !LEAGUE_WORDS.has(word))
+    .join("");
 }
 
-function normalizeTeamToken(value?: string | null) {
-  return value?.toLowerCase().replace(/[^a-z0-9]/g, "").trim() ?? "";
+/**
+ * How many distinct sources stand behind these signals: distinct source names
+ * after normalization, so one feed counts once however many rows it wrote.
+ *
+ * Never a sum of the signals' own counts. A game row used to add up
+ * signalSourceCount over every signal it collected, so five one-source rows
+ * from one feed read "5 reports" and filled the bar.
+ *
+ * A signal that carries a count but no names is taken at its own count (the
+ * server's distinct count for that row), and several such signals at the
+ * largest of their counts, never their sum: without names there is no telling
+ * whether two rows' sources are the same ones, and the honest reading of
+ * "can't tell" is the smaller number.
+ */
+export function distinctSignalSources(signals: readonly BoardSignalInput[]): number {
+  const names = new Set<string>();
+  let unnamedMax = 0;
+  for (const signal of signals) {
+    const labels = ((signal as { sourceLabels?: Array<string | null> | null }).sourceLabels ?? [])
+      .map(normalizeSourceName)
+      .filter(Boolean);
+    if (labels.length) labels.forEach(label => names.add(label));
+    else unnamedMax = Math.max(unnamedMax, signalSourceCount(signal));
+  }
+  return Math.max(names.size, unnamedMax);
 }
 
 function movementLabel(signal: BoardSignalLike) {
