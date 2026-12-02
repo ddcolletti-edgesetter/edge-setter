@@ -22,6 +22,7 @@ import type { BoardSituation } from "./boardSituations";
 import { HOMEPAGE_LEAD_FRESH_HOURS, homepageLeadAgeHours } from "./leadRanker";
 import { badgeableInjuryDesignation } from "./injuryDesignation";
 import { isOfficialInjuryDesignationSource } from "@shared/injury-designation-source";
+import { liveSignalDistinctSources } from "./reportCount";
 
 /** At or over this, the chip becomes "N hours old" in gray (spec: States → Stale). */
 export const LEAD_STALE_AFTER_HOURS = HOMEPAGE_LEAD_FRESH_HOURS;
@@ -215,8 +216,10 @@ function factsFor(situation: IntelligenceSituation, game: StoryGameRow | null): 
     }
   }
 
-  // Reports: count and source names. Sportsbooks are "Books".
-  const count = Number(raw.source_count ?? 0);
+  // Reports: count and source names. Sportsbooks are "Books": a line move
+  // keeps source_count, the books quoted, labelled as books. Anything else
+  // prints the story's distinct sources, the same count as the rest of the card.
+  const count = isLineMove ? Number(raw.source_count ?? 0) : liveSignalDistinctSources(raw);
   if (count > 0) {
     const names = (raw.sources ?? []).map((s) => s.name).filter(Boolean);
     const sub = names.length > 2 ? `${names.slice(0, 2).join(", ")} +${names.length - 2}` : names.join(", ");

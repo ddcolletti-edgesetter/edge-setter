@@ -264,7 +264,7 @@ describe("4. no 'confirmed scratch' claim, and no VERIFIED on a single source", 
   });
 
   const cardText = (sourceCount: number) => {
-    const row = { ...toSituationRowData(canonicalSituationToBoardSituation(canonical({ lifecycleState: "confirmed", sourceCount }))), escalationState: "verified" as const, lifecycleVisualState: "verified" as const };
+    const row = { ...toSituationRowData(canonicalSituationToBoardSituation(canonical({ lifecycleState: "confirmed", sourceCount, distinctRealSources: sourceCount }))), escalationState: "verified" as const, lifecycleVisualState: "verified" as const };
     const { container } = render(React.createElement(SituationStoryCard, { story: toSituationStoryCardData(row, []) }));
     const text = container.textContent ?? "";
     cleanup();

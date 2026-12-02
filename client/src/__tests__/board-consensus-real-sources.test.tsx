@@ -14,8 +14,10 @@ import type { CanonicalSituation } from "@/lib/situationsApi";
  * engine's own snapshot events). Below that the card prints "Developing", and
  * its bar stops one segment short so it does not fill the consensus segment.
  *
- * Display only: sourceCount, lifecycle, confidence and the verified gate are
- * untouched, which the last tests pin.
+ * Display only: the stored sourceCount, lifecycle, lane, urgency and the
+ * verified gate are untouched, which the last tests pin. Since the one-count
+ * rule (reportCount.ts), every count the card PRINTS follows this field, so
+ * those printed words are the only thing that differs.
  *
  * On prod (2026-11-29) 35 board cards printed "Consensus forming" and 31 of
  * them had one real source: 11 showed "1" outright, 20 showed sourceCount 2 =
@@ -158,20 +160,27 @@ describe("story card: Consensus forming needs two real sources", () => {
   });
 });
 
-describe("display only: nothing else on the card moves", () => {
-  it("sourceCount, lifecycle, confidence, verification and the row's states are identical with and without the field", () => {
-    const strip = (story: ReturnType<typeof storyFor>) => {
-      const { row, ...rest } = story;
-      const { distinctRealSources: _ignored, ...rowRest } = row;
-      return { ...rest, row: rowRest };
+describe("display only: nothing but the printed count moves", () => {
+  it("stored sourceCount, lifecycle, lane, urgency and the row's states are identical; the printed count follows the field", () => {
+    const states = (story: ReturnType<typeof storyFor>) => {
+      const r = story.row;
+      return {
+        sourceCount: r.sourceCount, evidenceCount: r.evidenceCount, lane: r.lane, urgency: r.urgency, urgencyScore: r.urgencyScore,
+        escalationState: r.escalationState, lifecycleState: r.lifecycleState, lifecycleVisualState: r.lifecycleVisualState,
+        statusLabel: r.statusLabel, verificationState: r.verificationState, headline: story.headline, timing: story.timing,
+      };
     };
     for (const lifecycleState of ["escalating", "developing", "confirmed", "cooling"] as const) {
       const one = storyFor(canonicalSituationToBoardSituation(canonical({ lifecycleState, distinctRealSources: 1 })));
       const two = storyFor(canonicalSituationToBoardSituation(canonical({ lifecycleState, distinctRealSources: 2 })));
       expect(one.row.distinctRealSources).toBe(1);
       expect(two.row.distinctRealSources).toBe(2);
-      expect(strip(one)).toEqual(strip(two));
-      expect(one.sourceCount).toBe(2);
+      expect(states(one)).toEqual(states(two));
+      // The server's stored count (one feed + the engine) is unchanged ...
+      expect(one.row.sourceCount).toBe(2);
+      // ... and the card prints the distinct count.
+      expect(one.sourceCount).toBe(1);
+      expect(two.sourceCount).toBe(2);
     }
   });
 });

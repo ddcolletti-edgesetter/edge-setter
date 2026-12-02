@@ -1,6 +1,6 @@
-import type { BoardSituation } from "@/lib/boardSituations";
+import { distinctSignalSources, type BoardSignalInput, type BoardSituation } from "@/lib/boardSituations";
+import { printedReportCount } from "@/lib/reportCount";
 import { signalAgeMinutes, type BoardSignalLike } from "@/lib/signalBoardUx";
-import { publicConfidenceLabel } from "@/lib/storyLanguage";
 
 const STALE_THRESHOLD_MINUTES = 48 * 60;
 
@@ -124,11 +124,36 @@ function statusBadge(lane: string, confidence: number): { label: string; cls: st
   return { label: "Developing", cls: "is-developing" };
 }
 
-function confTone(score: number): string {
-  if (score >= 85) return "is-verified";
-  if (score >= 70) return "is-strong";
-  if (score >= 50) return "is-developing";
-  return "is-forming";
+/**
+ * The feed's third column: the evidence stage, read off distinct sources.
+ *
+ * It used to print publicConfidenceLabel(confidence), whose top band is
+ * "Strong pattern match". Nothing behind that row matches a pattern: no
+ * historical-match field reaches the board, and the confidence is the
+ * pipeline's prior for the signal type. What the row can say truthfully is how
+ * many distinct sources stand behind it.
+ */
+function evidenceStage(sources: number): { label: string; cls: string } {
+  if (sources >= 3) return { label: `${sources} sources`, cls: "is-strong" };
+  if (sources === 2) return { label: "2 sources", cls: "is-developing" };
+  if (sources === 1) return { label: "Single source", cls: "is-forming" };
+  return { label: "Detected", cls: "is-forming" };
+}
+
+/**
+ * Distinct sources across the rows a feed line stands for, by the server's
+ * source identity rule (lib/sourceIdentity): signal rows by their sources'
+ * identity keys, so "4 line moves" from one odds feed is one source; other
+ * rows by their own printed count, taken at the largest, never summed.
+ */
+function groupSources(group: readonly BoardSituation[]): number {
+  const signals = group
+    .filter((s) => s.kind === "signal" && s.signal)
+    .map((s) => s.signal as BoardSignalInput);
+  const others = group
+    .filter((s) => !(s.kind === "signal" && s.signal))
+    .map((s) => printedReportCount(s) ?? 0);
+  return Math.max(signals.length ? distinctSignalSources(signals) : 0, ...others, 0);
 }
 
 function isStale(s: BoardSituation): boolean {
@@ -170,9 +195,10 @@ function dedupeBySignalType(situations: BoardSituation[]): BoardSituation[] {
   }
   return [...groups.values()].map((group) => {
     const best = group.sort((a, b) => b.confidence - a.confidence)[0];
-    if (group.length <= 1) return best;
+    const sources = groupSources(group);
+    if (group.length <= 1) return { ...best, distinctRealSources: sources };
     const typeLabel = (best.signalType ?? best.title).replace(/_/g, " ");
-    return { ...best, id: `summary-${best.signalType ?? best.title}`, signalType: `${group.length} ${pluralTypeLabel(typeLabel)}`, player: undefined, team: undefined };
+    return { ...best, id: `summary-${best.signalType ?? best.title}`, signalType: `${group.length} ${pluralTypeLabel(typeLabel)}`, player: undefined, team: undefined, distinctRealSources: sources };
   });
 }
 
@@ -184,6 +210,7 @@ function SignalRow({ s }: { s: BoardSituation }) {
   const subject = s.player ?? s.team ?? "";
   const conf = Math.round(s.confidence);
   const { label, cls } = statusBadge(s.lane, conf);
+  const stage = evidenceStage(s.distinctRealSources ?? 0);
   return (
     <div className="bloomberg-row">
       <span className="bloomberg-topic">
@@ -191,7 +218,7 @@ function SignalRow({ s }: { s: BoardSituation }) {
         {subject && <small>{subject}</small>}
       </span>
       <span className={`bloomberg-status ${cls}`}>{label}</span>
-      <span className={`bloomberg-conf ${confTone(conf)}`}>{publicConfidenceLabel(conf)}</span>
+      <span className={`bloomberg-conf ${stage.cls}`}>{stage.label}</span>
     </div>
   );
 }

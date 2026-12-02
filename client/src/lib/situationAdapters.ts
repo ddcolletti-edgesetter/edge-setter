@@ -17,6 +17,7 @@ import {
 } from "./situationsApi";
 import { parsePipelineMoveSummary, resolveMarketMove, type MarketMove } from "./marketMove";
 import { publicConfidenceLabel } from "./storyLanguage";
+import { printedReportCount, reportCountText } from "./reportCount";
 
 export function canonicalSituationsToBoardSituations(
   situations: readonly CanonicalSituation[],
@@ -218,15 +219,22 @@ function confidenceMovementLabel(situation: CanonicalSituation) {
   return `Confidence cooling ${Math.round(delta)}`;
 }
 
+/**
+ * The count printed here is the card's one report count (see
+ * printedReportCount): the server's distinctRealSources, never `sourceCount`,
+ * which counts the engine's own snapshots and read "2 reports" for one feed.
+ */
 function sourceConvergenceLabel(situation: CanonicalSituation) {
   const agreement = situation.latestEvidence.find((event) => event.validatorAgreement)?.validatorAgreement;
+  const count = printedReportCount({ kind: "canonical", distinctRealSources: situation.distinctRealSources });
+  const reports = reportCountText(count, "Source check pending");
   if (situation.lifecycleState === "cooling" || situation.lifecycleState === "resolved") {
-    return `${situation.sourceCount} reports / pressure receding`;
+    return `${reports} / pressure receding`;
   }
-  if (agreement) return `${situation.sourceCount} reports / ${agreement}`;
-  if (situation.sourceCount >= 3) return `${situation.sourceCount} reports / convergence forming`;
-  if (situation.sourceCount >= 2) return `${situation.sourceCount} reports / corroborating`;
-  return `${situation.sourceCount} source / verification still thin`;
+  if (agreement) return `${reports} / ${agreement}`;
+  if ((count ?? 0) >= 3) return `${reports} / convergence forming`;
+  if ((count ?? 0) >= 2) return `${reports} / corroborating`;
+  return `${reports} / verification still thin`;
 }
 
 function storyKey(situation: BoardSituation) {
@@ -319,11 +327,27 @@ function computeConfidenceJourney(situation: CanonicalSituation): string | undef
   if (gapMinutes > CONFIDENCE_JOURNEY_MAX_HOURS * 60) return undefined;
 
   const peakLabel = publicConfidenceLabel(peak);
+  // "Still forming within 69h 27m" (prod /nba, 2026-12-02) names no level the
+  // story reached. It says it hadn't got anywhere, with a stopwatch on it.
+  // The journey prints only when the peak is a level ("Strong ...").
+  if (!/^strong/i.test(peakLabel)) return undefined;
   if (gapMinutes < 3) return `${peakLabel} at first signal`;
-  if (gapMinutes < 60) return `${peakLabel} within ${gapMinutes} min`;
-  const h = Math.floor(gapMinutes / 60);
-  const m = gapMinutes % 60;
-  return `${peakLabel} within ${m > 0 ? `${h}h ${m}m` : `${h}h`}`;
+  return `${peakLabel} within ${journeyDuration(gapMinutes)}`;
+}
+
+/**
+ * A clean duration that is still an upper bound, which is what "within"
+ * promises: minutes under an hour, hours (with minutes) under a day, then
+ * whole days, rounded up. 69h 27m reads "3d", not "69h 27m".
+ */
+function journeyDuration(gapMinutes: number): string {
+  if (gapMinutes < 60) return `${gapMinutes} min`;
+  if (gapMinutes < 24 * 60) {
+    const h = Math.floor(gapMinutes / 60);
+    const m = gapMinutes % 60;
+    return m > 0 ? `${h}h ${m}m` : `${h}h`;
+  }
+  return `${Math.ceil(gapMinutes / (24 * 60))}d`;
 }
 
 export function formatLeadGap(gapMinutes: number): string {

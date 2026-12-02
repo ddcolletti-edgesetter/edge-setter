@@ -5,7 +5,8 @@ import { SportsStoryVisual, leagueToSport } from "@/components/SportsMedia";
 import { StoryImpactBlocks } from "@/components/StoryImpactBlocks";
 import { Button } from "@/components/ui/button";
 import { resolveSportsImageAsset } from "@/lib/sportsImageAssets";
-import { evidenceCountText, publicStoryText, sourceCountText } from "@/lib/storyLanguage";
+import { printedReportCount, reportCountText, SINGLE_REPORT_LABEL } from "@/lib/reportCount";
+import { evidenceCountText, publicStoryText } from "@/lib/storyLanguage";
 import { cn } from "@/lib/utils";
 import type { SituationStoryCardData } from "./boardAdapters";
 
@@ -89,7 +90,7 @@ export function SituationStoryCard({ story, compact, featured, className, onOpen
         <div className="mt-3 flex min-w-0 flex-wrap items-center gap-1.5 border-t border-border/65 pt-2">
           <ProofPill label="Source trail" value={sourceTrailText(story)} />
           <ProofPill label="Timing" value={story.timing ?? story.lifecycle ?? story.row.statusLabel ?? "Developing"} />
-          <ProofPill label="Evidence" value={story.evidence ?? evidenceCountText(story.row.evidenceCount)} />
+          <ProofPill label="Evidence" value={story.evidence ?? evidenceCountText(distinctSources(story))} />
           {/* No "Verified" pill: see VERIFIED_STAGE. */}
           {story.row.confidenceJourney
             ? <ProofPill label="Confidence" value={story.row.confidenceJourney} />
@@ -284,18 +285,17 @@ function isSingleSource(story: SituationStoryCardData) {
 }
 
 /**
- * The distinct sources behind the card: the row's distinctRealSources when it
- * carries one (canonical rows from the server, signal and game rows from
- * distinctSignalSources), else its sourceCount.
+ * The distinct sources behind the card: the one count every number on the
+ * card prints (see printedReportCount). Never evidenceCount and never a
+ * canonical row's sourceCount.
  */
 function distinctSources(story: SituationStoryCardData) {
-  return story.row.distinctRealSources ?? story.sourceCount ?? 0;
+  return printedReportCount(story.row) ?? 0;
 }
 
 /** The Source trail pill: the distinct count, and one source in those words. */
 function sourceTrailText(story: SituationStoryCardData) {
-  const count = distinctSources(story);
-  return count === 1 ? SINGLE_SOURCE_LABEL : sourceCountText(count);
+  return reportCountText(distinctSources(story));
 }
 
 /**
@@ -324,7 +324,7 @@ const VERIFIED_STAGE = PROGRESS_STAGES.indexOf("Verified");
  * never fills past the second segment on one source, whatever the lifecycle.
  */
 const SINGLE_SOURCE_STAGE = PROGRESS_STAGES.indexOf("Signals aligning");
-const SINGLE_SOURCE_LABEL = "Single report";
+const SINGLE_SOURCE_LABEL = SINGLE_REPORT_LABEL;
 /** The word a demoted card prints instead, under the stage its bar stops at. */
 const DEMOTED_CONSENSUS_LABEL = "Developing";
 

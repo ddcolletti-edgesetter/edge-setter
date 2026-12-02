@@ -5,7 +5,8 @@ import { AgentCalibrationBadge } from "@/components/AgentCalibration";
 import { Badge } from "@/components/ui/badge";
 import { PlayerAvatar, TeamLogoImg, isUnknownTeamAbbr, toTeamAbbr } from "@/components/v2/SportVisuals";
 import type { MarketMove } from "@/lib/marketMove";
-import { isGenericUncertaintyLine, publicLifecycleLabel, publicStoryText, sourceCountText } from "@/lib/storyLanguage";
+import { printedReportCount, reportCountText } from "@/lib/reportCount";
+import { isGenericUncertaintyLine, publicLifecycleLabel, publicStoryText } from "@/lib/storyLanguage";
 import { cn } from "@/lib/utils";
 import type { BoardUrgency } from "./LiveGamePill";
 
@@ -214,7 +215,7 @@ export function SituationRow({ situation, selected, compact, copyVariant = "lega
   // Whether this row's "Confirmed" was earned. The pipeline sets a confirmed
   // verdict off a single designation, so the two chips below ask before
   // printing the word. See verifiedClaimIsBacked.
-  const verifiedClaimContext = { sourceCount: situation.sourceCount, officialSource: situation.officialSource };
+  const verifiedClaimContext = { sourceCount: printedReportCount(situation), officialSource: situation.officialSource };
   const lane = situation.lane ?? "background";
   const metrics = situation.metrics?.slice(0, compact ? 1 : 2) ?? [];
   const lifecycle = situation.lifecycleState ?? "developing";
@@ -303,19 +304,18 @@ export function SituationRow({ situation, selected, compact, copyVariant = "lega
               {marketText}
             </Badge>
           )}
-          {situation.sourceCount != null && (
-            <span className="text-[0.7rem] font-semibold text-muted-foreground tabular-nums">{copyVariant === "editorial" ? sourceCountText(situation.sourceCount) : `${situation.sourceCount} reports`}</span>
+          {/* The row's one report count (see printedReportCount), in both copy variants. */}
+          {printedReportCount(situation) != null && (
+            <span className="text-[0.7rem] font-semibold text-muted-foreground tabular-nums">{reportCountText(printedReportCount(situation))}</span>
           )}
           {typeof confidenceDelta === "number" && confidenceDelta !== 0 && (
             <span className={cn("max-w-full truncate text-[0.7rem] font-bold", confidenceDelta > 0 ? "text-[var(--es-green)]" : "text-[var(--es-amber)]")}>
               {confidenceDelta > 0 ? "Support building" : "Support easing"}
             </span>
           )}
-          {situation.evidenceCount != null && (
-            <span className="max-w-full truncate text-[0.7rem] font-semibold text-muted-foreground tabular-nums">
-              Evidence: {situation.evidenceCount}
-            </span>
-          )}
+          {/* No "Evidence: N" here. evidenceCount counts evidence events, and the
+              odds feed writes one per poll, so it printed 12 beside "Single
+              report" for one feed. The report count above is the row's one count. */}
           {metrics.map((metric) => (
             <span key={`${metric.label}-${metric.value}`} className={cn("max-w-full truncate text-[0.7rem] font-bold tabular-nums", metricTone(metric.tone))}>
               {copyVariant === "editorial"
@@ -332,7 +332,7 @@ export function SituationRow({ situation, selected, compact, copyVariant = "lega
             <AgentCalibrationBadge
               input={{
                 confidence,
-                sourceCount: situation.sourceCount,
+                sourceCount: printedReportCount(situation),
                 timingLabel: situation.timingStageLabel ?? situation.timingAdvantage,
                 storyType: situation.market ?? situation.lifecycleLabel,
                 marketReaction: situation.marketReaction,

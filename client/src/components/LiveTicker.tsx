@@ -135,10 +135,12 @@ export function buildBoardTickerItems(situations: CanonicalSituation[]): string[
       return `${s.league}: ${subject} watch tightening`;
     });
 
+  // Distinct real sources, not sourceCount: the engine's own snapshots make
+  // one feed read 2, so "NBA: 2 reports tracking market" was one odds feed.
   const multisource = situations
-    .filter((s) => s.sourceCount >= 2 && s.lifecycleState === "developing")
+    .filter((s) => (s.distinctRealSources ?? 0) >= 2 && s.lifecycleState === "developing")
     .slice(0, 2)
-    .map((s) => `${s.league}: ${s.sourceCount} reports tracking ${s.situationType.replace(/_/g, " ")}`);
+    .map((s) => `${s.league}: ${s.distinctRealSources} reports tracking ${s.situationType.replace(/_/g, " ")}`);
 
   return [...verified, ...escalating, ...multisource].filter(Boolean).slice(0, 8);
 }

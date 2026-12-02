@@ -20,6 +20,7 @@ import { publicConfidenceLabel } from "@/lib/storyLanguage";
 import { HOMEPAGE_LEAD_FRESH_HOURS, HOMEPAGE_LEAD_MAX_AGE_HOURS, LEAD_MAX_AGE_HOURS, ageHoursFrom, homepageLeadAgeHours, homepageLeadPool } from "@/lib/leadRanker";
 import { badgeableInjuryDesignation } from "@/lib/injuryDesignation";
 import { buildLeadCardSlots } from "@/lib/leadCardSlots";
+import { sourceIdentityKey } from "@/lib/sourceIdentity";
 import { AlertTriangle, RefreshCw, ShieldCheck, Zap } from "lucide-react";
 import { Link, useLocation } from "wouter";
 
@@ -680,7 +681,9 @@ function bloombergTimeAgo(iso: string): string {
 }
 
 function BloombergSignalRow({ situation }: { situation: IntelligenceSituation }) {
-  const sourceCount = situation.sources?.length ?? 0;
+  // The story's one count (distinct sources), not its sources array length,
+  // which listed the odds feed once per bookmaker name.
+  const sourceCount = situation.sourceSummary?.count ?? 0;
   const timeAgo = situation.timing?.firstSeen ? bloombergTimeAgo(situation.timing.firstSeen) : "";
   const topicRaw = situation.raw?.signal_type ?? situation.signalType ?? "";
   const topic = /^\d/.test(topicRaw)
@@ -1299,7 +1302,9 @@ function buildLivePressureContext(games: LiveGameSituation[], situations: Intell
   const nbaCount = games.filter((game) => game.league === "NBA").length;
   const marketCount = situations.filter((situation) => situation.marketReaction).length;
   const earlyCount = situations.filter((situation) => situation.timing.window === "Early").length;
-  const sourceCount = situations.reduce((total, situation) => total + situation.sourceSummary.count, 0);
+  // Distinct sources across the slate, never a sum: the same feed behind ten
+  // stories is one source, not ten reports.
+  const sourceCount = slateDistinctSources(situations);
   const weatherCount = situations.filter((situation) => situation.raw.weather_note).length;
   const league = mlbCount ? "MLB coverage active" : nbaCount ? "NBA watch" : "Cross-sport";
 
@@ -1937,6 +1942,22 @@ function publicAvailabilityStatus(value?: string | null) {
   if (normalized === "QUESTIONABLE") return "QUESTIONABLE";
   if (normalized === "DOUBTFUL") return "DOUBTFUL";
   return value.trim();
+}
+
+/**
+ * Distinct sources across many homepage stories, by the server's identity
+ * rule. Stories that name no sources count at the largest of their own counts,
+ * never the sum (same reading as distinctSignalSources).
+ */
+function slateDistinctSources(situations: readonly IntelligenceSituation[]): number {
+  const keys = new Set<string>();
+  let unnamedMax = 0;
+  for (const situation of situations) {
+    const own = (situation.raw?.sources ?? []).map((source) => sourceIdentityKey(source)).filter(Boolean);
+    if (own.length) own.forEach((key) => keys.add(key));
+    else unnamedMax = Math.max(unnamedMax, situation.sourceSummary.count);
+  }
+  return Math.max(keys.size, unnamedMax);
 }
 
 function publicSourceSummary(value?: string | null) {
