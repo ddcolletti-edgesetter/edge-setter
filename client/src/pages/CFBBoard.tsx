@@ -41,6 +41,7 @@ import { SituationStoryCard } from "../components/board/SituationStoryCard";
 import type { SituationLaneType } from "../components/board/SituationRow";
 import { fetchWithTimeout } from "../lib/fetchWithTimeout";
 import { publicGamesForLeague } from "../lib/publicDisplayHygiene";
+import { countSignalsForGame, type BoardAttachSignal } from "@/lib/signalGameAttachment";
 
 type CFBLiveGame = {
   id: number | string;
@@ -237,7 +238,7 @@ function CFBBoardInner() {
   const featured = selectFeaturedSituation(situations);
   const featuredDetails = featuredCopy(featured, "CFB");
   const livePills: LiveGamePillData[] = useMemo(
-    () => liveGames.map((game) => toLiveGamePillData(game, relatedSignalCount(game, rankedCFB), "cfb")),
+    () => liveGames.map((game) => toLiveGamePillData(game, relatedSignalCount(game, rankedCFB, liveGames), "cfb")),
     [liveGames, rankedCFB],
   );
   const visibleLanes = profile.laneOrder.filter((lane) => activeLane === "all" || activeLane === lane);
@@ -460,14 +461,13 @@ function canonicalTypeForFilter(filter: CFBFilterKey) {
   return map[filter] ?? null;
 }
 
-function relatedSignalCount(game: CFBLiveGame, signals: { team?: string | null; opponent?: string | null }[]) {
-  const away = game.awayTeam?.toLowerCase() ?? "";
-  const home = game.homeTeam?.toLowerCase() ?? "";
-  return signals.filter((signal) => {
-    const team = signal.team?.toLowerCase() ?? "";
-    const opponent = signal.opponent?.toLowerCase() ?? "";
-    return team === away || team === home || opponent === away || opponent === home;
-  }).length;
+/**
+ * How many signals belong to this game, by the shared rule in
+ * lib/signalGameAttachment: the signal's own game_id, else its team(s) when
+ * exactly one game on the slate fits. Never a bare team-token match.
+ */
+function relatedSignalCount(game: CFBLiveGame, signals: readonly BoardAttachSignal[], slate: readonly CFBLiveGame[]) {
+  return countSignalsForGame(game, signals, slate, "CFB");
 }
 
 function laneSummary(lane: SituationLaneType) {

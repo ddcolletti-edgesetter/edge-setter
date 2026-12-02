@@ -34,6 +34,7 @@ import { boardFilterFeedback, boardSortFeedback, compareSignals, signalIsActiona
 import { fetchWithTimeout } from "@/lib/fetchWithTimeout";
 import { containsPublicInvalidToken, hasCleanPublicTeamIdentity, hasCleanPublicText, publicGamesForLeague } from "@/lib/publicDisplayHygiene";
 import type { SituationLaneType } from "@/components/board/SituationRow";
+import { countSignalsForGame, type BoardAttachSignal } from "@/lib/signalGameAttachment";
 
 type Signal = {
   id: number | string;
@@ -220,7 +221,7 @@ export default function MLBBoard() {
   // View cap, not a filter: the ranking above is invisible when every row is
   // printed. See useBoardCardCap.
   const { visible: storyItems, hidden: hiddenCards, total: totalCards, showAll: showAllCards } = useBoardCardCap(allStoryItems);
-  const livePills = useMemo(() => liveGames.map((game) => toLiveGamePillData(game, relatedSignalCount(game, allSignals), "mlb")), [allSignals, liveGames]);
+  const livePills = useMemo(() => liveGames.map((game) => toLiveGamePillData(game, relatedSignalCount(game, allSignals, liveGames), "mlb")), [allSignals, liveGames]);
   const visibleLanes = profile.laneOrder.filter((lane) => activeLane === "all" || activeLane === lane);
   const hasSituations = cleanSituations.length > 0;
   const isInitialBoardLoading = !hasSituations && (isLoading || canonicalLoading || gamesLoading);
@@ -401,14 +402,13 @@ export default function MLBBoard() {
   );
 }
 
-function relatedSignalCount(game: LiveGame, signals: Signal[]) {
-  const away = game.awayTeam?.toLowerCase() ?? "";
-  const home = game.homeTeam?.toLowerCase() ?? "";
-  return signals.filter((signal) => {
-    const team = signal.team?.toLowerCase() ?? "";
-    const opponent = signal.opponent?.toLowerCase() ?? "";
-    return team === away || team === home || opponent === away || opponent === home;
-  }).length;
+/**
+ * How many signals belong to this game, by the shared rule in
+ * lib/signalGameAttachment: the signal's own game_id, else its team(s) when
+ * exactly one game on the slate fits. Never a bare team-token match.
+ */
+function relatedSignalCount(game: LiveGame, signals: readonly BoardAttachSignal[], slate: readonly LiveGame[]) {
+  return countSignalsForGame(game, signals, slate, "MLB");
 }
 
 function isCleanMlbSituation(situation: BoardSituation) {

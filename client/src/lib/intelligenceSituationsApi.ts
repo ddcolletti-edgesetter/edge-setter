@@ -3,6 +3,7 @@ import { fetchSignals, type LiveSignal } from "./signalsApi";
 import { publicGamesForLeague } from "./publicDisplayHygiene";
 import { publicConfidenceLabel } from "./storyLanguage";
 import { badgeableInjuryDesignation } from "./injuryDesignation";
+import { attachSignalsToGames, makeGameView, makeSignalView, type GameAttachView, type SignalAttachView } from "./signalGameAttachment";
 import { deriveVerificationState, evidenceFromLiveSignal, type VerificationStateResult } from "@shared/verification-state";
 
 export type EscalationState =
@@ -94,6 +95,13 @@ export type LiveGameSituation = {
   awayScore: number | null;
   activeSituations: number;
   topEscalation: EscalationState | null;
+  /**
+   * Ids of the situations attached to this game by the shared rule (see
+   * situationsForGames). The homepage game cards pick their story from these,
+   * so a card can only show a story its own count includes. Optional only for
+   * hand-built rows.
+   */
+  situationIds?: string[];
 };
 
 type GamesResponse = {
@@ -153,13 +161,13 @@ export async function fetchLiveGamesForSituations(
   const rows = table ?? await fetchGamesTable(league);
   const games = publicGamesForLeague(rows, league);
 
-  return games.slice(0, 12).map((game) => {
+  // Attached against the whole public slate, not the 12 shown: "exactly one
+  // game fits" is a claim about every game the team has on the board.
+  const attached = situationsForGames(situations, games, league);
+
+  return games.slice(0, 12).map((game, index) => {
     const id = String(game.id ?? game.source_game_id ?? "");
-    const gameSituations = situations.filter((situation) => {
-      if (situation.gameId && situation.gameId === id) return true;
-      const text = `${game.home_team ?? ""} ${game.away_team ?? ""}`.toLowerCase();
-      return Boolean(situation.subject.team && text.includes(situation.subject.team.toLowerCase()));
-    });
+    const gameSituations = attached[index];
     const topEscalation = gameSituations
       .map((situation) => situation.escalationState)
       .sort((a, b) => escalationRank[b] - escalationRank[a])[0] ?? null;
@@ -175,8 +183,62 @@ export async function fetchLiveGamesForSituations(
       awayScore: game.away_score ?? null,
       activeSituations: gameSituations.length,
       topEscalation,
+      situationIds: gameSituations.map((situation) => situation.id),
     };
   });
+}
+
+/** The other side of "AWAY @ HOME" / "A vs B" from `team`, or null. */
+function opponentFromSituationMatchup(matchup: string | null, team: string | null): string | null {
+  if (!matchup) return null;
+  const sides = matchup.split(/\s+@\s+|\s+vs\.?\s+|\s+at\s+/i).map((side) => side.trim()).filter(Boolean);
+  if (sides.length !== 2) return null;
+  const norm = (value: string | null) => String(value ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  if (!team) return null;
+  if (norm(sides[0]) === norm(team)) return sides[1];
+  if (norm(sides[1]) === norm(team)) return sides[0];
+  return null;
+}
+
+export function situationAttachView(situation: IntelligenceSituation): SignalAttachView {
+  const team = situation.subject.team;
+  return makeSignalView({
+    gameId: situation.gameId,
+    team,
+    opponent: opponentFromSituationMatchup(situation.subject.matchup, team),
+    time: situation.timing?.firstSeen,
+  });
+}
+
+export function gamesRowAttachView(game: {
+  id?: unknown;
+  source_game_id?: unknown;
+  away_team?: string | null;
+  home_team?: string | null;
+  away_team_name?: string | null;
+  home_team_name?: string | null;
+  game_time?: unknown;
+}): GameAttachView {
+  return makeGameView({
+    ids: [game.id, game.source_game_id],
+    away: [game.away_team, game.away_team_name],
+    home: [game.home_team, game.home_team_name],
+    start: game.game_time,
+  });
+}
+
+/**
+ * Situations grouped under the games they belong to, one array per game in
+ * the order of `games`, by the shared rule in lib/signalGameAttachment. It
+ * replaced a substring match that put a Mavericks injury on SAS @ MIL because
+ * "Marcus Sasser" contains "sas".
+ */
+export function situationsForGames<G extends Parameters<typeof gamesRowAttachView>[0]>(
+  situations: readonly IntelligenceSituation[],
+  games: readonly G[],
+  league?: string | null,
+): IntelligenceSituation[][] {
+  return attachSignalsToGames(situations, games, situationAttachView, gamesRowAttachView, league);
 }
 
 export function adaptSignalsToSituations(
