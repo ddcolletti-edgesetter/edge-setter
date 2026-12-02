@@ -206,6 +206,66 @@ function isCoachingHeadline(headline: string, description: string): boolean {
   return NAMED_EXIT.some(p => { const m = p.exec(headline); return !!m && descriptionTiesTitle(m[1], description); });
 }
 const INJURY_PATTERNS     = [/\binjur(?:ed|y)\b/i, /\btorn\s+(?:acl|mcl|achilles)\b/i, /\bout\s+(?:for\s+)?(?:season|year|game)\b/i, /\bdoubtful\b/i, /\bquestionable\b/i, /\bIR\b/, /\bIL-/i];
+// NFL only (other leagues pending census): status and practice-report shapes the
+// patterns above miss, e.g. "Shough out indefinitely due to separated shoulder",
+// "Tyler Shough: Could be done for season", "Kyren Williams: Remains limited".
+// These run on the HEADLINE ONLY; the legacy patterns above keep headline +
+// description. Each needs an injury-report context word, so bare "limited",
+// "full" or "ready" never match ("limited edition jersey", "full 7-round mock").
+const DAY = String.raw`(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)`;
+const NFL_AVAILABILITY_PATTERNS = [
+  /\bout\s+indefinitely\b/i,
+  /\bout\s+for\s+the\s+(?:rest\s+of\s+the\s+)?season\b/i,
+  // "limited in practice", "limited Wednesday", "logs limited session"; never bare "limited"
+  new RegExp(String.raw`\blimited\s+(?:(?:in|at|during)\s+(?:(?:${DAY}|walkthrough|the|team|individual)(?:'s)?\s+)?practice|practice|participant|participation|session|${DAY})\b`, "i"),
+  // "after full practice", "practiced in full"; not "full practice squad/schedule"
+  /\bfull\s+(?:practice|participant|participation)\b(?!\s+(?:squad|schedule|facility|field|dates?|times?)\b)/i,
+  /\bpractic(?:ed|es|ing)\s+(?:in\s+full|fully)\b/i,
+  /\bfully\s+participat(?:ed|es|ing)\b/i,
+];
+// "Done for (the) season": also said of eliminated teams ("Jets done for the season
+// after loss"), so it's rejected when the words right before it are only team
+// words or a "playoff hopes"/"season" subject.
+const DONE_FOR_SEASON = /\b(?:done|finished)\s+for\s+(?:the\s+)?(?:rest\s+of\s+the\s+)?(?:season|year)\b/i;
+function isPlayerDoneForSeason(headline: string): boolean {
+  const m = DONE_FOR_SEASON.exec(headline);
+  if (!m) return false;
+  const before = headline.slice(0, m.index)
+    .replace(/(?:\b(?:are|is|could|may|might|likely|probably|officially|be|now|all\s+but)\s*)+$/i, "")
+    .trim();
+  if (/\b(?:playoff|hopes|season|year|chances|odds)\W*$/i.test(before)) return false;
+  const tokens = (before.split(/[:;,.!?—–-]/).filter(seg => seg.trim()).pop() ?? "").replace(/['’]s?\b/g, "").trim().split(/\s+/).filter(Boolean);
+  return !(tokens.length > 0 && tokens.every(t => TEAM_NAME_WORDS.has(t) || /^the$/i.test(t)));
+}
+// Rotowire-style "First Last: <status>" player headlines. These shapes are too
+// loose without a player label: "Rams' run game remains limited", "Bills ready
+// for Sunday's showdown". A label made only of team words ("Kansas City:") is
+// rejected.
+const PLAYER_LABEL = /^([A-Z][\w.'’-]+(?:\s+[A-Z][\w.'’-]+){1,3}):\s+(.*)$/;
+const PLAYER_STATUS_PATTERNS = [
+  // "Kyren Williams: Remains limited", "X: Limited again Wednesday"; not "X: Limited to 12 snaps"
+  /^(?:(?:remains?|remained|was|is|still|listed\s+as|logs?|logged)\s+)?limited\b(?!\s+(?:to|edition|role|snaps|reps|work(?:load)?|playing\s+time|action|opportunities|touches|usage|series|number|run)\b)/i,
+  // "Kenneth Walker: Ready for Thursday", "X: On track for Sunday"
+  new RegExp(String.raw`^(?:(?:should|will|expects?\s+to|expected\s+to)\s+be\s+|is\s+)?(?:ready\s+(?:to\s+go\s+)?for|on\s+track\s+(?:to\s+play\s+)?for)\s+${DAY}\b`, "i"),
+];
+function isPlayerStatusHeadline(headline: string): boolean {
+  const m = PLAYER_LABEL.exec(headline);
+  if (!m || m[1].split(/\s+/).every(t => TEAM_NAME_WORDS.has(t))) return false;
+  return PLAYER_STATUS_PATTERNS.some(p => p.test(m[2]));
+}
+// NFL only: a negated injury mention ("struggles 'not injury-related at all'",
+// "no injury", "injury-free") is masked out before any injury pattern runs.
+const INJURY_NEGATIONS = /\bnot\s+(?:an?\s+)?injury[\s-]?related\b|\bnon[\s-]?injury(?:[\s-]related)?\b|\bnot\s+(?:an?\s+|due\s+to\s+(?:an?\s+)?)?injur(?:y|ed)\b|\bno\s+injur(?:y|ies)\b|\binjury[\s-]free\b/gi;
+function maskInjuryNegations(s: string): string { return s.replace(INJURY_NEGATIONS, " "); }
+function isNflInjury(headline: string, description: string): boolean {
+  const h = maskInjuryNegations(headline);
+  if (INJURY_PATTERNS.some(p => p.test(h))) return true;
+  if (NFL_AVAILABILITY_PATTERNS.some(p => p.test(h)) || isPlayerDoneForSeason(h) || isPlayerStatusHeadline(h)) return true;
+  // A headline that explicitly denies an injury isn't overruled by its description.
+  if (h !== headline) return false;
+  const d = maskInjuryNegations(description);
+  return INJURY_PATTERNS.some(p => p.test(d));
+}
 const TRANSACTION_PATTERNS = [/\btrad(?:ed|e)\b/i, /\bsign(?:ed|s)\b/i, /\breleased\b/i, /\bwaived\b/i, /\bextension\b/i, /\bdrafted\b/i];
 const LINEUP_PATTERNS      = [/\bstarting\b/i, /\binactive\b/i, /\bscratched\b/i, /\bgame\s+time\s+decision\b/i, /\bGTD\b/i, /\bdepth\s+chart\b/i];
 const TRANSFER_PATTERNS    = [/\btransfer\s+portal\b/i, /\bcommits?\s+to\b/i, /\bdecommit/i];
@@ -217,7 +277,9 @@ type EventType = "eligibility_ruling" | "coaching_change" | "transaction" | "inj
  * merely mentions a coach can't win; the description may only corroborate a title
  * for a title-less headline exit ("Raiders fire Pete Carroll"). Other leagues use
  * LEGACY_COACHING_PATTERNS on headline + description (NFL-only fix; other leagues
- * pending census). Every other class runs on headline + description, as before.
+ * pending census). NFL injury: legacy patterns on headline + description, the
+ * availability patterns on the headline only, negated mentions masked first (see
+ * isNflInjury). Every other class runs on headline + description, as before.
  */
 export function classifyText(league: string, headline: string, description: string, tierBonus: number): { eventType: EventType; confidence: number; signalType: string } | null {
   const text = `${headline} ${description}`;
@@ -226,7 +288,10 @@ export function classifyText(league: string, headline: string, description: stri
     : LEGACY_COACHING_PATTERNS.some(p => p.test(text));
   if (ELIGIBILITY_PATTERNS.some(p => p.test(text))) return { eventType: "eligibility_ruling", confidence: Math.min(95, 88 + tierBonus), signalType: "eligibility_ruling" };
   if (coaching)                                     return { eventType: "coaching_change",    confidence: Math.min(95, 82 + tierBonus), signalType: "coaching_change" };
-  if (INJURY_PATTERNS.some(p => p.test(text)))      return { eventType: "injury_update",      confidence: Math.min(92, 74 + tierBonus), signalType: "injury_update" };
+  const injury = league === "NFL"
+    ? isNflInjury(headline, description)
+    : INJURY_PATTERNS.some(p => p.test(text));
+  if (injury)                                       return { eventType: "injury_update",      confidence: Math.min(92, 74 + tierBonus), signalType: "injury_update" };
   if (LINEUP_PATTERNS.some(p => p.test(text)))      return { eventType: "lineup_change",      confidence: Math.min(90, 70 + tierBonus), signalType: "lineup_change" };
   if (TRANSACTION_PATTERNS.some(p => p.test(text))) return { eventType: "transaction",        confidence: Math.min(90, 72 + tierBonus), signalType: "transaction" };
   if (TRANSFER_PATTERNS.some(p => p.test(text)))    return { eventType: "transaction",        confidence: Math.min(88, 76 + tierBonus), signalType: "transfer_portal" };
