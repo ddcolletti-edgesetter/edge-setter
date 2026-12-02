@@ -5,6 +5,7 @@ import { publicConfidenceLabel } from "./storyLanguage";
 import { liveSignalDistinctSources } from "./reportCount";
 import { badgeableInjuryDesignation } from "./injuryDesignation";
 import { attachSignalsToGames, makeGameView, makeSignalView, type GameAttachView, type SignalAttachView } from "./signalGameAttachment";
+import { structuredSignalDetail } from "./sourceText";
 import { deriveVerificationState, evidenceFromLiveSignal, type VerificationStateResult } from "@shared/verification-state";
 
 export type EscalationState =
@@ -293,7 +294,8 @@ export function adaptSignalToSituation(
     gameId: signal.game_id,
     signalType: signal.signal_type,
     headline: signal.headline,
-    currentRead: signal.body || signal.action_note || signal.headline,
+    // Never signal.body: that is the feed's own prose (see lib/sourceText).
+    currentRead: structuredSignalDetail(signal),
     whyItMatters: signal.why_it_matters || "This situation can affect pricing, availability, roles, or game context before broad confirmation.",
     actionWindow: signal.action_note || timingActionWindow(timingWindow),
     subject: {

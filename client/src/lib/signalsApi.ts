@@ -20,6 +20,7 @@
  */
 
 import { sourceIdentityKey } from "./sourceIdentity";
+import { structuredSignalDetail } from "./sourceText";
 import { apiRequest } from "./queryClient";
 import type { V2Signal, SignalType, Verdict } from "../data/v2MockData";
 import type { NFLSignal, NFLSignalType } from "../data/nflMockData";
@@ -317,7 +318,8 @@ export function adaptToV2Signal(ls: LiveSignal, sport: "NBA" | "MLB"): V2Signal 
     opponent:     opponentFromMatchup(ls.matchup, ls.team),
     gameId:       ls.game_id ?? undefined,
     headline:     ls.headline,
-    detail:       ls.body,
+    detail:       structuredSignalDetail(ls),
+    sourceText:   ls.body,
     why_it_matters:   ls.why_it_matters,
     action_takeaway:  ls.action_note,
     verdict:      (ls.verdict as Verdict) ?? "likely",
@@ -367,7 +369,8 @@ export function adaptToNFLSignal(ls: LiveSignal): NFLSignal & { _score: SignalSc
     opponent:     opponentFromMatchup(ls.matchup, ls.team),
     gameId:       ls.game_id ?? undefined,
     headline:     ls.headline,
-    detail:       ls.body,
+    detail:       structuredSignalDetail(ls),
+    sourceText:   ls.body,
     why_it_matters:   ls.why_it_matters,
     action_takeaway:  ls.action_note,
     verdict:      ls.verdict as Verdict,
@@ -417,7 +420,8 @@ export function adaptToCFBSignal(ls: LiveSignal): CFBSignal & { _score: SignalSc
     opponent:     opponentFromMatchup(ls.matchup, ls.team),
     gameId:       ls.game_id ?? undefined,
     headline:     ls.headline,
-    detail:       ls.body,
+    detail:       structuredSignalDetail(ls),
+    sourceText:   ls.body,
     why_it_matters:   ls.why_it_matters,
     action_takeaway:  ls.action_note,
     verdict:      ls.verdict as Verdict,

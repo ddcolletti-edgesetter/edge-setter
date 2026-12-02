@@ -227,7 +227,6 @@ export default function FlagshipHome() {
   const livePreviewAction = String(firstSignalValue(
     (livePreview as any).action_note,
     (livePreview as any).action_takeaway,
-    (livePreview as any).body,
     isCanonicalSituation(livePreview) ? canonicalConfidenceSummary(livePreview) : null,
     HERO_SIGNAL.action_takeaway,
   ) ?? HERO_SIGNAL.action_takeaway);
