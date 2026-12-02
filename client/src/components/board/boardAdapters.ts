@@ -5,6 +5,7 @@ import type { Sport } from "@/lib/leagueModifiers";
 import type { CanonicalSituation } from "@/lib/situationsApi";
 import { hasCleanPublicTeamIdentity, hasCleanPublicText, hasMalformedPublicMatchup, isValidTeamToken, publicFallbackLabel, storyTitleHasValidPlayerName } from "@/lib/publicDisplayHygiene";
 import { deriveSignalVerificationState } from "@/lib/signalVerification";
+import { withoutEngineRationale } from "@/lib/engineRationale";
 import { evidenceCountText, humanizeSignalType, marketFocusHeadline, publicConfidenceLabel, publicLifecycleLabel, publicStoryText, publicTimingLabel, publicUrgencyLabel, isGenericUncertaintyLine, verifiedClaimIsBacked } from "@/lib/storyLanguage";
 import { toTeamAbbr } from "@/components/v2/SportVisuals";
 import { cfbGamesSchool, storedGameNames, teamDisplayLabel, teamDisplayName } from "@/lib/teamDisplayNames";
@@ -255,8 +256,12 @@ export function toLiveGamePillData(
     //
     // A LIVE game is gated too: `clock` carries the live status separately, and
     // the value this would print is still the stored kickoff.
+    //
+    // The day travels with the time. "12:10 AM" alone sat on two PHI rows,
+    // yesterday's MEM @ PHI final and tonight's DEN @ PHI (prod /nba,
+    // 2026-12-02); "Wed 12:10 AM" and "Thu 12:10 AM" are two different games.
     period: kickoffIsTrustedForLeague(sport)
-      ? game.time ?? formatGameTime(game.gameDate ?? game.game_time)
+      ? game.time ?? formatSlateTime(game.gameDate ?? game.game_time)
       : undefined,
     market: [game.spread, game.total].filter(Boolean).join(" / ") || undefined,
     note: game.network ?? game.conference ?? undefined,
@@ -353,7 +358,7 @@ export function toSituationRowData(situation: BoardSituation): SituationRowData 
     lifecycleState: lifecycleStateForLabel(situation.lifecycleStage),
     lifecycleVisualState: canonical ? lifecycleVisualState(canonical) : lifecycleVisualStateForLabel(situation.lifecycleStage),
     confidenceDelta,
-    confidenceMovementLabel: canonical ? confidenceMovementSummary(canonical) : fallbackConfidenceStage(situation),
+    confidenceMovementLabel: canonical ? confidenceMovementSummary(canonical, reports) : fallbackConfidenceStage(situation),
     evidenceCount: canonical?.evidenceCount,
     evidenceGrowthLabel: canonical ? evidenceGrowthLabel(canonical) : withoutTemplateSentences(fanSafeContext(signal?.why_it_matters ?? signal?.detail)),
     sourceProgressLabel: canonical ? sourceProgressLabel(canonical, reports) : fallbackSourceProgress(situation),
@@ -657,8 +662,12 @@ const verification = publicStoryText(mappedVerification, row.league);
     // the tile rather than printing three stubs.
     row.sourceProgressLabel ?? (reports ? reportCountText(reports) : undefined),
     confidence ? publicConfidenceLabel(confidence, strengthContext) : undefined,
-    row.timingStageLabel ?? row.timingAdvantage,
   ].filter(Boolean);
+  // The card's own timing (below), so the two cannot disagree.
+  const timing = storyTimingLabel(row, gameMatch);
+  // Only a timing the row carries: with none, storyTimingLabel answers the
+  // "Timing check pending" placeholder, which is not a thing we know.
+  if (timing && (row.timingStageLabel ?? row.timingAdvantage ?? row.marketMove)) knownParts.push(timing);
   const edgeSetterKnows = knownParts.length ? cleanStoryLine(knownParts.join(" / ")) : undefined;
   const watchNext = storyWatchNext(row);
 
@@ -713,10 +722,38 @@ const verification = publicStoryText(mappedVerification, row.league);
     }),
     verification,
     evidence: evidenceLabel(row),
-    timing: publicTimingLabel(row.timingStageLabel ?? row.timingAdvantage, row.league),
+    timing,
     market: row.marketReaction ?? row.market,
     row,
   };
+}
+
+/**
+ * How long before its game a line move may be called a pre-game market
+ * reaction. Outside it the move is just a move, and the card prints its age.
+ */
+export const PRE_GAME_MARKET_WINDOW_HOURS = 6;
+
+/**
+ * The Timing pill. A market move reads "Pre-tip market reaction" (NBA) or
+ * "Pre-game market reaction" only when its game starts within
+ * PRE_GAME_MARKET_WINDOW_HOURS and has not started, by a kickoff time we trust
+ * (KICKOFF_TRUSTED_LEAGUES). Otherwise it prints the age it has ("Updated 4h
+ * ago"), or nothing. On prod (2026-12-02) SAS @ DAL, two days out, read
+ * "Pre-tip market reaction": publicTimingLabel answered that for any NBA text
+ * mentioning a market, with no clock behind it. Non-market timing is unchanged.
+ */
+function storyTimingLabel(row: SituationRowData, gameMatch: StoryGameMatch | undefined, now: number = Date.now()): string | undefined {
+  const raw = row.timingStageLabel ?? row.timingAdvantage;
+  const isMarket = Boolean(row.marketMove) || /market|line move/i.test(String(raw ?? ""));
+  if (!isMarket) return publicTimingLabel(raw, row.league);
+  const start = gameMatch && kickoffIsTrustedForLeague(row.league)
+    ? new Date(gameMatch.game.gameDate ?? gameMatch.game.game_time ?? "").getTime()
+    : Number.NaN;
+  if (Number.isFinite(start) && start > now && start - now <= PRE_GAME_MARKET_WINDOW_HOURS * 3_600_000) {
+    return row.league?.toUpperCase() === "NBA" ? "Pre-tip market reaction" : "Pre-game market reaction";
+  }
+  return row.timestamp ? `Updated ${row.timestamp}` : undefined;
 }
 
 export function toSituationStoryCards(rows: SituationRowData[], games?: readonly AnyBoardGame[]) {
@@ -841,7 +878,9 @@ export function featuredCopy(situation: BoardSituation | null, league: Sport) {
     verified: isSituationVerified({ escalationState }),
   };
   return {
-    title: fanFirstTitle(situation, canonical),
+    // An injury lead's title is the card headline's template, not the feed's
+    // own "Cormac Ryan (undisclosed) — Day-to-day" (#151 item 10).
+    title: injuryTemplateHeadline(toSituationRowData(situation)) ?? fanFirstTitle(situation, canonical),
     summary: fanFirstSummary(situation, signal, canonical),
     primaryRead: fanFirstPrimaryRead(situation, signal, canonical),
     // Nothing. This is the lead block's "Why it matters", and what used to fill
@@ -956,11 +995,11 @@ function lifecycleVisualStateForLabel(label?: string): SituationLifecycleVisualS
  * no-agreement branch added "12 evidence events": one feed re-polled, a third
  * number on the same card. The agreement is the only thing printed next to it.
  */
-function sourceProgressLabel(canonical: CanonicalSituation, reports: number | undefined) {
-  const agreement = canonical.latestEvidence.find((event) => event.validatorAgreement)?.validatorAgreement;
-  const sourceCount = reportCountText(reports);
-  if (agreement) return `${sourceCount} / ${agreement}`;
-  return sourceCount;
+function sourceProgressLabel(_canonical: CanonicalSituation, reports: number | undefined) {
+  // The count alone. The validator agreement it used to carry ("Single report
+  // / Validator agreement is partial") is the engine's score, not a fact
+  // about the sources. See lib/engineRationale.
+  return reportCountText(reports);
 }
 
 function evidenceChain(canonical: CanonicalSituation, reports: number | undefined): SituationEvidenceStep[] {
@@ -979,7 +1018,7 @@ function evidenceChain(canonical: CanonicalSituation, reports: number | undefine
     // The report count, not evidenceCount: the odds feed writes an evidence
     // event per poll, so "12 events" was one feed counted twelve times.
     { label: "Evidence", value: reportCountText(reports), state: sourceState },
-    { label: "Confidence", value: confidenceMovementSummary(canonical), state: confidenceState },
+    { label: "Confidence", value: confidenceMovementSummary(canonical, reports), state: confidenceState },
     { label: "Timing", value: timingStageLabel(canonical), state: timingState },
     {
       label: hasOfficial ? "Official" : hasMarket ? "Market reaction" : "Watch next",
@@ -1001,10 +1040,11 @@ function fallbackEvidenceChain(situation: BoardSituation): SituationEvidenceStep
   ];
 }
 
-function confidenceMovementSummary(canonical: CanonicalSituation) {
-  const delta = canonical.confidenceHistoryPreview[0]?.delta;
-  if (typeof delta === "number" && delta > 0) return `building +${Math.round(delta)}`;
-  if (typeof delta === "number" && delta < 0) return `cooling ${Math.round(delta)}`;
+function confidenceMovementSummary(canonical: CanonicalSituation, reports: number | undefined) {
+  // The engine's own score moving is not a story fact ("building +7" is
+  // "Confidence building +N" in short), and one source cannot read "strong".
+  // The evidence stage stands in for both. See evidenceStageLabel.
+  if ((reports ?? 0) < 2) return evidenceStageLabel(reports);
   if (canonical.confidence >= 75) return "strong support";
   if (canonical.confidence >= 55) return "forming";
   return "thin";
@@ -1076,9 +1116,7 @@ export function withoutTemplateSentences(value?: string | null): string | undefi
   return text || undefined;
 }
 
-function sourceConvergenceStage(canonical: CanonicalSituation, reports: number | undefined) {
-  const agreement = canonical.latestEvidence.find((event) => event.validatorAgreement)?.validatorAgreement;
-  if (agreement) return agreement;
+function sourceConvergenceStage(_canonical: CanonicalSituation, reports: number | undefined) {
   if ((reports ?? 0) >= 3) return "source agreement";
   if ((reports ?? 0) >= 2) return "corroborated";
   return "single-source";
@@ -1253,7 +1291,11 @@ function storyTypeFromRow(row: SituationRowData) {
   if (text.includes("pitcher") || text.includes("starter")) return "Pitcher watch";
   if (text.includes("weather")) return "Weather watch";
   if (text.includes("market") || text.includes("movement")) return "Market reaction";
-  if (row.matchup) return "Matchup watch";
+  // A roster move is a roster move, game or not. "Matchup watch" sat on 22
+  // gameless MLB DFAs because `matchup` falls back to the team alone.
+  if (/designated for assignment|\broster\b|\btransaction\b|\breleased\b|\bwaived\b|\btraded\b|\bsigned\b|\bclaimed\b|\boptioned\b|\brecalled\b/.test(text)) return "Roster move";
+  // Only a real pairing is a matchup: both sides, from a games row.
+  if (row.sportsIdentity?.sideKnown && row.matchup) return "Matchup watch";
   return publicLifecycleLabel(row.lifecycleLabel) ?? "Developing story";
 }
 
@@ -1297,6 +1339,29 @@ function withoutScoreFragment(value: string): string {
     .trim();
 }
 
+/**
+ * An injury story's headline from structured facts: player, body part when the
+ * report names one, team. Shared by card headlines and the lead's title, so
+ * "Cormac Ryan (undisclosed) — Day-to-day" (an injury feed's own title) prints
+ * on neither (#151 item 10). Undefined for anything that is not an injury row.
+ */
+export function injuryTemplateHeadline(row: SituationRowData): string | undefined {
+  if (row.kind === "game") return undefined;
+  const context = `${row.title} ${row.subtitle ?? ""} ${row.market ?? ""}`.toLowerCase();
+  const player = row.sportsIdentity?.player ?? playerFromRawTitle(row.title);
+  if (!player) return undefined;
+  const team = row.sportsIdentity?.team ?? row.sportsIdentity?.awayTeam ?? teamFromRawTitle(row.title);
+  const subject = team && team !== player ? `${team} availability` : "availability";
+  const injury = injuryPart(context);
+  if (injury) return `${player} ${injury} injury puts ${subject} in focus`;
+  // An injury row whose feed gave no body part ("James Neal III (Undisclosed)
+  // — OUT", ESPN's own injury-type value) fell through to the raw title. Same
+  // template from the same structured facts, without the part we do not have.
+  // The designation is the badge's to print (badgeableInjuryDesignation).
+  if (isInjuryRow(row)) return `${player} injury puts ${subject} in focus`;
+  return undefined;
+}
+
 function buildEditorialHeadline(row: SituationRowData, matchup?: string) {
   // `raw` is only ever printed — it is the final fallthrough below and nothing
   // branches on it — so it is the one place the names version belongs. Every
@@ -1312,12 +1377,9 @@ function buildEditorialHeadline(row: SituationRowData, matchup?: string) {
   const player = row.sportsIdentity?.player ?? (isGameRow ? undefined : playerFromRawTitle(row.title));
   const team = row.sportsIdentity?.team ?? row.sportsIdentity?.awayTeam ?? teamFromRawTitle(row.title);
   const opponent = row.sportsIdentity?.opponent ?? row.sportsIdentity?.homeTeam;
-  const injury = injuryPart(context);
 
-  if (injury && player) {
-    const subject = team && team !== player ? `${team} availability` : "availability";
-    return `${player} ${injury} injury puts ${subject} in focus`;
-  }
+  const injuryHeadline = injuryTemplateHeadline(row);
+  if (injuryHeadline) return injuryHeadline;
 
   if (isMarketDominantTitle(row.title) || context.includes("market")) {
     const label = namedMatchup(row.sportsIdentity) ?? cleanPublicMatchupLabel(matchup, team, opponent);
@@ -1358,7 +1420,7 @@ function buildEditorialHeadline(row: SituationRowData, matchup?: string) {
  */
 /**
  * "DAL total moves 48.5 → 54.5" / "DAL spread moves −3.5 → −4.5", or the
- * no-opener form "DAL total now 54.5".
+ * no-opener form "DAL total 54.5" (the current line, not a move).
  *
  * Undefined when the row carries no resolved move, or when there is nothing to
  * call the game by — a headline is the one line that has to stand alone, and
@@ -1522,7 +1584,10 @@ function storyWhatHappened(row: SituationRowData) {
   // clear." (or the NBA "pre-tip ... availability" version) on every market
   // card in the league: a claim about what the market knew, made identically
   // for every move, with no field on the row behind it.
-  if (row.marketMove) return `${row.marketMove.text}.`;
+  // A move from a checkable opener only. Without one the "move" is the current
+  // line, which the headline already prints, and it is not a thing that
+  // happened.
+  if (row.marketMove) return row.marketMove.fromOpener ? `${row.marketMove.text}.` : undefined;
   const summary = cleanStoryLine(row.subtitle ?? row.marketReaction ?? row.market);
   if (summary && summary.toLowerCase() !== headline.toLowerCase()) return specificOrNothing(factualEvent(summary, row));
   return specificOrNothing(factualEvent(cleanRawReport(row.title), row));
@@ -1624,6 +1689,17 @@ function teamFromRawTitle(value?: string) {
   return match?.[1];
 }
 
+/**
+ * An injury row: it carries a designation, or its title is the injury
+ * adapters' own "<player> (<injury type>) — <status>" shape.
+ */
+function isInjuryRow(row: SituationRowData): boolean {
+  // The designation the badge would print, not the raw field: a fabricated
+  // "Questionable" (see badgeableInjuryDesignation) does not make an injury.
+  if (badgeableInjuryDesignation(row.injuryDesignation, `${row.title} ${row.subtitle ?? ""}`, row.injuryDesignationSource)) return true;
+  return /\([^)]{2,40}\)\s*[—–-]\s*(?:out|questionable|doubtful|probable|day[- ]to[- ]day|ir|injured reserve|suspended)\b/i.test(row.title ?? "");
+}
+
 function injuryPart(text: string) {
   const injury = text.match(/\b(finger|pinky|thumb|hand|wrist|ankle|knee|hamstring|quad|calf|foot|toe|shoulder|back|neck|rib|hip|groin|illness|concussion)\b/i)?.[1];
   if (!injury) return null;
@@ -1667,13 +1743,14 @@ function fanFirstTitle(situation: BoardSituation, canonical?: CanonicalSituation
     const team = situation.team ?? situation.awayTeam ?? canonical?.teams?.[0]
     const context = `${situation.signalType ?? ''} ${situation.sourceText ?? situation.detail ?? ''}`.toLowerCase()
     if (team) {
-      if (context.includes('eligibility')) return `${team} eligibility ruling under review`
-      if (context.includes('injury') || context.includes('availability')) return `${team} availability update under review`
+      // No "under review": nothing records a review. The update is the fact.
+      if (context.includes('eligibility')) return `${team} eligibility ruling`
+      if (context.includes('injury') || context.includes('availability')) return `${team} availability update`
       if (context.includes('transfer')) return `${team} transfer portal update`
       if (context.includes('roster') || context.includes('depth')) return `${team} roster update`
       return `${team} story update`
     }
-    return `${situation.league ?? 'CFB'} story under review`
+    return `${situation.league ?? 'CFB'} story update`
   }
   const rawTitle = situation.title.trim();
   if (situation.kind === "game") return rawTitle;
@@ -1681,29 +1758,46 @@ function fanFirstTitle(situation: BoardSituation, canonical?: CanonicalSituation
   const identity = fanIdentityLabel(situation, canonical);
   const context = fanContextLabel(situation);
   if (situation.lifecycleStage === "Verified" || situation.lifecycleStage === "Consensus Forming") {
-    return `${identity} ${context} moving toward confirmation`;
+    return `${identity} ${context}`;
   }
   if (situation.lifecycleStage === "Context Moving") {
     return context === "market movement"
       ? marketFocusHeadline(identity, situation.league)
       : `${identity} ${context} is moving`;
   }
-  return `${identity} ${context} under review`;
+  return `${identity} ${context}`;
 }
 
+/**
+ * The lead's sub-line: the story's own detail, or nothing.
+ *
+ * The fallback used to be "<A>-<B> market movement is the lead sports context.
+ * Betting and market reaction are supporting evidence, not the whole story." —
+ * the same two sentences under every market lead, describing an editorial
+ * policy rather than the story. Per spec a field we cannot build from
+ * structured facts is omitted. Engine rationale is dropped first
+ * (lib/engineRationale): on a canonical row `why_it_matters` used to be the
+ * engine's confidence summary.
+ */
 function fanFirstSummary(situation: BoardSituation, signal?: AnyBoardSignal, canonical?: CanonicalSituation) {
-  const base = withoutTemplateSentences(signal?.why_it_matters) ?? situation.detail ?? canonical?.summary;
+  const base = withoutEngineRationale(withoutTemplateSentences(signal?.why_it_matters))
+    ?? withoutEngineRationale(situation.detail)
+    ?? withoutEngineRationale(canonical?.summary);
   if (base && !isMarketDominantTitle(base)) return fanSafeContext(base);
-  const identity = fanIdentityLabel(situation, canonical);
-  const change = fanContextLabel(situation);
-  return `${identity} ${change} is the lead sports context. Betting and market reaction are supporting evidence, not the whole story.`;
+  return undefined;
 }
 
-function fanFirstPrimaryRead(situation: BoardSituation, signal?: AnyBoardSignal, canonical?: CanonicalSituation) {
-  const evidence = canonical?.confidenceFactors.evidenceThatMattersMost[0] ?? withoutTemplateSentences(signal?.why_it_matters);
-  if (evidence && !isMarketDominantTitle(evidence)) return fanSafeContext(evidence);
-  const identity = fanIdentityLabel(situation, canonical);
-  return `${identity} is being reviewed for team, player, lineup, availability, fantasy, fan, and game-context impact before betting or market context is considered.`;
+/**
+ * The lead's "What changed": a story fact or nothing. It used to fall back to
+ * the canonical engine's evidenceThatMattersMost[0] ("Reliable source quality
+ * is a meaningful contributor.") and then to "<A>-<B> is being reviewed for
+ * team, player, lineup, availability, fantasy, fan, and game-context impact
+ * before betting or market context is considered." — a review nobody runs.
+ */
+function fanFirstPrimaryRead(situation: BoardSituation, signal?: AnyBoardSignal, _canonical?: CanonicalSituation) {
+  const evidence = withoutEngineRationale(withoutTemplateSentences(signal?.why_it_matters));
+  if (evidence && !isMarketDominantTitle(evidence) && !isSameClaim(evidence, situation.detail)) return fanSafeContext(evidence);
+  return undefined;
 }
 
 function fanSafeContext(value?: string | null) {
@@ -1802,11 +1896,36 @@ function abbreviateTeam(name: string) {
   return toTeamAbbr(trimmed);
 }
 
-function formatGameTime(value?: Date | string | null) {
+/** "Wed 4:10 PM" in the reader's own zone: the day label and the time. */
+function formatSlateTime(value?: Date | string | null) {
   if (!value) return undefined;
   const date = value instanceof Date ? value : new Date(value);
   if (Number.isNaN(date.getTime())) return String(value);
-  return date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const day = new Intl.DateTimeFormat(undefined, { weekday: "short" }).format(date);
+  return `${day} ${date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
+}
+
+/**
+ * The games a slate strip prints: everything in the public window except a
+ * final from another day. The window runs from the start of today (UTC) for
+ * three days, so it held yesterday's late finals next to tonight's games with
+ * nothing to tell them apart ("Tonight's Games" listed MEM @ PHI Final beside
+ * DEN @ PHI scheduled). "Another day" is the reader's own calendar day.
+ */
+export function slateGamesForStrip<T extends AnyBoardGame>(games: readonly T[], now: Date = new Date()): T[] {
+  const today = localDayKey(now);
+  return games.filter((game) => {
+    const status = String(game.statusDescription ?? game.status ?? "").toLowerCase();
+    if (!/final/.test(status)) return true;
+    const value = game.gameDate ?? game.game_time;
+    const date = value instanceof Date ? value : value ? new Date(value) : null;
+    if (!date || Number.isNaN(date.getTime())) return false;
+    return localDayKey(date) === today;
+  });
+}
+
+function localDayKey(date: Date): string {
+  return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
 }
 
 function formatSignalType(type?: string) {

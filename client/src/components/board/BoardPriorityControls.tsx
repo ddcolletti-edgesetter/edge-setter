@@ -38,9 +38,10 @@ const legacyLaneLabels: Record<SituationLaneType | "all", string> = {
   background: "Background watch",
 };
 
+// "Status reports" in both variants: a lane of single-wire designations is not
+// a lane of confirmations. See verifiedClaimIsBacked.
 const editorialLaneLabels: Record<SituationLaneType | "all", string> = {
   ...legacyLaneLabels,
-  confirmed: "Confirmed updates",
 };
 
 export function BoardPriorityControls({
@@ -128,7 +129,7 @@ export function BoardPriorityControls({
         )}
         {onShowConfirmedChange && (
           <label className="flex items-center gap-2 text-[0.72rem] font-bold uppercase tracking-widest text-muted-foreground">
-            {copyVariant === "editorial" ? "Confirmed updates" : "Confirmed"}
+            Status reports
             <Switch checked={showConfirmed} onCheckedChange={onShowConfirmedChange} className="scale-75" />
           </label>
         )}

@@ -81,3 +81,22 @@ export function verifiedWordIsBacked(distinctSources: number | null | undefined,
 export function canonicalVerifiedIsBacked(situation: { distinctRealSources?: number | null; lifecycleState?: string | null }): boolean {
   return verifiedWordIsBacked(printedReportCount({ ...situation, kind: "canonical" }), situation.lifecycleState === "official");
 }
+
+/**
+ * The verification state, derived from evidence only: distinct sources and
+ * the official flag. Nothing else may raise it.
+ *
+ * Before this, the "Verification state" slot printed the engine's escalation
+ * word title-cased: an NBA lead with one odds feed read "Breaking", an MLB
+ * quiet-board DFA with one wire read "Escalating" (prod, 2026-12-02). Those
+ * words describe the score's trajectory, not how much stands behind the story.
+ *
+ * - official source, or 2+ distinct sources: "Verified" (the #150 rule)
+ * - one source: "Reported"
+ * - no count: "Source check pending"
+ */
+export function evidenceVerificationLabel(distinctSources: number | null | undefined, officialSource: boolean | null | undefined): string {
+  if (verifiedWordIsBacked(distinctSources, officialSource)) return "Verified";
+  if ((distinctSources ?? 0) >= 1) return UNBACKED_VERIFIED_LABEL;
+  return "Source check pending";
+}

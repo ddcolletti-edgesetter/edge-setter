@@ -80,7 +80,9 @@ describe("CFB board editorial language", () => {
       logout: vi.fn(),
     });
     mockUseCFBSignals.mockReturnValue({
-      signals: [cfbSignal()],
+      // Two stories: the lead is not repeated in its lane (#151), so the
+      // second is the card that carries the card-level labels.
+      signals: [cfbSignal(), cfbSignal({ id: "cfb-story-2", player: "Starting RB", headline: "Texas running back availability update", confidence: 80, sources: 3, source_count: 3 })],
       loading: false,
       isLive: false,
       error: null,

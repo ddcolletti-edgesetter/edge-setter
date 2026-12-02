@@ -20,7 +20,8 @@ import { publicConfidenceLabel } from "@/lib/storyLanguage";
 import { HOMEPAGE_LEAD_FRESH_HOURS, HOMEPAGE_LEAD_MAX_AGE_HOURS, LEAD_MAX_AGE_HOURS, ageHoursFrom, homepageLeadAgeHours, homepageLeadPool } from "@/lib/leadRanker";
 import { badgeableInjuryDesignation } from "@/lib/injuryDesignation";
 import { buildLeadCardSlots, officialSourceFlag } from "@/lib/leadCardSlots";
-import { UNBACKED_VERIFIED_LABEL, verifiedWordIsBacked } from "@/lib/reportCount";
+import { reportCountText, UNBACKED_VERIFIED_LABEL, verifiedWordIsBacked } from "@/lib/reportCount";
+import { liveSignalQualifiesToLead } from "@/lib/leadEligibility";
 
 /** "Verified" on the homepage: 2+ distinct sources, the official flag, or the Official state. */
 function homepageVerifiedIsBacked(situation: IntelligenceSituation): boolean {
@@ -243,7 +244,7 @@ export default function LiveIntelligenceHome() {
             <div style={{ display: "flex", alignItems: "center", padding: "8px 0" }}>
               <img
                 src="/brand/edgesetter-logo.png"
-                alt="EdgeSetter Intelligence Verified"
+                alt="EdgeSetter"
                 style={{ height: "72px", width: "auto", objectFit: "contain" }}
               />
             </div>
@@ -654,7 +655,7 @@ function bloombergConfText(situation: IntelligenceSituation): string {
   // 100 is the pipeline's mark for a confirmed verdict, not a check.
   if (state === "Official" || (typeof conf === "number" && conf >= 100)) return homepageVerifiedIsBacked(situation) ? "Verified" : UNBACKED_VERIFIED_LABEL;
   if (typeof conf !== "number") return "Developing";
-  return publicConfidenceLabel(Math.round(conf));
+  return publicConfidenceLabel(Math.round(conf), { sourceCount: situation.sourceSummary?.count });
 }
 
 function bloombergConfTone(situation: IntelligenceSituation): string {
@@ -1139,7 +1140,9 @@ export function selectHomepageLead(
   gamesTable: readonly GamesTableRow[] = [],
   now: number = Date.now(),
 ) {
-  const eligible = homepageLeadPool(situations, gamesTable, now)
+  // Evidence gate: a story whose only source is the odds feed never leads.
+  // See lib/leadEligibility.
+  const eligible = homepageLeadPool(situations.filter((situation) => liveSignalQualifiesToLead(situation.raw)), gamesTable, now)
     .map((situation) => {
       const rawScore = homepageStoryScore(situation, games);
       const inSeason = leagueInSeason(situation.league, games);
@@ -1175,6 +1178,8 @@ export function selectHomepageLead(
 function selectEditorialDevelopment(situations: IntelligenceSituation[], exclude?: IntelligenceSituation | null) {
   return situations
     .filter((situation) => situation.id !== exclude?.id)
+    // Same evidence gate as the lead: an odds-only story is not featured.
+    .filter((situation) => liveSignalQualifiesToLead(situation.raw))
     .map((situation) => ({ situation, score: homepageStoryScore(situation) + editorialDepthBoost(situation) }))
     .sort((a, b) => b.score - a.score)[0]?.situation ?? null;
 }
@@ -1444,25 +1449,37 @@ function buildTickerItems({ situations, games }: { situations: IntelligenceSitua
   // confirmation") removed with the lead card's timing banner: same measure,
   // signal_time -> the row's own updated_at, not an external confirmation.
 
-  // Priority 2: market reaction
+  // Every item is a structured fact: the line's two numbers, the badgeable
+  // designation, the lineup status, the distinct report count. "<X> watch
+  // tightening" and "<X> update active" asserted a movement or an activity
+  // no field records, and a subject that failed the token check read "watch
+  // item". An item with no fact to print is left out.
+
+  // Priority 2: market reaction — both numbers, or nothing.
   for (const situation of situations) {
     if (items.length >= 8) break;
-    if (!situation.marketReaction) continue;
-    tryAdd(situation.id, `${situation.league}: ${cleanTickerSubject(situation.subject.matchup ?? situation.subject.team)} watch tightening`);
+    const move = situation.marketReaction;
+    const subject = tickerSubject(situation.subject.matchup ?? situation.subject.team);
+    if (!move?.open || !move.current || move.open === move.current || !subject) continue;
+    tryAdd(situation.id, `${situation.league}: ${subject} ${move.open} → ${move.current}`);
   }
 
-  // Priority 3: lineup/injury
+  // Priority 3: lineup/injury — the designation or the lineup status itself.
   for (const situation of situations) {
     if (items.length >= 8) break;
-    if (!situation.raw.lineup_status && !shownDesignation(situation)) continue;
-    tryAdd(situation.id, `${situation.league}: ${cleanTickerSubject(situation.subject.player ?? situation.subject.team ?? "availability")} update active`);
+    const subject = tickerSubject(situation.subject.player ?? situation.subject.team);
+    const fact = shownDesignation(situation) ?? (situation.raw.lineup_status ? `lineup ${situation.raw.lineup_status}` : undefined);
+    if (!subject || !fact) continue;
+    tryAdd(situation.id, `${situation.league}: ${subject} — ${fact}`);
   }
 
-  // Priority 4: source convergence
+  // Priority 4: distinct reports behind one named subject.
   for (const situation of situations) {
     if (items.length >= 8) break;
     if (situation.sourceSummary.count <= 1) continue;
-    tryAdd(situation.id, `${situation.league}: ${situation.sourceSummary.count} reports lining up`);
+    const subject = tickerSubject(situation.subject.player ?? situation.subject.matchup ?? situation.subject.team);
+    if (!subject) continue;
+    tryAdd(situation.id, `${situation.league}: ${subject} · ${reportCountText(situation.sourceSummary.count)}`);
   }
 
   // Games — no situation id, keep as-is
@@ -1478,8 +1495,8 @@ function buildTickerItems({ situations, games }: { situations: IntelligenceSitua
     .slice(0, 8);
 }
 
-function cleanTickerSubject(value?: string | null) {
-  if (!value || containsPublicInvalidToken(value)) return "watch item";
+function tickerSubject(value?: string | null): string | undefined {
+  if (!value || containsPublicInvalidToken(value)) return undefined;
   return value;
 }
 

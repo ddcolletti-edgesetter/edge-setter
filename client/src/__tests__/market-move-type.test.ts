@@ -167,7 +167,8 @@ describe("resolveMarketMove — the 'from the opener' claim", () => {
     // longer the opener, so the move may not be described as running from it.
     const move = resolveMarketMove({ ...NFL_TOTAL, openTotal: 51.5 });
     expect(move?.fromOpener).toBe(false);
-    expect(move?.text).toBe("Total now 54.5");
+    // The current line, not a move: no "now" (#151 item 8).
+    expect(move?.text).toBe("Total 54.5");
     expect(move?.text).not.toContain("48.5");
     expect(move?.text).not.toContain("→");
   });
@@ -175,7 +176,7 @@ describe("resolveMarketMove — the 'from the opener' claim", () => {
   it("drops the arrow on a spread the same way, keeping the team and the side", () => {
     const move = resolveMarketMove({ ...NFL_SPREAD, openSpread: -7.5 });
     expect(move?.fromOpener).toBe(false);
-    expect(move?.text).toBe("LAC −3 now");
+    expect(move?.text).toBe("LAC −3");
   });
 
   it("keeps the arrow when we hold no opener at all — absence is not a contradiction", () => {
@@ -298,8 +299,10 @@ describe("board rows — a total is never printed as its team's spread", () => {
   it("drops the opener claim when the game has re-opened elsewhere", () => {
     const { row, story } = storyFor([nflGame({ openSpread: -3.5, openTotal: 51.5 })]);
     expect(row.marketMove?.fromOpener).toBe(false);
-    expect(story.whatHappened).toContain("Total now 54.5");
-    expect(story.whatHappened).not.toContain("48.5");
+    // A line with no checkable opener is not a move, so "What happened" does
+    // not print it as one (#151 item 8): no "now", no arrow, no 48.5.
+    expect(story.whatHappened ?? "").not.toMatch(/now|→/);
+    expect(story.whatHappened ?? "").not.toContain("48.5");
   });
 
   it("still resolves the market when the signal matched no game at all", () => {

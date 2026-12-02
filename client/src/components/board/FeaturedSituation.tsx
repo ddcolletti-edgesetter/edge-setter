@@ -5,8 +5,7 @@ import { AgentCalibrationBadge } from "@/components/AgentCalibration";
 import { StoryImpactBlocks } from "@/components/StoryImpactBlocks";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { printedReportCount, reportCountText, UNBACKED_VERIFIED_LABEL } from "@/lib/reportCount";
-import { verifiedClaimIsBacked } from "@/lib/storyLanguage";
+import { evidenceVerificationLabel, printedReportCount, reportCountText } from "@/lib/reportCount";
 import { cn } from "@/lib/utils";
 import { EvidenceChain, SportsIdentityLine, SportsIdentityMark, type SituationMetric, type SituationRowData, type SituationSportsIdentity } from "./SituationRow";
 import { SportsStoryVisual } from "@/components/SportsMedia";
@@ -36,11 +35,9 @@ interface FeaturedSituationProps {
   presentation?: "default" | "story";
   league?: string;
   /**
-   * Gate for the evidence-grounded verification word ("Verified" / "Escalating"
-   * / "Developing"). Same flag the homepage honors via EdgeSetterOverlay. When
-   * off, the "Verification state" read falls back to plain public status copy
-   * instead of surfacing the raw engine word. Defaults to the build-time flag so
-   * every board stays in lockstep with the homepage without threading a prop.
+   * Kept for callers; no longer changes what prints. The "Verification state"
+   * slot is derived from evidence (distinct sources, official flag) with the
+   * flag on or off. See evidenceVerificationLabel.
    */
   verificationStateEnabled?: boolean;
 }
@@ -80,10 +77,10 @@ export function FeaturedSituation({
   // "Developing") when the flag is on — mirroring the homepage. Otherwise fall
   // back to plain public status copy so the internal word never leaks to fans.
   // "Verified" only with 2+ distinct sources or an official source attached.
-  const verifiedBacked = verifiedClaimIsBacked({ sourceCount: printedReportCount(situation), officialSource: situation?.officialSource });
-  const verificationStateRead = verificationStateEnabled && situation?.verificationState
-    ? (situation.verificationState === "Verified" && !verifiedBacked ? UNBACKED_VERIFIED_LABEL : situation.verificationState)
-    : plainStatusLabel(situation?.statusLabel ?? escalation, verifiedBacked);
+  // From evidence only, whatever the flag: distinct sources and the official
+  // flag. The engine's escalation word ("Breaking", "Escalating") read as a
+  // verification state over one source. See evidenceVerificationLabel.
+  const verificationStateRead = evidenceVerificationLabel(printedReportCount(situation), situation?.officialSource);
 
   if (presentation === "story") {
     const baseStory = situation
@@ -101,8 +98,8 @@ export function FeaturedSituation({
     // engine word ("Verified" / "Escalating" / "Developing") reaches the
     // editorial layout's verification slot only when the flag is on. Off => keep
     // the public status copy, so the story path never leaks the internal word.
-    const story = verificationStateEnabled && situation?.verificationState
-      ? { ...baseStory, verification: situation.verificationState }
+    const story = situation
+      ? { ...baseStory, verification: verificationStateRead }
       : baseStory;
 
     return (
@@ -519,19 +516,6 @@ function parseMetricPercent(value?: string | number) {
   if (!value) return null;
   const parsed = Number.parseFloat(String(value).replace("%", ""));
   return Number.isNaN(parsed) ? null : parsed;
-}
-
-function plainStatusLabel(status: string | undefined, backed: boolean) {
-  const value = (status ?? "monitoring").toLowerCase();
-  // Not "ES Agents verified": nothing records what Edge Setter checked. With
-  // backing the story is verified; without it, it was reported.
-  if (value.includes("verified") || value.includes("official")) return backed ? "Verified" : UNBACKED_VERIFIED_LABEL;
-  if (value.includes("urgent")) return "Escalating";
-  if (value.includes("develop")) return "Developing before confirmation";
-  // Any other state (monitoring, watch, escalated, elevated, breaking, …) must
-  // still render as clean copy — never a raw lowercase state word. Title-case
-  // the remainder so the featured card can't leak "escalated"/"monitoring".
-  return value.replace(/\s+/g, " ").trim().replace(/\b\w/g, (char) => char.toUpperCase());
 }
 
 function plainSupportLabel(situation?: SituationRowData) {

@@ -1,5 +1,4 @@
-import type { CanonicalSituation } from "@/lib/situationsApi";
-import { canonicalVerifiedIsBacked } from "@/lib/reportCount";
+import { reportCountText } from "@/lib/reportCount";
 
 const TICKER_CSS = `
 .live-intel-ticker {
@@ -92,7 +91,7 @@ const TICKER_CSS = `
 `;
 
 export function LiveTicker({ items, className }: { items: string[]; className?: string }) {
-  const visibleItems = items.length ? items : ["ES Agents monitoring — no verified breaks yet"];
+  const visibleItems = items.length ? items : ["No new reports on this board"];
   const doubled = [...visibleItems, ...visibleItems];
   return (
     <>
@@ -114,36 +113,37 @@ export function LiveTicker({ items, className }: { items: string[]; className?: 
   );
 }
 
-export function buildBoardTickerItems(situations: CanonicalSituation[]): string[] {
-  const verified = situations
-    .filter((s) => s.detectionLeadMinutes && s.detectionLeadMinutes >= 15 &&
-      (s.lifecycleState === "confirmed" || s.lifecycleState === "official") &&
-      // "ES Agents verified" needs 2+ distinct sources or an official state.
-      canonicalVerifiedIsBacked(s))
-    .slice(0, 2)
-    .map((s) => {
-      const mins = s.detectionLeadMinutes!;
-      const lead = mins >= 60
-        ? `${Math.floor(mins / 60)}h${mins % 60 > 0 ? ` ${mins % 60}m` : ""}`
-        : `${mins}m`;
-      const subject = s.players[0] ?? s.teams[0] ?? s.situationType.replace(/_/g, " ");
-      return `⚡ ES Agents verified ${subject} — ${lead} before public confirmation`;
-    });
+/**
+ * The board ticker: one fact per story the board itself prints, in its own
+ * template-built headline, with the card's one report count.
+ *
+ * It used to read the raw /api/v2/situations list and print "NBA: LAC watch
+ * tightening" for any situation in the escalating state, which asserts a
+ * movement no field records, plus "CFB: 2 reports tracking operator note" for
+ * a subjectless 4-day-old canonical note the board's age cut had already
+ * dropped (the count was distinctRealSources, so it was right about a story
+ * nobody could see). Building from the rendered stories means the ticker can
+ * only repeat what a card on the page says.
+ */
+export interface BoardTickerStory {
+  readonly league?: string;
+  readonly headline: string;
+  /** The card's printed report count (printedReportCount). */
+  readonly sourceCount?: number;
+  readonly row?: { readonly kind?: string };
+}
 
-  const escalating = situations
-    .filter((s) => s.lifecycleState === "escalating" || s.lifecycleState === "emerging")
-    .slice(0, 2)
-    .map((s) => {
-      const subject = s.players[0] ?? s.teams[0] ?? s.situationType.replace(/_/g, " ");
-      return `${s.league}: ${subject} watch tightening`;
-    });
-
-  // Distinct real sources, not sourceCount: the engine's own snapshots make
-  // one feed read 2, so "NBA: 2 reports tracking market" was one odds feed.
-  const multisource = situations
-    .filter((s) => (s.distinctRealSources ?? 0) >= 2 && s.lifecycleState === "developing")
-    .slice(0, 2)
-    .map((s) => `${s.league}: ${s.distinctRealSources} reports tracking ${s.situationType.replace(/_/g, " ")}`);
-
-  return [...verified, ...escalating, ...multisource].filter(Boolean).slice(0, 8);
+export function buildBoardTickerItems(stories: readonly BoardTickerStory[]): string[] {
+  const seen = new Set<string>();
+  const items: string[] = [];
+  for (const story of stories) {
+    if (items.length >= 6) break;
+    if (story.row?.kind === "game") continue;
+    const headline = story.headline?.trim();
+    if (!headline || seen.has(headline)) continue;
+    seen.add(headline);
+    const count = story.sourceCount ? ` · ${reportCountText(story.sourceCount)}` : "";
+    items.push(`${story.league ? `${story.league}: ` : ""}${headline}${count}`);
+  }
+  return items;
 }

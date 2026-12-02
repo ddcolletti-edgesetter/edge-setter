@@ -12,7 +12,8 @@ import { useSignalGate, FREE_LIMIT } from "../context/SignalGate";
 import { type CFBSignal, type CFBSignalType } from "../data/cfbMockData";
 import { useCFBSignals } from "../hooks/useSignals";
 import { scoreAndRankSignals } from "../lib/signalScorer";
-import { boardFilterFeedback, boardSortFeedback, compareSignals, signalIsActionable, signalLifecycle, type BoardSortMode } from "../lib/signalBoardUx";
+import { boardFilterFeedback, boardSortFeedback, compareSignals, signalDistinctSourceCount, signalHasOfficialSource, signalIsActionable, signalLifecycle, type BoardSortMode } from "../lib/signalBoardUx";
+import { verifiedWordIsBacked } from "../lib/reportCount";
 import { buildBoardSituations, withinBoardAge, rankBoardSituations, type BoardGameInput, type BoardSituation } from "../lib/boardSituations";
 import { dropStoriesNoLongerLive } from "../lib/boardStoryGame";
 import { kickoffIsTrustedForLeague } from "../components/board/boardAdapters";
@@ -31,6 +32,7 @@ import {
   isSourceNoise,
   situationMatchesPriority,
   sortModeFromPriority,
+  slateGamesForStrip,
   toLiveGamePillData,
   toSituationRowData,
   toSituationStoryCardData,
@@ -238,11 +240,15 @@ function CFBBoardInner() {
   const featured = selectFeaturedSituation(situations);
   const featuredDetails = featuredCopy(featured, "CFB");
   const livePills: LiveGamePillData[] = useMemo(
-    () => liveGames.map((game) => toLiveGamePillData(game, relatedSignalCount(game, rankedCFB, liveGames), "cfb")),
+    () => slateGamesForStrip(liveGames).map((game) => toLiveGamePillData(game, relatedSignalCount(game, rankedCFB, liveGames), "cfb")),
     [liveGames, rankedCFB],
   );
   const visibleLanes = profile.laneOrder.filter((lane) => activeLane === "all" || activeLane === lane);
-  const confirmed = rankedCFB.filter((signal) => signal.verdict === "confirmed").length;
+  // Stories whose "Verified" is backed: 2+ distinct sources or an official
+  // source attached. This tile read "7 Confirmed" off the pipeline verdict,
+  // which is set as soon as one wire sends a designation, over cards that each
+  // said "Single report". See verifiedWordIsBacked.
+  const verified = rankedCFB.filter((signal) => verifiedWordIsBacked(signalDistinctSourceCount(signal), signalHasOfficialSource(signal))).length;
   const topUrgentSituations = situations.filter((situation) => situation.lane === "escalating").slice(0, 2);
 
   const openSituation = (situation: BoardSituation) => {
@@ -263,7 +269,7 @@ function CFBBoardInner() {
 
   return (
     <div className="league-board-shell es-league-cfb">
-      <LiveTicker items={buildBoardTickerItems(canonicalSituations)} />
+      <LiveTicker items={buildBoardTickerItems(storyItems.map((item) => item.story))} />
       <main className="board-main-col mx-auto flex w-[calc(100vw-24px)] max-w-[calc(100vw-24px)] flex-col gap-3 overflow-x-hidden py-3 sm:w-full sm:max-w-7xl sm:gap-4 sm:px-6 sm:py-5">
         <BoardCommandBar
           kicker="CFB Story Board"
@@ -303,7 +309,7 @@ function CFBBoardInner() {
 
         <LiveGameStrip
           title={profile.liveStripLabel}
-          summary="Scheduled games recede unless a source-backed story attaches."
+          summary="Scheduled games recede unless a story attaches."
           games={livePills}
           density="compact"
           activeGameId={activeGameId}
@@ -329,7 +335,7 @@ function CFBBoardInner() {
             <SituationLane
               lane="escalating"
               title="Stories to Watch"
-              summary="Conference and slate changes with enough source support to sit above the broader board."
+              summary="The highest-priority stories on the board, with each source count shown."
               situations={topUrgentSituations.map(toSituationRowData)}
               compact
               cadence="entry"
@@ -351,7 +357,7 @@ function CFBBoardInner() {
         <div className="board-premium-stat-grid grid grid-cols-2 gap-2 sm:grid-cols-4">
           {[
             ["Stories", rankedCFB.length],
-            ["Confirmed", confirmed],
+            ["Verified", verified],
             ["Urgent stories", situations.filter((situation) => situation.lane === "escalating").length],
             ["Free stories", Math.min(FREE_LIMIT, rankedCFB.length)],
           ].map(([label, value]) => (
@@ -366,7 +372,8 @@ function CFBBoardInner() {
 
         <div className="grid gap-3">
           {visibleLanes.map((lane, index) => {
-            const laneItems = storyItems.filter((item) => item.situation.lane === lane);
+            // The lead prints once: not again as a card in its lane.
+            const laneItems = storyItems.filter((item) => item.situation.lane === lane && item.situation.id !== featured?.id);
             if (!laneItems.length) return null;
             return (
               <section
@@ -472,8 +479,8 @@ function relatedSignalCount(game: CFBLiveGame, signals: readonly BoardAttachSign
 
 function laneSummary(lane: SituationLaneType) {
   const copy: Record<SituationLaneType, string> = {
-    escalating: "Injury, local-source, coaching, weather, and spread stories where source agreement or market reaction is accelerating.",
-    live: "Conference and slate watch states that stay elevated while verification or market reaction is unresolved.",
+    escalating: "Injury, coaching and weather stories, ranked by priority, with each source count shown.",
+    live: "Stories tied to a game in progress.",
     decision: "Depth chart, travel, weather, coaching, and spread windows that still require a timing call.",
     confirmed: "Status reports from local reporting, conference clusters, and team sources.",
     background: "Lower-priority monitoring across conferences, matchups, trends, roster context, team/fan impact, and cooling/resolved stories.",

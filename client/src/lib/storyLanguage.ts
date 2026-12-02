@@ -115,7 +115,9 @@ export interface EvidenceStrengthContext {
  */
 export function shouldCapSingleSourceStrength(context?: EvidenceStrengthContext | null): boolean {
   if (!context) return false;
-  if (context.verified) return false;
+  // No "verified" exemption. A verified flag on one source is that one source's
+  // own designation (see verifiedClaimIsBacked), and the rule is about support
+  // strength: one distinct source has supported nothing, verified or not.
   return (context.sourceCount ?? 0) < 2;
 }
 
@@ -164,7 +166,11 @@ export function publicConfidenceLabel(value?: string | number | null, context?: 
   // A single, unverified source can't read as "Strong ..." in the same view that
   // shows its lone report count. Downgrade only that wording; everything else
   // (including callers that pass no context) is unchanged.
-  if (shouldCapSingleSourceStrength(context) && /strong/i.test(label)) return "Still forming";
+  // The evidence stage, in the Signal Feed's words: "Single source" for one,
+  // "Still forming" when no count is known.
+  if (shouldCapSingleSourceStrength(context) && /strong/i.test(label)) {
+    return context?.sourceCount === 1 ? "Single source" : "Still forming";
+  }
   return label;
 }
 

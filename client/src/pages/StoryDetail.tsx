@@ -143,7 +143,7 @@ function StoryDetailInner({ id }: { id: string }) {
         <div className="flex flex-wrap items-center gap-4">
           <div className="flex items-baseline gap-2">
             <span className={`text-2xl font-bold ${state.colorClass}`}>
-              {isVerified ? "Verified" : publicConfidenceLabel(situation.confidence)}
+              {isVerified ? "Verified" : publicConfidenceLabel(situation.confidence, { sourceCount: printedReportCount({ ...situation, kind: "canonical" }) })}
             </span>
             <span className="text-sm text-muted-foreground">{situation.confidenceLabel}</span>
           </div>

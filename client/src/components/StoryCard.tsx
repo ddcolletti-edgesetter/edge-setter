@@ -8,7 +8,7 @@ import type { IntelligenceSituation } from "@/lib/intelligenceSituationsApi";
 import type { SportsImageAsset } from "@/lib/sportsImageAssets";
 import { hasCleanPublicTeamIdentity, hasCleanPublicText, publicFallbackLabel } from "@/lib/publicDisplayHygiene";
 import { publicConfidenceLabel } from "@/lib/storyLanguage";
-import { UNBACKED_VERIFIED_LABEL, verifiedWordIsBacked } from "@/lib/reportCount";
+import { evidenceVerificationLabel, UNBACKED_VERIFIED_LABEL, verifiedWordIsBacked } from "@/lib/reportCount";
 import { cn } from "@/lib/utils";
 import type { LeadCardSlots } from "@/lib/leadCardSlots";
 import { TeamLogoImg, type TeamLogoSport } from "@/components/v2/SportVisuals";
@@ -72,16 +72,16 @@ export function confidenceDisplay(
   // of 100 is the pipeline's mark for a confirmed verdict, not a check.
   const backed = verifiedWordIsBacked(overlay.sourceSummary?.count, overlay.escalationState === "Official");
   if (verificationStateEnabled && overlay.verification) {
-    const state = overlay.verification.state === "Verified" && !backed ? UNBACKED_VERIFIED_LABEL : overlay.verification.state;
-    const tone: ConfidenceTone = state === "Verified" ? "verified" : state === "Escalating" ? "strong" : "forming";
-    return { text: state, tone };
+    // From evidence only: the engine's "Escalating" is not a verification state.
+    const state = evidenceVerificationLabel(overlay.sourceSummary?.count, overlay.escalationState === "Official");
+    return { text: state, tone: state === "Verified" ? "verified" : "forming" };
   }
   const confidence = overlay.confidence?.current;
   const claimsVerified = overlay.escalationState === "Official" || (typeof confidence === "number" && confidence >= 100);
   if (claimsVerified) return backed ? { text: "Verified", tone: "verified" } : { text: UNBACKED_VERIFIED_LABEL, tone: "developing" };
   if (typeof confidence !== "number") return { text: "Developing", tone: "forming" };
   const rounded = Math.round(confidence);
-  const label = publicConfidenceLabel(rounded);
+  const label = publicConfidenceLabel(rounded, { sourceCount: overlay.sourceSummary?.count });
   if (rounded >= 70) return { text: label, tone: rounded >= 85 ? "strong" : "developing" };
   return { text: label, tone: "forming" };
 }

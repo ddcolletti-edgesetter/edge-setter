@@ -225,11 +225,12 @@ export function resolveMarketMove(input: MarketMoveInput): MarketMove | undefine
   const label = kind === "total" ? "Total" : kind === "spread" ? (input.team?.trim() || "Spread") : "";
   const render = kind === "total" ? digits : kind === "spread" ? signed : digits;
   const head = label ? `${label} ` : "";
+  // Without a checkable opener the one number we stand behind is the current
+  // line. It used to print "Total now 218.5", which reads as a move ("now",
+  // as against before) when nothing on the row says what it moved from.
   const text = fromOpener
     ? `${head}${render(open)} ${ARROW} ${render(current)}`
-    : kind === "total" || !label
-      ? `${head}now ${render(current)}`
-      : `${head}${render(current)} now`;
+    : `${head}${render(current)}`;
 
   return { kind, basis, fromOpener, open, current, text };
 }

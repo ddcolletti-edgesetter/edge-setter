@@ -55,14 +55,16 @@ describe("StoryCard — verification-state display", () => {
     expect(container.querySelector(".story-card-conf")).toBeNull();
   });
 
-  it("shows the verification word and no percentage when the flag is on", () => {
+  it("shows the evidence-derived word and no percentage when the flag is on", () => {
     const { container } = render(<StoryCard story={story()} variant="rail" verificationStateEnabled />);
     const text = container.textContent ?? "";
 
     expect(text).not.toContain("60%");
 
     const word = container.querySelector('[data-verification-word="true"]');
-    expect(word?.textContent).toBe("Escalating");
+    // The engine said "Escalating" over one source: the slot prints what the
+    // evidence supports instead (#151 item 3).
+    expect(word?.textContent).toBe("Reported");
 
     expect(container.querySelector(".story-card-conf")).toBeNull();
   });
@@ -79,8 +81,8 @@ describe("StoryCard — verification-state display", () => {
   });
 });
 
-describe("confidenceDisplay — flag-gated word mapping", () => {
-  it("maps each verification word to a tone when the flag is on", () => {
+describe("confidenceDisplay — flag-gated, evidence-derived word", () => {
+  it("derives the word from the source count when the flag is on", () => {
     expect(confidenceDisplay({ verification: { state: "Verified", basis: "" }, sourceSummary: { count: 2 } }, true)).toEqual({
       text: "Verified",
       tone: "verified",
@@ -90,14 +92,10 @@ describe("confidenceDisplay — flag-gated word mapping", () => {
       text: "Reported",
       tone: "forming",
     });
-    expect(confidenceDisplay({ verification: { state: "Escalating", basis: "" } }, true)).toEqual({
-      text: "Escalating",
-      tone: "strong",
-    });
-    expect(confidenceDisplay({ verification: { state: "Developing", basis: "" } }, true)).toEqual({
-      text: "Developing",
-      tone: "forming",
-    });
+    // Engine words never print: the state is the evidence's (#151 item 3).
+    expect(confidenceDisplay({ verification: { state: "Escalating", basis: "" }, sourceSummary: { count: 1 } }, true).text).toBe("Reported");
+    expect(confidenceDisplay({ verification: { state: "Developing", basis: "" }, sourceSummary: { count: 2 } }, true).text).toBe("Verified");
+    expect(confidenceDisplay({ verification: { state: "Escalating", basis: "" } }, true).text).toBe("Source check pending");
   });
 
   it("ignores the verification word and uses the qualitative tier when the flag is off", () => {

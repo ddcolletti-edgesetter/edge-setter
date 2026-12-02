@@ -5,11 +5,8 @@ import { collapseMarketTwins } from "./boardStoryGame";
 import type { BoardEscalation, SituationLane } from "./boardEscalation";
 import type { OperationalLifecycle, SignalLifecycle } from "./signalBoardUx";
 import {
-  canonicalConfidenceSummary,
-  canonicalEvidenceSummary,
   canonicalLifecycleLabel,
   canonicalOperationalState,
-  canonicalUncertaintySummary,
   isCoolingCanonicalSituation,
   normalizeSituationType,
   rankCanonicalSituations,
@@ -18,6 +15,7 @@ import {
 import { parsePipelineMoveSummary, resolveMarketMove, type MarketMove } from "./marketMove";
 import { publicConfidenceLabel } from "./storyLanguage";
 import { printedReportCount, reportCountText } from "./reportCount";
+import { withoutOddsOnlyLeadStories } from "./leadEligibility";
 
 export function canonicalSituationsToBoardSituations(
   situations: readonly CanonicalSituation[],
@@ -31,9 +29,7 @@ export function canonicalSituationToBoardSituation(situation: CanonicalSituation
   const escalation = boardEscalationForCanonicalSituation(situation);
   const lane = boardLaneForCanonicalSituation(situation, escalation);
   const subject = situation.players[0] ?? situation.teams.join(" / ") ?? situation.league;
-  const latestEvidence = canonicalEvidenceSummary(situation);
   const cooling = isCoolingCanonicalSituation(situation);
-  const confidenceMovement = confidenceMovementLabel(situation);
   const convergence = sourceConvergenceLabel(situation);
   const marketMove = canonicalMarketMove(situation);
 
@@ -59,9 +55,11 @@ export function canonicalSituationToBoardSituation(situation: CanonicalSituation
     trustLabel: situation.confidenceLabel,
     lifecycle: signalLifecycleForCanonicalSituation(situation),
     lifecycleStage: operationalLifecycleForCanonicalSituation(situation),
-    confidenceNote: confidenceMovement
-      ? `${confidenceMovement}: ${canonicalConfidenceSummary(situation)}`
-      : canonicalConfidenceSummary(situation),
+    // No engine rationale. This used to read "Confidence building +7: Reliable
+    // source quality is a meaningful contributor. / Independent confirmation
+    // is still limited." — the engine describing its own score, under an
+    // "Evidence strength" label. See lib/engineRationale.
+    confidenceNote: undefined,
     confidenceJourney: computeConfidenceJourney(situation),
     sourceSummary: convergence,
     timingAdvantage: cooling ? quietTimingCopy(situation.lifecycleState) : timingPressureCopy(situation.timingPressure),
@@ -70,10 +68,12 @@ export function canonicalSituationToBoardSituation(situation: CanonicalSituation
     // The resolved move when we have one: it names the market AND both numbers,
     // where `marketImpact` alone reads "total moved 3 up" — true, but it leaves
     // the reader to find the numbers in copy that calls them a team's spread.
+    // A market fact or nothing. The uncertainty fallback printed "Independent
+    // confirmation is still limited." as a Market note, and the latest
+    // evidence summary is this story's own headline restated.
     marketReaction: marketMove?.text
       ?? situation.latestEvidence.find((event) => event.marketImpact)?.marketImpact
-      ?? canonicalUncertaintySummary(situation)
-      ?? latestEvidence,
+      ?? undefined,
     marketMove,
     replayChain: [
       "First seen",
@@ -113,17 +113,74 @@ export function mergeCanonicalWithBoardSituations(
   canonical: readonly BoardSituation[],
   fallback: readonly BoardSituation[],
 ): BoardSituation[] {
-  if (!canonical.length) return dropGameSituationsCoveredByStories(collapseMarketTwins(fallback));
+  if (!canonical.length) return arrangeLanes(dropGameSituationsCoveredByStories(collapseMarketTwins(fallback)));
 
   const canonicalKeys = new Set(canonical.map(storyKey));
+  const canonicalEvents = new Set(canonical.flatMap(canonicalEventIdentities));
   const remainingFallback = fallback.filter((situation) => {
     if (situation.kind === "game") return true;
-    return !canonicalKeys.has(storyKey(situation));
+    if (canonicalKeys.has(storyKey(situation))) return false;
+    const identity = signalEventIdentity(situation);
+    return !identity || !canonicalEvents.has(identity);
   });
 
   // After the storyKey pass, not before: a signal row dropped as a duplicate of
   // a canonical row must not leave behind a matchup it alone was covering.
-  return dropGameSituationsCoveredByStories(collapseMarketTwins([...canonical, ...remainingFallback]));
+  return arrangeLanes(dropGameSituationsCoveredByStories(collapseMarketTwins([...canonical, ...remainingFallback])));
+}
+
+/**
+ * Lane moves made from evidence, after every duplicate is gone:
+ * - odds-only stories out of the lead lane (withoutOddsOnlyLeadStories);
+ * - a roster move with no game into the status-report lane. 22 MLB DFAs sat
+ *   in "Watch Before Lock: pregame windows where lineup-card, pitcher, weather,
+ *   or market reaction controls timing" (prod, 2026-12-02), and none was tied
+ *   to a game.
+ */
+function arrangeLanes(situations: BoardSituation[]): BoardSituation[] {
+  return withoutOddsOnlyLeadStories(situations).map((situation) =>
+    isGamelessRosterMove(situation) && situation.lane !== "confirmed" && situation.lane !== "background"
+      ? { ...situation, lane: "confirmed" as SituationLane }
+      : situation,
+  );
+}
+
+const ROSTER_TYPES = new Set(["roster", "transaction", "roster_move"]);
+
+export function isGamelessRosterMove(situation: BoardSituation): boolean {
+  const canonical = situation.canonicalSituation as CanonicalSituation | undefined;
+  const type = String(canonical?.situationType ?? situation.signalType ?? "").toLowerCase();
+  if (!ROSTER_TYPES.has(type)) return false;
+  return !situation.game && !situation.gameId && !(situation.awayTeam && situation.homeTeam);
+}
+
+/**
+ * One event's identity: league, headline, and the instant it happened. The
+ * canonical lane and the signal lane both carry the event the pipeline
+ * ingested — the evidence `summary` and `timestamp` there, the signal's
+ * `headline` and `signal_time` here — so the same DFA is the same key on both
+ * sides however the two lanes typed it ("roster" vs "transaction"), which is
+ * why storyKey kept Rolddy Muñoz twice.
+ */
+function eventIdentity(league: string | undefined, headline: string | null | undefined, at: string | null | undefined): string | undefined {
+  const text = normalizeStoryToken(headline);
+  const ms = at ? Date.parse(at) : Number.NaN;
+  if (!text || !Number.isFinite(ms)) return undefined;
+  return `${league ?? ""}|${text}|${ms}`;
+}
+
+function canonicalEventIdentities(situation: BoardSituation): string[] {
+  const canonical = situation.canonicalSituation as CanonicalSituation | undefined;
+  if (!canonical) return [];
+  return (canonical.latestEvidence ?? [])
+    .filter((event) => event.eventType !== "snapshot_created")
+    .map((event) => eventIdentity(canonical.league, event.summary, event.timestamp))
+    .filter((key): key is string => Boolean(key));
+}
+
+function signalEventIdentity(situation: BoardSituation): string | undefined {
+  const signal = situation.signal as { headline?: string | null; isoTimestamp?: string | null; signal_time?: string | null } | undefined;
+  return eventIdentity(situation.league, signal?.headline ?? situation.title, signal?.isoTimestamp ?? signal?.signal_time);
 }
 
 /**
@@ -212,26 +269,19 @@ function quietTimingCopy(state: CanonicalSituation["lifecycleState"]) {
   return "monitoring only";
 }
 
-function confidenceMovementLabel(situation: CanonicalSituation) {
-  const delta = situation.confidenceHistoryPreview[0]?.delta;
-  if (typeof delta !== "number" || delta === 0) return null;
-  if (delta > 0) return `Confidence building +${Math.round(delta)}`;
-  return `Confidence cooling ${Math.round(delta)}`;
-}
-
 /**
  * The count printed here is the card's one report count (see
  * printedReportCount): the server's distinctRealSources, never `sourceCount`,
  * which counts the engine's own snapshots and read "2 reports" for one feed.
  */
 function sourceConvergenceLabel(situation: CanonicalSituation) {
-  const agreement = situation.latestEvidence.find((event) => event.validatorAgreement)?.validatorAgreement;
   const count = printedReportCount({ kind: "canonical", distinctRealSources: situation.distinctRealSources });
   const reports = reportCountText(count, "Source check pending");
   if (situation.lifecycleState === "cooling" || situation.lifecycleState === "resolved") {
     return `${reports} / pressure receding`;
   }
-  if (agreement) return `${reports} / ${agreement}`;
+  // No validator agreement: "Validator agreement is partial" is the engine's
+  // score, not a fact about the sources. See lib/engineRationale.
   if ((count ?? 0) >= 3) return `${reports} / convergence forming`;
   if ((count ?? 0) >= 2) return `${reports} / corroborating`;
   return `${reports} / verification still thin`;
@@ -267,20 +317,22 @@ export function canonicalSituationToDrawerSignal(situation: CanonicalSituation) 
     headline: situation.title,
     title: situation.title,
     detail: situation.summary,
-    summary: situation.lifecycleExplanation,
+    summary: undefined,
     player: situation.players[0] ?? null,
     team: situation.teams[0] ?? null,
     type: situation.situationType,
     confidence: (situation.lifecycleState === "confirmed" || situation.lifecycleState === "official") ? 100 : situation.confidence,
     verdict: situation.confidenceLabel,
     status_tag: canonicalLifecycleLabel(situation.lifecycleState),
-    action_takeaway: situation.confidenceFactors.whatRemainsUncertain[0] ?? situation.lifecycleExplanation,
+    // Engine rationale and lifecycle explanations are not story copy: see
+    // lib/engineRationale. The drawer omits a field it has nothing for.
+    action_takeaway: undefined,
     isoTimestamp: situation.firstSeenAt,
     updated_at: situation.lastUpdatedAt,
     source_count: situation.sourceCount,
     sourceLabels: situation.latestEvidence.map((event) => event.sourceType ?? event.eventType).filter(Boolean),
     confirmationStrength: sourceConvergenceLabel(situation),
-    why_it_matters: canonicalConfidenceSummary(situation),
+    why_it_matters: undefined,
     lineMovement: marketImpact ? { note: marketImpact } : null,
     historicalPatternLabel: situation.historicalPatternLabel,
     historicalPatternConfidence: situation.historicalPatternConfidence,
@@ -312,6 +364,13 @@ const PICKUP_LEAD_MAX_HOURS = 48;
 function computeConfidenceJourney(situation: CanonicalSituation): string | undefined {
   const history = situation.confidenceHistoryPreview;
   if (!history.length || !situation.firstSeenAt) return undefined;
+  // "Strong support at first signal" over one DFA wire, "Strong support within
+  // 9h 44m" over one odds feed (prod /mlb, /nba, 2026-12-02). The peak is the
+  // engine's prior for that one source, and support needs a second source to
+  // have happened. With fewer than two distinct sources (or no count from an
+  // older server) there is no journey; the card prints its evidence stage.
+  const distinct = printedReportCount({ kind: "canonical", distinctRealSources: situation.distinctRealSources });
+  if ((distinct ?? 0) < 2) return undefined;
 
   // Find peak confidence across all history entries
   const peak = Math.max(...history.map((e) => e.newConfidence));
@@ -326,7 +385,7 @@ function computeConfidenceJourney(situation: CanonicalSituation): string | undef
   const gapMinutes = Math.round((peakMs - firstMs) / 60_000);
   if (gapMinutes > CONFIDENCE_JOURNEY_MAX_HOURS * 60) return undefined;
 
-  const peakLabel = publicConfidenceLabel(peak);
+  const peakLabel = publicConfidenceLabel(peak, { sourceCount: distinct });
   // "Still forming within 69h 27m" (prod /nba, 2026-12-02) names no level the
   // story reached. It says it hadn't got anywhere, with a stopwatch on it.
   // The journey prints only when the peak is a level ("Strong ...").

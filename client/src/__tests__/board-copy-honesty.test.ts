@@ -152,7 +152,7 @@ describe("the market headline no longer asserts a cause", () => {
       openTotal: 51.5,
     };
     const { story } = rowFor(TOTAL_MOVE, [game]);
-    expect(story.headline).toBe("DAL-TEN total now 54.5");
+    expect(story.headline).toBe("DAL-TEN total 54.5");
     expect(story.headline).not.toContain("48.5");
   });
 
