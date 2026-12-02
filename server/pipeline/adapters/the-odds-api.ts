@@ -25,7 +25,7 @@
  */
 
 import { upsertGame, touchGameSchedule, getGame, insertRawEvent, insertOddsSnapshot, getOddsFetchState, recordOddsFetchState, type OddsFetchState } from "../store";
-import type { League } from "../types";
+import { ODDS_FEED_SOURCE_KEY, type League } from "../types";
 import { canonicalGameId } from "../canonical-game-id";
 import { resolveObservedOpener, rebaselineGameOpen, logRebaseline, oddsOpenRebaselineDays, oddsOpenRebaselineEnabled } from "../odds-open-rebaseline";
 
@@ -65,6 +65,21 @@ function sameUTCMonth(iso: string, now: Date): boolean {
  *      (out of credits — they only reset on the 1st at 00:00 UTC), or
  *   c) the last status was 401 and the last attempt was this UTC month.
  */
+
+/**
+ * The odds feed's independence key. the-odds-api aggregates many bookmakers
+ * and the adapter names whichever one it picked (pinnacle, else the first),
+ * which changes between polls. Evidence dedupe used to key on that name, so
+ * one feed read as two sources (FanDuel then DraftKings) and took the +3
+ * corroboration bump: on 2026-11-29 NBA ORL-DET printed "Consensus forming"
+ * from this feed alone.
+ */
+export { ODDS_FEED_SOURCE_KEY };
+
+export function oddsFeedSource(bm: { key: string; title: string }) {
+  return { key: ODDS_FEED_SOURCE_KEY, name: bm.title, type: "sportsbook", bookmaker: bm.key };
+}
+
 export function shouldSkipOddsFetch(
   state: OddsFetchState | null | undefined,
   now: Date,
@@ -667,7 +682,10 @@ export async function ingestOdds(league: League): Promise<{ games: number; event
             source_labels: [bm.title],
             source_count: ag.bookmakers.length,
             bookmaker: bm.key,
-            sources: [{ name: bm.title, type: "sportsbook" }],
+            // One feed, one source: `key` is what evidence dedupe compares,
+            // so a different first bookmaker next poll is not corroboration.
+            // The bookmaker stays as the display name. See ODDS_FEED_SOURCE_KEY.
+            sources: [oddsFeedSource(bm)],
           },
         });
         eventsCreated++;
@@ -703,7 +721,10 @@ export async function ingestOdds(league: League): Promise<{ games: number; event
             source_labels: [bm.title],
             source_count: ag.bookmakers.length,
             bookmaker: bm.key,
-            sources: [{ name: bm.title, type: "sportsbook" }],
+            // One feed, one source: `key` is what evidence dedupe compares,
+            // so a different first bookmaker next poll is not corroboration.
+            // The bookmaker stays as the display name. See ODDS_FEED_SOURCE_KEY.
+            sources: [oddsFeedSource(bm)],
           },
         });
         eventsCreated++;
