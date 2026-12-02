@@ -59,6 +59,8 @@ export interface V2Signal {
   sources: number;                        // count of independent sources
   sourceTypes?: string[];                 // e.g. ["beat reporter", "official report"]
   sourceLabels?: string[];                // named sources where surfaceable
+  /** Per-source identity keys, parallel to sourceLabels (see lib/sourceIdentity). */
+  sourceKeys?: string[];
   confirmationStrength?: ConfirmationStrength;
   timestamp: string;                      // human-readable relative time
   isoTimestamp?: string;                  // ISO 8601 for sorting/freshness

@@ -19,6 +19,7 @@
  * Prod always prefers live API; falls back to mocks on network error.
  */
 
+import { sourceIdentityKey } from "./sourceIdentity";
 import { apiRequest } from "./queryClient";
 import type { V2Signal, SignalType, Verdict } from "../data/v2MockData";
 import type { NFLSignal, NFLSignalType } from "../data/nflMockData";
@@ -40,7 +41,8 @@ export interface LiveSignal {
   team: string | null;
   player: string | null;
   matchup: string | null;
-  sources: Array<{ name: string; type: string }>;
+  /** `key` is the server's independence key when a feed sets one (the odds feed). */
+  sources: Array<{ name: string; type: string; key?: string; id?: string }>;
   source_count: number;
   verdict: string;
   confidence: number;
@@ -323,6 +325,7 @@ export function adaptToV2Signal(ls: LiveSignal, sport: "NBA" | "MLB"): V2Signal 
     sources:      ls.source_count,
     sourceTypes:  ls.sources.map(s => s.type),
     sourceLabels: ls.sources.map(s => s.name),
+    sourceKeys:   ls.sources.map(sourceIdentityKey),
     confirmationStrength: ls.confirmation_strength === "Corroborated" ? "corroborated"
       : ls.confirmation_strength === "Confirmed" || ls.confirmation_strength === "Consensus" ? "consensus"
       : "single",
@@ -372,6 +375,7 @@ export function adaptToNFLSignal(ls: LiveSignal): NFLSignal & { _score: SignalSc
     sources:      ls.source_count,
     sourceTypes:  ls.sources.map(s => s.type),
     sourceLabels: ls.sources.map(s => s.name),
+    sourceKeys:   ls.sources.map(sourceIdentityKey),
     confirmationStrength: ls.confirmation_strength === "Corroborated" ? "corroborated"
       : ls.confirmation_strength === "Confirmed" || ls.confirmation_strength === "Consensus" ? "consensus"
       : "single",
@@ -421,6 +425,7 @@ export function adaptToCFBSignal(ls: LiveSignal): CFBSignal & { _score: SignalSc
     sources:      ls.source_count,
     sourceTypes:  ls.sources.map(s => s.type),
     sourceLabels: ls.sources.map(s => s.name),
+    sourceKeys:   ls.sources.map(sourceIdentityKey),
     confirmationStrength: ls.confirmation_strength === "Corroborated" ? "corroborated"
       : ls.confirmation_strength === "Confirmed" || ls.confirmation_strength === "Consensus" ? "consensus"
       : "single",

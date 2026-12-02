@@ -56,6 +56,8 @@ export interface CFBSignal {
   sources: number;
   sourceTypes?: string[];
   sourceLabels?: string[];
+  /** Per-source identity keys, parallel to sourceLabels (see lib/sourceIdentity). */
+  sourceKeys?: string[];
   confirmationStrength?: ConfirmationStrength;
   timestamp: string;
   isoTimestamp?: string;

@@ -214,9 +214,49 @@ describe("source count = distinct sources", () => {
     expect(row.distinctRealSources).toBe(1);
   });
 
-  it("(f') a league-suffixed name is the same outlet: ESPN and ESPN NFL are one", () => {
-    const signals = [espnRow(1), board(liveSignal({ id: "espn-nfl", sources: [{ name: "ESPN NFL", type: "league_api" }] }))];
+  // Same identity rule as the server's evidence merge (PR #147): the odds
+  // feed is one source whichever bookmaker each of its rows names.
+  const oddsMove = (id: string, book: string, market: "spread" | "total", extra: Partial<LiveSignal> = {}) => board(liveSignal({
+    id,
+    game_id: String(ATL_NYK.id),
+    signal_type: "line_move",
+    headline: `ATL: ${market} move`,
+    player: null,
+    matchup: "ATL @ NYK",
+    injury_designation: null,
+    sources: [{ name: book, type: "sportsbook" }],
+    line_movement: { open: -3.5, current: -5, delta: -1.5, direction: "down" } as LiveSignal["line_movement"],
+    ...extra,
+  }));
+
+  it("(h) a FanDuel line move and a DraftKings line move on one game read as 1 source", () => {
+    const signals = [oddsMove("fd", "FanDuel", "spread"), oddsMove("dk", "DraftKings", "total")];
     expect(distinctSignalSources(signals)).toBe(1);
+    const row = gameRow(buildBoardSituations({ league: "NBA", games: [ATL_NYK], signals }), ATL_NYK);
+    expect(row.relatedSignalIds).toHaveLength(2);
+    expect(row.sourceCount).toBe(1);
+    expect(row.distinctRealSources).toBe(1);
+  });
+
+  it("(h') prod's shapes are the same feed too: the server's 'the_odds_api' fallback and an explicit key", () => {
+    const fallback = oddsMove("open", "the_odds_api", "spread", { sources: [{ name: "the_odds_api", type: "api" }] });
+    const keyed = oddsMove("keyed", "Pinnacle", "total", { sources: [{ key: "the_odds_api", name: "Pinnacle", type: "sportsbook" }] });
+    // One row carrying two bookmaker names (pre-#147 merge) is one source as well.
+    const twoBooks = oddsMove("two", "DraftKings", "spread", { sources: [{ name: "DraftKings", type: "sportsbook" }, { name: "FanDuel", type: "sportsbook" }] });
+    expect(distinctSignalSources([fallback, keyed, twoBooks, oddsMove("fd", "FanDuel", "spread")])).toBe(1);
+  });
+
+  it("(i) FanDuel plus a real second outlet reads as 2", () => {
+    const signals = [oddsMove("fd", "FanDuel", "spread"), board(liveSignal({ id: "espn-inj", game_id: String(ATL_NYK.id) }))];
+    expect(distinctSignalSources(signals)).toBe(2);
+    const row = gameRow(buildBoardSituations({ league: "NBA", games: [ATL_NYK], signals }), ATL_NYK);
+    expect(row.sourceCount).toBe(2);
+    expect(row.distinctRealSources).toBe(2);
+  });
+
+  it("names are compared whole, as on the server: ESPN and ESPN NFL are two keys", () => {
+    const signals = [espnRow(1), board(liveSignal({ id: "espn-nfl", sources: [{ name: "ESPN NFL", type: "league_api" }] }))];
+    expect(distinctSignalSources(signals)).toBe(2);
   });
 
   it("(g) two distinct sources read as 2", () => {

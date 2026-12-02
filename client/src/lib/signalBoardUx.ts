@@ -54,6 +54,8 @@ export type BoardSignalLike = {
   source_count?: number | string | null;
   sourceLabels?: string[] | null;
   sourceTypes?: string[] | null;
+  /** Per-source identity keys, parallel to sourceLabels (see lib/sourceIdentity). */
+  sourceKeys?: string[] | null;
   confirmationStrength?: string | null;
   type?: string | null;
   _score?: { totalScore?: number | null; urgencyLabel?: string | null } | null;

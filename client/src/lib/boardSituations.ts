@@ -33,6 +33,7 @@ import {
   type SignalLifecycle,
 } from "./signalBoardUx";
 import { attachSignalsToGames, boardGameView, boardSignalView, normalizeTeamToken } from "./signalGameAttachment";
+import { signalSourceKeys } from "./sourceIdentity";
 
 /**
  * How stale a row may be and still appear on a board, and how many cards a
@@ -653,21 +654,11 @@ export function groupSituationsByLane(situations: BoardSituation[]) {
   }));
 }
 
-/** Words that name a league, not an outlet: "ESPN NFL" and "ESPN" are one source. */
-const LEAGUE_WORDS = new Set(["nfl", "nba", "mlb", "nhl", "cfb", "ncaa", "ncaaf", "ncaab", "wnba"]);
-
-/** One source name, reduced to the outlet it names. Empty when nothing is left. */
-export function normalizeSourceName(name?: string | null): string {
-  return String(name ?? "")
-    .toLowerCase()
-    .split(/[^a-z0-9]+/)
-    .filter(word => word && !LEAGUE_WORDS.has(word))
-    .join("");
-}
-
 /**
- * How many distinct sources stand behind these signals: distinct source names
- * after normalization, so one feed counts once however many rows it wrote.
+ * How many distinct sources stand behind these signals: distinct source
+ * identity keys, by the same rule the server's evidence merge uses (see
+ * lib/sourceIdentity), so one feed counts once however many rows it wrote,
+ * and the odds feed counts once whichever bookmakers its rows name.
  *
  * Never a sum of the signals' own counts. A game row used to add up
  * signalSourceCount over every signal it collected, so five one-source rows
@@ -680,16 +671,14 @@ export function normalizeSourceName(name?: string | null): string {
  * "can't tell" is the smaller number.
  */
 export function distinctSignalSources(signals: readonly BoardSignalInput[]): number {
-  const names = new Set<string>();
+  const keys = new Set<string>();
   let unnamedMax = 0;
   for (const signal of signals) {
-    const labels = ((signal as { sourceLabels?: Array<string | null> | null }).sourceLabels ?? [])
-      .map(normalizeSourceName)
-      .filter(Boolean);
-    if (labels.length) labels.forEach(label => names.add(label));
+    const own = signalSourceKeys(signal as Parameters<typeof signalSourceKeys>[0]);
+    if (own.length) own.forEach(key => keys.add(key));
     else unnamedMax = Math.max(unnamedMax, signalSourceCount(signal));
   }
-  return Math.max(names.size, unnamedMax);
+  return Math.max(keys.size, unnamedMax);
 }
 
 function movementLabel(signal: BoardSignalLike) {
