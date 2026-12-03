@@ -217,7 +217,7 @@ export function EditorialLeadStory({ story, quiet, onOpen, onEvidence }: Editori
         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
           <span className="data-label mr-1 text-primary">EdgeSetter Intelligence</span>
           <ProofPill label="Source trail" value={story.sourceCount ? reportCountText(story.sourceCount) : story.verification ?? "Monitoring"} />
-          <ProofPill label="Timing" value={story.timing ?? "Monitoring"} />
+          {story.timing && <ProofPill label="Timing" value={story.timing} />}
           <ProofPill label="Evidence" value={story.evidence ?? (quiet ? "Nothing verified yet" : "Review attached")} />
           {!quiet && (
             <AgentCalibrationBadge
