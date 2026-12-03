@@ -1,4 +1,4 @@
-import { describe, expect, it, beforeAll, beforeEach, vi } from "vitest";
+import { describe, expect, it, beforeAll, beforeEach, afterAll, vi } from "vitest";
 import fs from "fs";
 import os from "os";
 import path from "path";
@@ -43,6 +43,7 @@ vi.mock("../../storage", () => ({
   getSettledOutcomesForAccuracy: vi.fn(() => []),
   markSettledOutcomesStale: markSettledOutcomesStaleMock,
   countStaleSettledOutcomes: countStaleSettledOutcomesMock,
+  clearWithdrawnSettlementAccuracy: vi.fn(() => 0),
 }));
 
 vi.mock("../adapters/mlb-statsapi", () => ({ fetchMLBFinalScores: vi.fn(() => Promise.resolve([])) }));
@@ -56,7 +57,17 @@ type SettlementMod = typeof import("../settlement");
 let store: StoreMod;
 let settlement: SettlementMod;
 
+// Every relative date in this file ("40 days ago", "1 hour ago") is measured
+// from this fixed instant, never from the real clock. The fixed-date games
+// below (Sept 1 signal, Sept 4 / Oct 31 games) must stay outside the window of
+// the relative signals; with the real clock, "40 days ago" walked into the
+// Oct 31 game's window in late November and the backlog signal matched it
+// instead of expiring. Only Date is faked: the migration yields with
+// setImmediate, which must keep running.
+const NOW = Date.parse("2026-12-15T12:00:00.000Z");
+
 beforeAll(async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: NOW });
   store = await import("../store");
   settlement = await import("../settlement");
 });
@@ -139,7 +150,12 @@ function seedSignal(overrides: Record<string, unknown>): string {
   return id;
 }
 
+afterAll(() => {
+  vi.useRealTimers();
+});
+
 beforeEach(() => {
+  vi.setSystemTime(NOW);
   const db = store.getPipelineDb();
   for (const t of ["outcomes", "live_signals", "games", "signal_state_history"]) {
     db.prepare(`DELETE FROM ${t}`).run();
