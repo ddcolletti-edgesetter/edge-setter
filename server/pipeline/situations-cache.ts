@@ -15,9 +15,28 @@
  *              that move over hours.
  *   cold     — nothing cached (the first request after a deploy). Waits for the
  *              build, bounded by SITUATIONS_COLD_WAIT_MS. See below.
- *   timeout  — cold, and the build did not finish inside that bound. Answers with
- *              an empty payload. The build is NOT cancelled; it keeps running and
+ *   snapshot — nothing cached in memory, but a recent build of the same shape
+ *              was saved to disk (a previous process, before a deploy restart).
+ *              Answered immediately from it, with a rebuild kicked off behind it,
+ *              exactly like `stale`. See "THE DISK SNAPSHOT" below.
+ *   timeout  — cold, no usable snapshot, and the build did not finish inside that
+ *              bound. The route answers 503 with Retry-After (it used to answer
+ *              200 with an empty list, which a client cannot tell apart from "no
+ *              situations"). The build is NOT cancelled; it keeps running and
  *              populates the cache for the next request.
+ *
+ * THE DISK SNAPSHOT
+ * The in-memory cache is the last good build, but it dies with the process, and
+ * the boot warm-up deliberately waits for the ingestion cycle plus a 120s floor
+ * (see awaitWarmupWindow). So for the first minutes after every deploy, every
+ * shape was cold: each board's first request waited 9s and got an empty list
+ * (prod log signature "200 in ~9002ms sql=0/0.0ms"). Every successful build is
+ * now also written to SITUATIONS_SNAPSHOT_DIR (default: the persistent
+ * PIPELINE_DATA_DIR/DATA_DIR disk), at most once per SNAPSHOT_WRITE_INTERVAL per
+ * shape, and a cold miss reads it back if it is younger than
+ * SITUATIONS_SNAPSHOT_MAX_AGE_MS (6h). The board applies its own age cut to what
+ * it prints (withinBoardAge), so a snapshot from before a restart is served on
+ * the same terms as a stale in-memory copy. SITUATIONS_SNAPSHOT=0 turns it off.
  *
  * WHY A COLD REQUEST WAITS INSTEAD OF ANSWERING EMPTY IMMEDIATELY
  * Measured against the client, not guessed. `fetchCanonicalSituations` goes
@@ -52,7 +71,7 @@ import type { CanonicalSituationApiQuery } from "./situations-api";
 import type { SituationsPayload, SituationsWorkerMessage } from "./situations-worker";
 import { createInFlightBuffer, formatInFlightStatement, type SqlUsage } from "../sql-accounting";
 
-export type SituationsCacheState = "fresh" | "stale" | "cold" | "timeout";
+export type SituationsCacheState = "fresh" | "stale" | "snapshot" | "cold" | "timeout";
 
 export interface SituationsResult {
   readonly payload: SituationsPayload;
@@ -131,6 +150,16 @@ const MAX_QUEUED_BUILDS = 4;
 /** Consecutive worker failures after which the worker is given up on. */
 const MAX_WORKER_FAILURES = 3;
 
+/** How old a disk snapshot may be and still be served on a cold miss. */
+const snapshotMaxAgeMs = () => envInt("SITUATIONS_SNAPSHOT_MAX_AGE_MS", 6 * 3_600_000, 0, 7 * 24 * 3_600_000);
+/**
+ * At most one snapshot write per shape per interval. A build lands every ~45s
+ * per shape under traffic; the snapshot only has to survive a restart, so
+ * rewriting a multi-MB file that often is pure disk churn.
+ */
+const SNAPSHOT_WRITE_INTERVAL_MS = 5 * 60_000;
+const SNAPSHOT_VERSION = 1;
+
 const EMPTY_PAYLOAD: SituationsPayload = { count: 0, situations: [] };
 /** Error.name for a build the worker did not finish in time. */
 const BUILD_TIMEOUT = "SituationsBuildTimeout";
@@ -139,7 +168,7 @@ interface CacheEntry {
   payload: SituationsPayload;
   builtAt: number;
   usage: SqlUsage;
-  source: "worker" | "in-thread";
+  source: "worker" | "in-thread" | "snapshot";
 }
 
 /** Insertion-ordered, and re-inserted on read, so the first key is the LRU. */
@@ -176,6 +205,104 @@ function writeCache(key: string, entry: CacheEntry): void {
     const oldest = cache.keys().next();
     if (oldest.done) break;
     cache.delete(oldest.value);
+  }
+}
+
+/* ─── Disk snapshot ────────────────────────────────────────────────────────── */
+
+/**
+ * Where snapshots live, or null when they are off.
+ *
+ * Only a persistent disk: an explicit SITUATIONS_SNAPSHOT_DIR, else the same
+ * PIPELINE_DATA_DIR / DATA_DIR the pipeline DB uses. Never /tmp or the working
+ * directory (the store's last-resort fallbacks): a snapshot on an ephemeral disk
+ * cannot survive the restart it exists for, and /tmp filling up is how the
+ * September incident started. Under vitest, only an explicit
+ * SITUATIONS_SNAPSHOT_DIR enables it, for the same reason as the worker path
+ * (resolveSituationsWorkerPath): suites that point PIPELINE_DATA_DIR at a temp
+ * dir and expect a cold build must not find another test's snapshot.
+ */
+export function resolveSituationsSnapshotDir(): string | null {
+  if (process.env.SITUATIONS_SNAPSHOT === "0") return null;
+  const explicit = process.env.SITUATIONS_SNAPSHOT_DIR;
+  if (explicit) return explicit;
+  if (process.env.VITEST) return null;
+  const base = process.env.PIPELINE_DATA_DIR || process.env.DATA_DIR;
+  return base ? path.join(base, "situations-snapshots") : null;
+}
+
+function snapshotFile(dir: string, key: string): string {
+  // The key is JSON of short query fields; hex keeps it a safe file name.
+  return path.join(dir, `${Buffer.from(key).toString("hex").slice(0, 200)}.json`);
+}
+
+/** When each shape was last written, so writes are throttled per shape. */
+const snapshotWrittenAt = new Map<string, number>();
+/** Shapes whose snapshot this process has read (hit or miss), or is reading. */
+const snapshotRead = new Map<string, Promise<CacheEntry | null>>();
+
+/**
+ * Save a build so the next process can serve it on a cold miss. Fire and forget:
+ * written to a temp file and renamed, so a crash mid-write leaves the previous
+ * snapshot intact rather than a truncated one, and every error is logged and
+ * dropped. A snapshot is an optimisation; failing to write one must never fail
+ * the build that produced it.
+ */
+function writeSnapshot(key: string, entry: CacheEntry): void {
+  const dir = resolveSituationsSnapshotDir();
+  if (!dir) return;
+  const last = snapshotWrittenAt.get(key) ?? 0;
+  if (entry.builtAt - last < SNAPSHOT_WRITE_INTERVAL_MS) return;
+  snapshotWrittenAt.set(key, entry.builtAt);
+  const file = snapshotFile(dir, key);
+  const tmp = `${file}.${process.pid}.tmp`;
+  const body = JSON.stringify({ v: SNAPSHOT_VERSION, key, builtAt: entry.builtAt, payload: entry.payload });
+  void (async () => {
+    try {
+      await fs.promises.mkdir(dir, { recursive: true });
+      await fs.promises.writeFile(tmp, body);
+      await fs.promises.rename(tmp, file);
+    } catch (e: any) {
+      snapshotWrittenAt.delete(key); // try again on the next build
+      console.warn(`[situations-cache] snapshot write failed: ${e?.message ?? e}`);
+      await fs.promises.unlink(tmp).catch(() => undefined);
+    }
+  })();
+}
+
+/**
+ * A saved build for `key`, if there is one young enough to serve. Read at most
+ * once per shape per process: concurrent cold requests share the one read, and
+ * later ones get null, because by then the in-memory cache is the source of
+ * truth and a miss should not cost a disk read per request.
+ */
+function readSnapshot(key: string, now: number): Promise<CacheEntry | null> {
+  const dir = resolveSituationsSnapshotDir();
+  if (!dir) return Promise.resolve(null);
+  const reading = snapshotRead.get(key);
+  if (reading) return reading;
+  const read = readSnapshotFile(dir, key, now);
+  snapshotRead.set(key, read);
+  // Once settled, later callers get null rather than the same old snapshot.
+  void read.then(() => snapshotRead.set(key, Promise.resolve(null)));
+  return read;
+}
+
+async function readSnapshotFile(dir: string, key: string, now: number): Promise<CacheEntry | null> {
+  try {
+    const raw = JSON.parse(await fs.promises.readFile(snapshotFile(dir, key), "utf8"));
+    if (raw?.v !== SNAPSHOT_VERSION || raw.key !== key) return null;
+    if (typeof raw.builtAt !== "number" || !Array.isArray(raw.payload?.situations)) return null;
+    if (now - raw.builtAt > snapshotMaxAgeMs()) return null;
+    return {
+      payload: raw.payload as SituationsPayload,
+      builtAt: raw.builtAt,
+      usage: { statements: 0, ms: 0, origin: "snapshot" },
+      source: "snapshot",
+    };
+  } catch (e: any) {
+    if (e?.code !== "ENOENT") console.warn(`[situations-cache] snapshot read failed: ${e?.message ?? e}`);
+    return null;
   }
 }
 
@@ -494,6 +621,7 @@ async function startBuild(
           source,
         };
         writeCache(key, entry);
+        writeSnapshot(key, entry);
         return entry;
       });
     } catch (e: any) {
@@ -536,6 +664,18 @@ export async function getSituationsPayload(query: CanonicalSituationApiQuery): P
     // rebuild must not become an unhandled rejection on a request that succeeded.
     void startBuild(key, query, false).catch(() => undefined);
     return resultFor(cached, "stale", now);
+  }
+
+  // Not in memory: a previous process may have saved this shape before the
+  // restart. Serve that at once and rebuild behind it, as for `stale`.
+  const saved = await readSnapshot(key, now);
+  // Another request may have filled the cache while this one read the disk
+  // (the same snapshot, or a finished build): answer from the cache as usual.
+  if (cache.has(key)) return getSituationsPayload(query);
+  if (saved) {
+    writeCache(key, saved);
+    void startBuild(key, query, false).catch(() => undefined);
+    return resultFor(saved, "snapshot", Date.now());
   }
 
   const wait = coldWaitMs();
@@ -685,6 +825,10 @@ export async function awaitWarmupWindow(
 export function scheduleSituationsWarmup(
   after?: Promise<unknown>,
 ): Promise<void> {
+  // One line at boot saying where snapshots live, so "did the restart serve a
+  // snapshot?" can be answered from the log (X-Situations-Cache: snapshot).
+  const snapshotDir = resolveSituationsSnapshotDir();
+  console.log(`[situations-cache] disk snapshot: ${snapshotDir ?? "off (set PIPELINE_DATA_DIR, DATA_DIR or SITUATIONS_SNAPSHOT_DIR)"}`);
   if (process.env.SITUATIONS_WARMUP === "0") return Promise.resolve();
   if (!situationsWorkerAvailable()) {
     console.log("[situations-cache] warm-up skipped: no worker, and warming in-thread would block the loop");
@@ -716,6 +860,8 @@ export function scheduleSituationsWarmup(
 export function resetSituationsCache(): void {
   cache.clear();
   inFlight.clear();
+  snapshotWrittenAt.clear();
+  snapshotRead.clear();
 }
 
 /** Stop the worker and forget it. Safe to call when there is none. */

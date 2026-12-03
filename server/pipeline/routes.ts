@@ -336,6 +336,17 @@ export function registerPipelineRoutes(app: Express) {
     if (result.usage) res.locals.sqlUsage = result.usage;
     res.setHeader("X-Situations-Cache", result.state);
     res.setHeader("X-Situations-Age-Ms", String(result.ageMs));
+    // A cold build that missed the wait has no situations to give, which is not
+    // the same as there being none. It used to answer 200 with an empty list,
+    // and a client could only take that at its word ("nothing on this board").
+    // 503 + Retry-After says "come back": the boards retry on their
+    // firstLoadRetry schedule and keep their loading state meanwhile. The build
+    // keeps running, so the retry is normally a cache hit.
+    if (result.state === "timeout") {
+      res.setHeader("Retry-After", "5");
+      res.setHeader("Cache-Control", "no-store");
+      return res.status(503).json({ error: "Situations are still building. Retry shortly.", retryable: true });
+    }
     return res.json(result.payload);
   });
 
@@ -364,6 +375,7 @@ export function registerPipelineRoutes(app: Express) {
       // in it" does not mean "does not exist". Answering 404 there would tell the
       // story page a real situation is gone; 503 tells it to come back.
       if (result.state === "timeout") {
+        res.setHeader("Retry-After", "5");
         return res.status(503).json({ error: "Situation index still building. Retry shortly." });
       }
       return res.status(404).json({
