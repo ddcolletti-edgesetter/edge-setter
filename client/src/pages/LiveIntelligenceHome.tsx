@@ -18,7 +18,7 @@ import { containsPublicInvalidToken, hasCleanPublicTeamIdentity, hasCleanPublicT
 import { compareLeadRank } from "@/lib/boardSituations";
 import { publicConfidenceLabel } from "@/lib/storyLanguage";
 import { HOMEPAGE_LEAD_FRESH_HOURS, HOMEPAGE_LEAD_MAX_AGE_HOURS, ageHoursFrom, homepageLeadAgeHours } from "@/lib/leadRanker";
-import { badgeableInjuryDesignation } from "@/lib/injuryDesignation";
+import { badgeableInjuryDesignation, designationAttribution } from "@/lib/injuryDesignation";
 import { buildLeadCardSlots, verifiedOfficialSourceFlag } from "@/lib/leadCardSlots";
 import { liveSignalDistinctSources, reportCountText, UNBACKED_VERIFIED_LABEL, verifiedWordIsBacked } from "@/lib/reportCount";
 import { gameOpeners, resolveMarketMove } from "@/lib/marketMove";
@@ -495,6 +495,9 @@ function situationToStoryCard(
     timingAdvantageLead: null,
     timingAdvantageKind: null,
     headline: slot === "lead" ? headline : shortHeadline,
+    // "Developing now": age and source count, not "NFL / KC / Trey Smith /
+    // Availability watch" (the kicker already says the league and type).
+    ...(slot === "rail" ? { contextLine: railContextLine(situation) } : {}),
     dek: slot === "rail" ? shortDeck : deck,
     label: slot === "lead" ? "Top story" : storyType,
     href: `/${situation.league.toLowerCase()}`,
@@ -661,7 +664,10 @@ function HomepageSupportStack({
   loading: boolean;
 }) {
   const gameWindow = stories.games[0]?.headline ?? (loading ? "Checking live game windows" : pressure.timing);
-  const storyWatch = stories.rail[0]?.headline ?? stories.leagues[0]?.stories[0]?.headline ?? "No verified lead change behind the top story";
+  const watchStory = stories.rail[0] ?? stories.leagues[0]?.stories[0];
+  const storyWatch = watchStory
+    ? withSourceAttribution(watchStory.headline, watchStory.situation)
+    : "No verified lead change behind the top story";
   const sourceTrail = stories.rail[0]?.overlay.sourceSummary?.convergence ?? pressure.source;
   const latestNote = stories.leagues[0]?.summary ?? "No recent updates";
   const modules = [
@@ -1180,6 +1186,26 @@ export function selectHomepageLead(
   now: number = Date.now(),
 ) {
   return selectHomepageHero(selectBoardLeadLinks(situations, gamesTable, now), gamesTable, now)?.situation ?? null;
+}
+
+/** "22h ago · Single report": the story's age and its distinct-source count. */
+function railContextLine(situation: IntelligenceSituation): string {
+  const age = situation.timing.freshnessLabel;
+  const count = liveSignalDistinctSources(situation.raw);
+  return [age, count ? reportCountText(count) : null].filter(Boolean).join(" · ");
+}
+
+/**
+ * "Josh Green (ankle) — OUT, per ESPN": who the story comes from. The relaying
+ * feed for a structured designation (designationAttribution), else the named
+ * sources, at most two. Unchanged when no source is named.
+ */
+function withSourceAttribution(headline: string, situation?: IntelligenceSituation | null): string {
+  if (!situation) return headline;
+  const by = designationAttribution(situation.raw.injury_designation_source);
+  const names = Array.from(new Set((situation.raw.sources ?? []).map((source) => String(source.name ?? "").trim()).filter(Boolean)));
+  const source = by ?? (names.length ? `${names.slice(0, 2).join(", ")}${names.length > 2 ? ` +${names.length - 2}` : ""}` : null);
+  return source ? `${headline}, per ${source}` : headline;
 }
 
 function selectEditorialDevelopment(situations: IntelligenceSituation[], exclude?: IntelligenceSituation | null) {

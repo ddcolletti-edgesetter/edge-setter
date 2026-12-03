@@ -17,6 +17,11 @@ export interface StoryCardData {
   id: string;
   league: string;
   headline: string;
+  /**
+   * The line under the headline, when the caller built one ("22h ago · Single
+   * report"). Without it the card prints its league / team / player / type.
+   */
+  contextLine?: string;
   dek?: string;
   label?: string;
   href?: string;
@@ -165,9 +170,9 @@ export function StoryCard({ story, variant = "feature", className, copyVariant =
           </Link>
         )}
 
-        <p className="text-[0.72rem] text-[#94a3b8]" data-testid="homepage-lead-interim-note">
-          Interim display: line and report count only. Status returns once sourcing is verified (#114).
-        </p>
+        {slots?.note && (
+          <p className="text-[0.72rem] text-[#94a3b8]" data-testid="homepage-lead-interim-note">{slots.note}</p>
+        )}
       </article>
     );
     return card;
@@ -206,7 +211,7 @@ export function StoryCard({ story, variant = "feature", className, copyVariant =
         </div>
         <h2>{displayStory.headline}</h2>
         <div className="story-card-context">
-          {[displayStory.league, displayStory.primaryTeam && displayStory.secondaryTeam ? `${displayStory.primaryTeam} @ ${displayStory.secondaryTeam}` : displayStory.primaryTeam, displayStory.player, displayStory.storyType].filter(Boolean).join(" / ") || "Sports context"}
+          {displayStory.contextLine || [displayStory.league, displayStory.primaryTeam && displayStory.secondaryTeam ? `${displayStory.primaryTeam} @ ${displayStory.secondaryTeam}` : displayStory.primaryTeam, displayStory.player, displayStory.storyType].filter(Boolean).join(" / ") || "Sports context"}
         </div>
         {displayStory.dek && <p>{displayStory.dek}</p>}
 

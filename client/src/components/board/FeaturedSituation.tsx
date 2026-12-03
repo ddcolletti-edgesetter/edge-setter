@@ -1,13 +1,12 @@
 import type { ReactNode } from "react";
 import { ArrowUpRight, Clock3 } from "lucide-react";
 
-import { AgentCalibrationBadge } from "@/components/AgentCalibration";
 import { StoryImpactBlocks } from "@/components/StoryImpactBlocks";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { evidenceVerificationLabel, printedReportCount, reportCountText } from "@/lib/reportCount";
 import { cn } from "@/lib/utils";
-import { EvidenceChain, SportsIdentityLine, SportsIdentityMark, type SituationMetric, type SituationRowData, type SituationSportsIdentity } from "./SituationRow";
+import { EvidenceChain, SportsIdentityLine, SportsIdentityMark, type SituationEvidenceStep, type SituationMetric, type SituationRowData, type SituationSportsIdentity } from "./SituationRow";
 import { SportsStoryVisual } from "@/components/SportsMedia";
 import { resolveSportsImageAsset } from "@/lib/sportsImageAssets";
 import { toSituationStoryCardData, type SituationStoryCardData } from "./boardAdapters";
@@ -102,6 +101,9 @@ export function FeaturedSituation({
   // flag. The engine's escalation word ("Breaking", "Escalating") read as a
   // verification state over one source. See evidenceVerificationLabel.
   const verificationStateRead = evidenceVerificationLabel(printedReportCount(situation), situation?.officialSource);
+  // The lead says how many reports back it once (LEAD_EVIDENCE_ONCE): the
+  // chain keeps its timing and market/official steps, not the evidence ones.
+  const leadChain = leadEvidenceChain(situation?.evidenceChain);
 
   if (presentation === "story") {
     const baseStory = situation
@@ -122,16 +124,18 @@ export function FeaturedSituation({
     const story = situation
       ? { ...baseStory, verification: verificationStateRead }
       : baseStory;
+    // The Timing pill already prints the timing; the chain keeps the rest.
+    const storyChain = story.timing ? leadChain.filter((step) => step.label !== "Timing") : leadChain;
 
     return (
       <section className={cn("board-featured-situation-story", className)}>
         <EditorialLeadBlock story={{ ...story, sectionTitle: story.sectionTitle ?? eyebrow }} onOpen={actions?.[0]?.onClick} />
-        {!isCompact && situation?.evidenceChain?.length ? (
+        {!isCompact && storyChain.length ? (
           <div className="mt-2 rounded-md border border-border bg-card/75 p-2">
             <EvidenceChain
-              steps={situation.evidenceChain}
-              confidenceDelta={situation.confidenceDelta}
-              evidenceGrowthLabel={situation.evidenceGrowthLabel}
+              steps={storyChain}
+              confidenceDelta={situation?.confidenceDelta}
+              evidenceGrowthLabel={situation?.evidenceGrowthLabel}
               compact
             />
           </div>
@@ -194,24 +198,18 @@ export function FeaturedSituation({
         </div>
       )}
 
-      <div className="mt-2 grid min-w-0 gap-1.5 sm:grid-cols-3">
-        <PlainRead label="Evidence strength" value={plainConfidenceLabel(confidenceMetric, situation)} />
+      {/* One evidence phrase (Reports) beside the state; the age is the footer's. */}
+      <div className="mt-2 grid min-w-0 gap-1.5 sm:grid-cols-2">
         <PlainRead label="Verification state" value={verificationStateRead} />
-        <PlainRead label="Source support" value={plainSupportLabel(situation)} />
+        <PlainRead label="Reports" value={plainReportsLabel(situation, confidenceMetric)} />
       </div>
 
-      {situation && (
-        <div className="mt-2 flex min-w-0 flex-wrap gap-1.5">
-          <AgentCalibrationBadge input={calibrationInput(situation, confidenceMetric)} />
-        </div>
-      )}
-
-      {!isCompact && situation?.evidenceChain?.length ? (
+      {!isCompact && leadChain.length ? (
         <div className="mt-2 hidden sm:block">
           <EvidenceChain
-            steps={situation.evidenceChain}
-            confidenceDelta={situation.confidenceDelta}
-            evidenceGrowthLabel={situation.evidenceGrowthLabel}
+            steps={leadChain}
+            confidenceDelta={situation?.confidenceDelta}
+            evidenceGrowthLabel={situation?.evidenceGrowthLabel}
             compact
           />
         </div>
@@ -250,9 +248,12 @@ function EditorialLeadBlock({ story, onOpen }: { story: SituationStoryCardData; 
     storyType: story.storyType,
     slot: "featured",
   });
-  const relatedItems = story.relatedItems?.length
+  // The Reports pill below is the lead's one evidence phrase, so the report
+  // stage ("Single report / Needs more confirmation") is not repeated here.
+  const relatedItems = (story.relatedItems?.length
     ? story.relatedItems
-    : [story.whatHappened, story.whyItMatters, story.watchNext].filter(Boolean);
+    : [story.whatHappened, story.whyItMatters, story.watchNext].filter(Boolean)
+  ).filter((item) => !isEvidencePhrase(item) && item !== story.timing);
 
   return (
     <article className="editorial-lead-block overflow-hidden rounded-md border border-border bg-card/90 shadow-[0_18px_46px_rgba(0,0,0,0.22)]">
@@ -312,24 +313,10 @@ function EditorialLeadBlock({ story, onOpen }: { story: SituationStoryCardData; 
       <div className="border-t border-border/70 bg-muted/10 px-4 py-3 sm:px-5">
         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
           <span className="data-label mr-1 text-primary">EdgeSetter Intelligence</span>
-          <ProofPill label="Evidence strength" value={story.confidence ?? "Monitoring"} />
+          {/* One evidence phrase plus the timing (LEAD_EVIDENCE_ONCE). */}
           <ProofPill label="Reports" value={story.sourceCount ? reportCountText(story.sourceCount) : story.verification ?? "Checking sources"} />
           {/* No placeholder: without a real timing the pill is left out. */}
           {story.timing && <ProofPill label="Timing" value={story.timing} />}
-          <ProofPill label="Evidence" value={story.evidence ?? "Nothing verified yet"} />
-          <AgentCalibrationBadge
-            compact
-            copyVariant="editorial"
-            input={{
-              confidence: parseProofConfidence(story.confidence),
-              sourceCount: story.sourceCount,
-              timingLabel: story.timing,
-              storyType: story.storyType,
-              marketReaction: story.market,
-              sourceSummary: story.verification,
-            }}
-            className="ml-0"
-          />
           {(story.ctaLabel || onOpen) && (
             <Button type="button" size="sm" variant="outline" onClick={onOpen} className="ml-auto shrink-0">
               <ArrowUpRight className="h-4 w-4" />
@@ -366,12 +353,6 @@ function ProofPill({ label, value }: { label: string; value: string }) {
       <strong className="truncate text-foreground">{value}</strong>
     </span>
   );
-}
-
-function parseProofConfidence(value?: string) {
-  if (!value) return null;
-  const parsed = Number.parseFloat(value.replace("%", ""));
-  return Number.isNaN(parsed) ? null : parsed;
 }
 
 function quietStoryCardData({
@@ -488,7 +469,8 @@ function SportsIdentityPanel({ situation, title, compact }: { situation?: Situat
       playerJersey={identity?.playerJersey}
       title={situation?.matchup ?? title}
       storyType={storyType}
-      detail={situation?.sourceProgressLabel ?? situation?.statusLabel}
+      // No detail line: it printed the report stage ("Single report / Needs
+      // more confirmation"), which the Reports read below already says.
       size={compact ? "compact" : "feature"}
       imageAsset={resolveSportsImageAsset({
         league: situation?.league,
@@ -512,39 +494,39 @@ function PlainRead({ label, value }: { label: string; value: string }) {
   );
 }
 
-function plainConfidenceLabel(metric?: SituationMetric, situation?: SituationRowData) {
-  const value = metric?.value ?? situation?.confidenceNote?.match(/\d+%/)?.[0] ?? "source/context support";
-  // The lead's one report count (see printedReportCount). evidenceCount is not
-  // printed: one feed re-polled read "12 evidence events" beside "Single report".
-  const reports = printedReportCount(situation);
-  if (reports) return reports === 1 ? "Single report attached" : `${reports} reports attached`;
-  if (value === "source/context support") return value;
-  return `${value} support signal`;
+/**
+ * LEAD_EVIDENCE_ONCE: a board lead prints how many reports back it once (the
+ * Reports pill or read), plus its timing. It used to say it five more times:
+ * the sub-line "Single report / Needs more confirmation", "Evidence strength",
+ * "Evidence", the chain's Reports/Evidence/Confidence steps and the "View
+ * evidence" tooltip.
+ */
+const EVIDENCE_PHRASE = /^(?:single (?:report|source)|\d+ (?:reports?|sources?)|needs more confirmation|source check pending)\b/i;
+
+function isEvidencePhrase(text: string | undefined): boolean {
+  return EVIDENCE_PHRASE.test(String(text ?? "").trim());
 }
 
-function calibrationInput(situation: SituationRowData, metric?: SituationMetric) {
-  return {
-    confidence: parseMetricPercent(metric?.value),
-    sourceCount: printedReportCount(situation),
-    timingLabel: situation.timingStageLabel ?? situation.timingAdvantage,
-    storyType: situation.market ?? situation.lifecycleLabel ?? situation.title,
-    marketReaction: situation.marketReaction,
-    sourceSummary: situation.sourceSummary ?? situation.sourceProgressLabel,
-  };
+const CHAIN_EVIDENCE_STEPS = new Set(["Reports", "Evidence", "Confidence"]);
+
+/**
+ * The steps the lead's compact chain showed (its first four), minus the
+ * evidence ones. Cut first, so a step that never rendered (the fifth: "Watch
+ * next" / "Official") does not move up into view.
+ */
+function leadEvidenceChain(steps: SituationEvidenceStep[] | undefined): SituationEvidenceStep[] {
+  return (steps ?? []).slice(0, LEAD_CHAIN_VISIBLE_STEPS).filter((step) => !CHAIN_EVIDENCE_STEPS.has(step.label));
 }
 
-function parseMetricPercent(value?: string | number) {
-  if (typeof value === "number") return value;
-  if (!value) return null;
-  const parsed = Number.parseFloat(String(value).replace("%", ""));
-  return Number.isNaN(parsed) ? null : parsed;
-}
+/** EvidenceChain's compact cap (SituationRow). */
+const LEAD_CHAIN_VISIBLE_STEPS = 4;
 
-function plainSupportLabel(situation?: SituationRowData) {
-  if (situation?.sourceProgressLabel) return situation.sourceProgressLabel;
+/** The lead's one report count (printedReportCount), else what support we can name. */
+function plainReportsLabel(situation?: SituationRowData, metric?: SituationMetric) {
   const reports = printedReportCount(situation);
   if (reports) return reportCountText(reports);
-  return "Awaiting stronger report support";
+  const value = metric?.value ?? situation?.confidenceNote?.match(/\d+%/)?.[0];
+  return value ? `${value} support signal` : "Source check pending";
 }
 
 function ReadBlock({ label, children }: { label: string; children: ReactNode }) {
