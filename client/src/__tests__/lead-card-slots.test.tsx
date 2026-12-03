@@ -176,9 +176,9 @@ describe("rail cards", () => {
 describe("Headline rule 1, official-source flag from injury_designation_source", () => {
   const ESPN_NFL = "api:espn:NFL:payload.designation";
 
-  it("an ESPN-sourced story drops the 'Report:' prefix and prints its headline as stored", () => {
+  it("an ESPN-sourced story drops the 'Report:' prefix and prints its headline as stored, as ESPN's", () => {
     const s = slots(signal({ headline: "Colton McKivitz (Lower Leg) — OUT", injury_designation_source: ESPN_NFL } as any));
-    expect(s.headline).toBe("Colton McKivitz (Lower Leg) — OUT");
+    expect(s.headline).toBe("ESPN: Colton McKivitz (Lower Leg) — OUT");
     expect(s.headline).not.toMatch(/^Report:/);
   });
 

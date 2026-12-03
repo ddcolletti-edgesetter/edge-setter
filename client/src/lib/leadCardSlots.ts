@@ -19,7 +19,7 @@ import { opponentFromMatchup } from "./signalsApi";
 import { indexStoryGames, resolveStoryGame, type StoryGameRow } from "./boardStoryGame";
 import type { BoardSituation } from "./boardSituations";
 import { HOMEPAGE_LEAD_FRESH_HOURS, homepageLeadAgeHours } from "./leadRanker";
-import { badgeableInjuryDesignation } from "./injuryDesignation";
+import { badgeableInjuryDesignation, designationAttribution } from "./injuryDesignation";
 import { designationSourceBacksVerified, isOfficialInjuryDesignationSource } from "@shared/injury-designation-source";
 import { evidenceVerificationLabel, liveSignalDistinctSources } from "./reportCount";
 
@@ -35,7 +35,9 @@ export const LEAD_STALE_AFTER_HOURS = HOMEPAGE_LEAD_FRESH_HOURS;
  * column existed (NULL), stays false: certainty words banned, "Report:" prefix.
  *
  * VISIBLE COPY CHANGE: with this true, an official story's lead headline is
- * printed as stored and may say "out", "confirmed" or "ruled out".
+ * printed as stored and may say "out", "confirmed" or "ruled out". From ESPN
+ * or balldontlie it is printed as the feed's ("ESPN: ..."), because neither
+ * backs "Verified" (designationAttribution, 2026-12-03).
  */
 export function officialSourceFlag(situation: IntelligenceSituation): boolean {
   return isOfficialInjuryDesignationSource(situation.raw.injury_designation_source);
@@ -62,7 +64,11 @@ const CERTAINTY_WORDS = /\b(confirmed|out|will miss|ruled out)\b/i;
  */
 export function ruleOneHeadline(situation: IntelligenceSituation, headline: string): string {
   if (situation.raw.signal_type === "line_move") return headline;
-  if (officialSourceFlag(situation)) return headline;
+  if (officialSourceFlag(situation)) {
+    // ESPN / balldontlie: the "out" stays, said as the feed's (2026-12-03).
+    const by = designationAttribution(situation.raw.injury_designation_source);
+    return by && !headline.startsWith(`${by}:`) ? `${by}: ${headline}` : headline;
+  }
   const player = String(situation.raw.player ?? situation.subject?.player ?? "").trim();
   if (player) return `Report: ${possessive(player)} availability is in question`;
   const body = headline.replace(/^report:\s*/i, "");
@@ -207,7 +213,7 @@ function factsFor(situation: IntelligenceSituation, game: StoryGameRow | null): 
     `${situation.headline} ${situation.currentRead ?? ""} ${raw.body ?? ""}`,
     raw.injury_designation_source,
   );
-  if (status) facts.push({ label: "Status", value: status, sub: "Injury report" });
+  if (status) facts.push({ label: "Status", value: status, sub: designationAttribution(raw.injury_designation_source) ?? "Injury report" });
 
   // Line: the game's current spread. Dropped on a line move, whose headline
   // already prints the numbers (spec: a fact appears once). No sub-line: the

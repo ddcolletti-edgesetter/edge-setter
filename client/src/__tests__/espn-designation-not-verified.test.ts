@@ -5,6 +5,8 @@ import { buildLeadCardSlots, officialSourceFlag, verifiedOfficialSourceFlag } fr
 import { adaptSignalToSituation } from "@/lib/intelligenceSituationsApi";
 import type { LiveSignal } from "@/lib/signalsApi";
 import { hasOfficialSourceEntry } from "@/lib/officialSource";
+import { designationAttribution } from "@/lib/injuryDesignation";
+import { toSituationStoryCardData } from "@/components/board/boardAdapters";
 import { signalHasOfficialSource, signalReplayChain, signalTrustReasons, signalTimingAdvantage } from "@/lib/signalBoardUx";
 import { evidenceVerificationLabel, verifiedWordIsBacked } from "@/lib/reportCount";
 
@@ -57,7 +59,9 @@ describe("the shared rule", () => {
       expect(designationSourceBacksVerified(src)).toBe(false);
     }
     expect(designationSourceBacksVerified("api:mlb_statsapi:MLB:payload.designation")).toBe(true);
-    expect(designationSourceBacksVerified("api:balldontlie:NBA:payload.status")).toBe(true);
+    // balldontlie was dropped from the set the same day: MLB StatsAPI only.
+    expect(designationSourceBacksVerified("api:balldontlie:NBA:payload.status")).toBe(false);
+    expect(isOfficialInjuryDesignationSource("api:balldontlie:NBA:payload.status")).toBe(true);
     expect(designationSourceBacksVerified(null)).toBe(false);
   });
 
@@ -115,5 +119,45 @@ describe("a story that earns it still prints Verified", () => {
     expect(signalHasOfficialSource(sig)).toBe(true);
     expect(evidenceVerificationLabel(1, signalHasOfficialSource(sig))).toBe("Verified");
     expect(signalReplayChain(sig)).toContain("Verified");
+  });
+});
+
+describe("the OUT badge and 'out' headline stay, attributed to the feed", () => {
+  it("names ESPN for ESPN NFL/NBA, balldontlie for balldontlie, nobody for MLB StatsAPI or text", () => {
+    expect(designationAttribution("api:espn:NFL:payload.designation")).toBe("ESPN");
+    expect(designationAttribution("api:espn:NBA:payload.status")).toBe("ESPN");
+    expect(designationAttribution("api:balldontlie:NBA:payload.status")).toBe("balldontlie");
+    expect(designationAttribution("api:mlb_statsapi:MLB:payload.designation")).toBeNull();
+    expect(designationAttribution("rss:rss_espn_nfl:NFL:payload.status")).toBeNull();
+    expect(designationAttribution(null)).toBeNull();
+  });
+
+  it("homepage lead: the stored 'OUT' headline is kept and said as ESPN's; Status fact credits ESPN", () => {
+    const s = liveSignal();
+    const slots = buildLeadCardSlots(adaptSignalToSituation(s), s.headline, [], NOW);
+    expect(slots.headline).toBe("ESPN: T.J. Bass (Knee) — OUT");
+    expect(slots.facts.find((f) => f.label === "Status")).toEqual({ label: "Status", value: "OUT", sub: "ESPN" });
+    expect(slots.kicker.chip).toBe("Reported");
+  });
+
+  it("homepage lead: a balldontlie OUT is Reported and credits balldontlie", () => {
+    const s = liveSignal({ league: "NBA", team: "LAL", player: "LeBron James", headline: "LeBron James (ankle) — OUT", sources: [{ name: "BallDontLie", type: "league_api" }], injury_designation_source: "api:balldontlie:NBA:payload.status" } as never);
+    const slots = buildLeadCardSlots(adaptSignalToSituation(s), s.headline, [], NOW);
+    expect(slots.headline).toBe("balldontlie: LeBron James (ankle) — OUT");
+    expect(slots.kicker.chip).toBe("Reported");
+  });
+
+  it("board story card: the badge stays and carries the attribution", () => {
+    const story = toSituationStoryCardData({
+      id: "r1", kind: "signal", league: "NFL", title: "T.J. Bass (Knee) — OUT", timestamp: iso(-2),
+      injuryDesignation: "OUT", injuryDesignationSource: "api:espn:NFL:payload.designation",
+    } as never);
+    expect(story.injuryDesignation).toBe("OUT");
+    expect(story.injuryDesignationAttribution).toBe("ESPN");
+    const mlb = toSituationStoryCardData({
+      id: "r2", kind: "signal", league: "MLB", title: "Aaron Judge — IL-60", timestamp: iso(-2),
+      injuryDesignation: "IL-60", injuryDesignationSource: "api:mlb_statsapi:MLB:payload.designation",
+    } as never);
+    expect(mlb.injuryDesignationAttribution).toBeUndefined();
   });
 });

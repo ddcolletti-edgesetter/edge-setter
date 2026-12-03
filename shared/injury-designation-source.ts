@@ -57,21 +57,25 @@ export function isOfficialInjuryDesignationSource(source: string | null | undefi
 }
 
 /**
- * Whether a designation's source may back the word "Verified" on its own.
+ * Whether a designation's source may back the word "Verified" on its own, and
+ * whether the processor may store an OUT from it as verdict "confirmed".
  *
- * DECIDED (2026-12-03): ESPN's structured injury designation does NOT. It is
- * still a structured status (the badge gate and headline rule 1 keep reading
- * {@link isOfficialInjuryDesignationSource}), but ESPN is a media company
- * relaying team reports, not the team or the league, so a story whose only
- * backing is ESPN's designation prints "Reported". Two or more distinct sources,
- * or a genuine team/league official source, still earn "Verified" by their own
- * rules.
- *
- * balldontlie NBA and MLB StatsAPI still count here: the decision named ESPN
- * only.
+ * DECIDED (2026-12-03): only MLB StatsAPI, the league's own injured-list
+ * record. ESPN (NFL, NBA) and balldontlie are structured feeds that relay team
+ * reports. They keep the OUT badge and the "out" headline
+ * ({@link isOfficialInjuryDesignationSource}), attributed to the feed. But a
+ * story whose only backing is one of them is a single-source report:
+ * "Reported" on the client, and verdict "likely" / "Developing" with lower
+ * confidence in storage.
  */
 export function designationSourceBacksVerified(source: string | null | undefined): boolean {
   if (!isOfficialInjuryDesignationSource(source)) return false;
-  const sourceId = String(source).split(":")[1];
-  return sourceId !== "espn";
+  return String(source).split(":")[1] === "mlb_statsapi";
+}
+
+/** The display label of the feed a structured designation came from ("ESPN NFL"), or null. */
+export function designationFeedLabel(source: string | null | undefined): string | null {
+  if (!isOfficialInjuryDesignationSource(source)) return null;
+  const [, sourceId, league] = String(source).split(":");
+  return OFFICIAL_DESIGNATION_FEEDS.find((f) => f.sourceId === sourceId && f.league === league)?.label ?? null;
 }

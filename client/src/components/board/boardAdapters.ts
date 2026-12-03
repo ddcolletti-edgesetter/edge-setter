@@ -49,6 +49,8 @@ export type SituationStoryCardData = {
    * Undefined when the signal carries no designation; never a placeholder.
    */
   injuryDesignation?: string;
+  /** The feed the badge is attributed to ("ESPN"), when it does not back "Verified". See designationAttribution. */
+  injuryDesignationAttribution?: string;
   /**
    * "vs HOU" / "at HOU" — the opponent with the side we can prove. Undefined
    * when home/away cannot be established, because guessing the preposition
@@ -405,7 +407,7 @@ function uniqueTags(values: ReadonlyArray<string | null | undefined>): string[] 
 // live in @/lib/injuryDesignation so lib code can share them without importing
 // the board. Re-exported here for existing callers.
 export { badgeableInjuryDesignation, normalizeInjuryDesignation } from "@/lib/injuryDesignation";
-import { badgeableInjuryDesignation, normalizeInjuryDesignation } from "@/lib/injuryDesignation";
+import { badgeableInjuryDesignation, designationAttribution, normalizeInjuryDesignation } from "@/lib/injuryDesignation";
 import { isInGameInjuryRecap } from "@/lib/boardStoryGame";
 import { splitSentences } from "@/lib/sentences";
 import { hasOfficialSourceEntry } from "@/lib/officialSource";
@@ -703,6 +705,8 @@ const verification = publicStoryText(mappedVerification, row.league);
       `${row.title} ${row.subtitle ?? ""}`,
       row.injuryDesignationSource,
     ),
+    // "per ESPN" beside the badge when the designation is a relaying feed's.
+    injuryDesignationAttribution: designationAttribution(row.injuryDesignationSource) ?? undefined,
     opponentLabel: opponentLabelFor(identity, gameMatch),
     // Gated by league: see KICKOFF_TRUSTED_LEAGUES. An untrusted league takes
     // the same blank as a missing time rather than printing one we cannot stand
