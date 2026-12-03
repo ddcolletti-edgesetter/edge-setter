@@ -21,7 +21,10 @@ describe("Editorial league lead block", () => {
     expect(screen.getAllByText("Today's MLB watch: lineups, pitchers, weather, and late scratches").length).toBeGreaterThan(0);
     expect(screen.getByText("Lineup cards posting before first pitch")).toBeInTheDocument();
     expect(screen.getByText("EdgeSetter Intelligence")).toBeInTheDocument();
-    expect(screen.getByText("Nothing verified yet")).toBeInTheDocument();
+    // One evidence phrase on a lead (the Reports pill); the "Evidence" pill
+    // that said "Nothing verified yet" beside it is gone.
+    expect(screen.getByText("Checking sources")).toBeInTheDocument();
+    expect(screen.queryByText("Nothing verified yet")).not.toBeInTheDocument();
     expect(screen.queryByText("Top Developing Story")).not.toBeInTheDocument();
     expect(screen.queryByText("No developing story is above the monitoring threshold yet.")).not.toBeInTheDocument();
   });

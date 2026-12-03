@@ -114,7 +114,16 @@ export type LeadCardSlots = {
   headline: string;
   facts: LeadCardFact[];
   button: { label: "Open story"; href: string };
+  /**
+   * Said only when it is true: an availability story whose card has no Status
+   * fact, because its designation did not come from an official injury feed.
+   * Null otherwise. (Replaces an "Interim display" line that printed on every
+   * lead, including under a Status: OUT, with a ticket number in it.)
+   */
+  note: string | null;
 };
+
+export const LEAD_NO_OFFICIAL_STATUS_NOTE = "Status not shown: no official injury report yet.";
 
 /**
  * @param options.boardTitle The story's title as its league board prints it on
@@ -134,6 +143,9 @@ export function buildLeadCardSlots(
   const stale = !Number.isFinite(ageHours) || ageHours >= LEAD_STALE_AFTER_HOURS;
   const game = resolveGame(situation, gamesTable);
 
+  const facts = factsFor(situation, game);
+  const isAvailability = raw.signal_type !== "line_move"
+    && (raw.signal_type === "injury_update" || Boolean(String(raw.injury_designation ?? "").trim()));
   return {
     kicker: {
       league: situation.league,
@@ -146,8 +158,9 @@ export function buildLeadCardSlots(
     },
     matchup: matchupFor(situation, game),
     headline: options.boardTitle || ruleOneHeadline(situation, headline),
-    facts: factsFor(situation, game),
+    facts,
     button: { label: "Open story", href: `/${situation.league.toLowerCase()}` },
+    note: isAvailability && !facts.some((fact) => fact.label === "Status") ? LEAD_NO_OFFICIAL_STATUS_NOTE : null,
   };
 }
 

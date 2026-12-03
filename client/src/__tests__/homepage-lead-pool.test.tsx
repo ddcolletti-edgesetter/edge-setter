@@ -207,12 +207,24 @@ describe("homepage render", () => {
     expect(document.body.textContent).toMatch(/\d+ (story has|stories have) a line move attached/);
   });
 
-  it("leads with it while the game is upcoming, with the interim line under the lead", async () => {
+  it("leads with it while the game is upcoming; with no official status, the note says what is missing", async () => {
     await renderHome([signal()], [game({ id: "hou-ind", status: "scheduled", game_time: iso(20), home_score: null, away_score: null })]);
     await waitFor(() => expect(screen.getByText("Lead story")).toBeInTheDocument());
     const note = screen.getByTestId("homepage-lead-interim-note");
-    expect(note.textContent).toBe("Interim display: line and report count only. Status returns once sourcing is verified (#114).");
-    expect(note.textContent).not.toMatch(/edge/i);
+    expect(note.textContent).toBe("Status not shown: no official injury report yet.");
+    expect(note.textContent).not.toMatch(/edge|#\d|interim/i);
+  });
+
+  it("prints no note under a lead that shows its Status", async () => {
+    await renderHome(
+      [signal({ injury_designation_source: "api:espn:NFL:payload.designation" } as Partial<LiveSignal>)],
+      [game({ id: "hou-ind", status: "scheduled", game_time: iso(20), home_score: null, away_score: null })],
+    );
+    await waitFor(() => expect(screen.getByText("Lead story")).toBeInTheDocument());
+    const card = screen.getByTestId("homepage-lead-card");
+    expect(Array.from(card.querySelectorAll("[data-slot='facts'] dt")).map((el) => el.textContent)).toContain("Status");
+    expect(screen.queryByTestId("homepage-lead-interim-note")).toBeNull();
+    expect(card.textContent).not.toMatch(/Interim display|#\d/);
   });
 });
 
