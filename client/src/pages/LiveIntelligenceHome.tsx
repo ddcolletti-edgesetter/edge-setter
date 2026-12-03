@@ -19,13 +19,13 @@ import { compareLeadRank } from "@/lib/boardSituations";
 import { publicConfidenceLabel } from "@/lib/storyLanguage";
 import { HOMEPAGE_LEAD_FRESH_HOURS, HOMEPAGE_LEAD_MAX_AGE_HOURS, LEAD_MAX_AGE_HOURS, ageHoursFrom, homepageLeadAgeHours, homepageLeadPool } from "@/lib/leadRanker";
 import { badgeableInjuryDesignation } from "@/lib/injuryDesignation";
-import { buildLeadCardSlots, officialSourceFlag } from "@/lib/leadCardSlots";
+import { buildLeadCardSlots, verifiedOfficialSourceFlag } from "@/lib/leadCardSlots";
 import { reportCountText, UNBACKED_VERIFIED_LABEL, verifiedWordIsBacked } from "@/lib/reportCount";
 import { liveSignalQualifiesToLead } from "@/lib/leadEligibility";
 
-/** "Verified" on the homepage: 2+ distinct sources, the official flag, or the Official state. */
+/** "Verified" on the homepage: 2+ distinct sources, a non-ESPN official designation feed, or the Official state. */
 function homepageVerifiedIsBacked(situation: IntelligenceSituation): boolean {
-  return verifiedWordIsBacked(situation.sourceSummary.count, officialSourceFlag(situation) || situation.escalationState === "Official");
+  return verifiedWordIsBacked(situation.sourceSummary.count, verifiedOfficialSourceFlag(situation) || situation.escalationState === "Official");
 }
 import { sourceIdentityKey } from "@/lib/sourceIdentity";
 import { AlertTriangle, RefreshCw, ShieldCheck, Zap } from "lucide-react";

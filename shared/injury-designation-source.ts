@@ -55,3 +55,23 @@ export function isOfficialInjuryDesignationSource(source: string | null | undefi
   if (sourceType !== "api" || !STRUCTURED_FIELDS.has(field)) return false;
   return OFFICIAL_DESIGNATION_FEEDS.some((f) => f.sourceId === sourceId && f.league === league);
 }
+
+/**
+ * Whether a designation's source may back the word "Verified" on its own.
+ *
+ * DECIDED (2026-12-03): ESPN's structured injury designation does NOT. It is
+ * still a structured status (the badge gate and headline rule 1 keep reading
+ * {@link isOfficialInjuryDesignationSource}), but ESPN is a media company
+ * relaying team reports, not the team or the league, so a story whose only
+ * backing is ESPN's designation prints "Reported". Two or more distinct sources,
+ * or a genuine team/league official source, still earn "Verified" by their own
+ * rules.
+ *
+ * balldontlie NBA and MLB StatsAPI still count here: the decision named ESPN
+ * only.
+ */
+export function designationSourceBacksVerified(source: string | null | undefined): boolean {
+  if (!isOfficialInjuryDesignationSource(source)) return false;
+  const sourceId = String(source).split(":")[1];
+  return sourceId !== "espn";
+}

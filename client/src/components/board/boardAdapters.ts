@@ -408,6 +408,7 @@ export { badgeableInjuryDesignation, normalizeInjuryDesignation } from "@/lib/in
 import { badgeableInjuryDesignation, normalizeInjuryDesignation } from "@/lib/injuryDesignation";
 import { isInGameInjuryRecap } from "@/lib/boardStoryGame";
 import { splitSentences } from "@/lib/sentences";
+import { hasOfficialSourceEntry } from "@/lib/officialSource";
 
 const normalizeTeamToken = (value?: string | null): string => {
   const raw = String(value ?? "").trim();
@@ -1225,8 +1226,7 @@ function verifiedClaimContextFor(situation: BoardSituation) {
  * repeated rather than imported because that module is upstream of this one.
  */
 function hasOfficialSource(signal?: AnyBoardSignal) {
-  const text = [...(signal?.sourceLabels ?? []), ...(signal?.sourceTypes ?? [])].join(" ").toLowerCase();
-  return text.includes("official") || text.includes("injury report") || text.includes("depth chart") || text.includes("transaction wire");
+  return hasOfficialSourceEntry(signal?.sourceLabels, signal?.sourceTypes);
 }
 
 function urgencyLabel(score: number) {

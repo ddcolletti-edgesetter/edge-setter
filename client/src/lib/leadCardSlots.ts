@@ -20,7 +20,7 @@ import { indexStoryGames, resolveStoryGame, type StoryGameRow } from "./boardSto
 import type { BoardSituation } from "./boardSituations";
 import { HOMEPAGE_LEAD_FRESH_HOURS, homepageLeadAgeHours } from "./leadRanker";
 import { badgeableInjuryDesignation } from "./injuryDesignation";
-import { isOfficialInjuryDesignationSource } from "@shared/injury-designation-source";
+import { designationSourceBacksVerified, isOfficialInjuryDesignationSource } from "@shared/injury-designation-source";
 import { evidenceVerificationLabel, liveSignalDistinctSources } from "./reportCount";
 
 /** At or over this, the chip becomes "N hours old" in gray (spec: States → Stale). */
@@ -39,6 +39,16 @@ export const LEAD_STALE_AFTER_HOURS = HOMEPAGE_LEAD_FRESH_HOURS;
  */
 export function officialSourceFlag(situation: IntelligenceSituation): boolean {
   return isOfficialInjuryDesignationSource(situation.raw.injury_designation_source);
+}
+
+/**
+ * Whether the story's designation source may back "Verified" by itself. Not the
+ * same as {@link officialSourceFlag}: ESPN's designation is structured (so the
+ * badge and headline rule 1 still trust it) but is not an official source for
+ * the word "Verified" (DECIDED 2026-12-03, designationSourceBacksVerified).
+ */
+export function verifiedOfficialSourceFlag(situation: IntelligenceSituation): boolean {
+  return designationSourceBacksVerified(situation.raw.injury_designation_source);
 }
 
 const CERTAINTY_WORDS = /\b(confirmed|out|will miss|ruled out)\b/i;
@@ -103,7 +113,7 @@ export function buildLeadCardSlots(
       // The evidence state, not the board's escalation tier: a one-report NFL
       // injury led the homepage under "Breaking" (prod, 2026-12-02). Same
       // derivation as the board lead's Verification state (#151 item 3).
-      chip: stale ? staleChip(ageHours) : evidenceVerificationLabel(liveSignalDistinctSources(raw), officialSourceFlag(situation)),
+      chip: stale ? staleChip(ageHours) : evidenceVerificationLabel(liveSignalDistinctSources(raw), verifiedOfficialSourceFlag(situation)),
       stale,
       age: stale ? null : ageLabel(ageHours),
     },

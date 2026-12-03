@@ -3,7 +3,7 @@ import { fetchSignals, type LiveSignal } from "./signalsApi";
 import { publicGamesForLeague } from "./publicDisplayHygiene";
 import { publicConfidenceLabel } from "./storyLanguage";
 import { evidenceVerificationLabel, liveSignalDistinctSources } from "./reportCount";
-import { isOfficialInjuryDesignationSource } from "@shared/injury-designation-source";
+import { designationSourceBacksVerified } from "@shared/injury-designation-source";
 import { badgeableInjuryDesignation } from "./injuryDesignation";
 import { attachSignalsToGames, makeGameView, makeSignalView, type GameAttachView, type SignalAttachView } from "./signalGameAttachment";
 import { structuredSignalDetail } from "./sourceText";
@@ -461,7 +461,7 @@ function confidenceExplanation(
   // so vi.stubEnv toggles are observed per call. Flag off = legacy string.
   const verificationStateEnabled = import.meta.env.VITE_VERIFICATION_STATE_HOMEPAGE === "true";
   const readout = verificationStateEnabled
-    ? `${movement} — ${evidenceVerificationLabel(liveSignalDistinctSources(signal), isOfficialInjuryDesignationSource(signal.injury_designation_source))}`
+    ? `${movement} — ${evidenceVerificationLabel(liveSignalDistinctSources(signal), designationSourceBacksVerified(signal.injury_designation_source))}`
     : `${movement} — ${publicConfidenceLabel(confidence, { sourceCount: liveSignalDistinctSources(signal) })}`;
   return `${readout}. ${drivers.join(" / ") || "Verification context is still building."}`;
 }
