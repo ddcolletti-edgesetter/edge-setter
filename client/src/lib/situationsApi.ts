@@ -200,8 +200,6 @@ export function useCanonicalSituations(options: FetchCanonicalSituationsOptions 
       // slow cold cache) must not wipe a board that already loaded.
       setIsLive(false);
       setError("Canonical situations unavailable; using existing signal feed.");
-    } finally {
-      if (gen === generation.current) setLoading(false);
     }
     // No situations yet: retry on the firstLoadRetry schedule. A failure
     // retries on every board. An empty answer retries on boards that don't
@@ -209,11 +207,15 @@ export function useCanonicalSituations(options: FetchCanonicalSituationsOptions 
     // cache miss with 200 and an EMPTY payload once its 9s build wait runs out
     // (situations-cache.ts, state "timeout"). Polling boards get their 60s poll.
     const needsRetry = !hasRows.current && (failed || (empty && optionsRef.current.poll === false));
+    const delay = needsRetry ? firstLoadRetryDelay(retryAttempt.current) : null;
+    // `loading` means "no settled answer yet" (see useLeagueSignals). Any
+    // answer settles it, an empty list included. A failure settles it only
+    // once the retries run out.
+    if (!failed || delay === null) setLoading(false);
     if (!needsRetry) {
       if (hasRows.current) retryAttempt.current = 0;
       return;
     }
-    const delay = firstLoadRetryDelay(retryAttempt.current);
     if (delay === null) return;
     retryAttempt.current += 1;
     retryRef.current = setTimeout(() => {

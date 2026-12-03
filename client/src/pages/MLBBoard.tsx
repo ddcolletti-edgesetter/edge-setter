@@ -245,7 +245,7 @@ export default function MLBBoard() {
   return (
     <AppShell>
       <div className="league-board-shell es-league-mlb">
-        <LiveTicker items={buildBoardTickerItems(storyItems.map((item) => item.story))} />
+        <LiveTicker items={buildBoardTickerItems(storyItems.map((item) => item.story))} loading={isLoading || canonicalLoading} />
         <main className="board-main-col mx-auto flex w-[calc(100vw-24px)] max-w-[calc(100vw-24px)] flex-col gap-3 overflow-x-hidden py-3 sm:w-full sm:max-w-7xl sm:px-6 sm:py-5">
           <BoardCommandBar
           kicker="MLB Watch Desk"
@@ -257,6 +257,7 @@ export default function MLBBoard() {
 
         <div className="board-content-grid">
           <FeaturedSituation
+              loading={isLoading || canonicalLoading}
             situation={featuredRow}
             eyebrow={hasElevatedLeadStory ? profile.featuredLabel : "MLB Watch"}
             title={featuredDetails.title}
@@ -269,8 +270,9 @@ export default function MLBBoard() {
             actions={hasElevatedLeadStory && featured ? [{ label: "Open Story", onClick: () => openSituation(featured) }] : undefined}
           />
           <div className="board-right-rail">
-            <BoardSignalRail situations={cleanSituations} />
+            <BoardSignalRail situations={cleanSituations} loading={isLoading || canonicalLoading} />
             <LiveGameStrip
+              loading={gamesLoading}
               title={profile.liveStripLabel}
               summary={gamesLoading ? "Slate context loading." : "Probable pitchers, lineup cards, weather, bullpen load, source agreement, and inning states stay on watch."}
               games={livePills}

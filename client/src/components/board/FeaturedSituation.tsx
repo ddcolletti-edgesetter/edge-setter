@@ -40,6 +40,11 @@ interface FeaturedSituationProps {
    * flag on or off. See evidenceVerificationLabel.
    */
   verificationStateEnabled?: boolean;
+  /**
+   * The board has no settled answer yet. With no situation, the lead slot
+   * shows a loading state instead of the quiet "nothing verified yet" story.
+   */
+  loading?: boolean;
 }
 
 export function FeaturedSituation({
@@ -58,7 +63,21 @@ export function FeaturedSituation({
   presentation = "default",
   league,
   verificationStateEnabled = import.meta.env.VITE_VERIFICATION_STATE_HOMEPAGE === "true",
+  loading = false,
 }: FeaturedSituationProps) {
+  if (loading && !situation) {
+    return (
+      <section
+        className={cn("board-featured-situation-loading rounded-md border border-border bg-card/80 p-4", className)}
+        role="status"
+        aria-busy="true"
+      >
+        <span className="data-label text-primary">{eyebrow}</span>
+        <p className="mt-1 text-sm font-medium text-muted-foreground">Loading the board…</p>
+        <div className="es-skeleton mt-3 h-16 rounded border border-border" />
+      </section>
+    );
+  }
   // titleLabel is the names version of a game row's title; `title` stays in
   // tokens for the copy that parses it. See SituationRowData.titleLabel.
   const displayTitle = title ?? situation?.titleLabel ?? situation?.title ?? "No developing story";

@@ -114,6 +114,9 @@ function NFLBoardInner() {
   // The whole table, unwindowed: a story's game is often outside the slate
   // (yesterday's final, a signal's own game_id). See lib/boardStoryGame.
   const [allGames, setAllGames] = useState<BoardGameInput[]>([]);
+  // True until the games request settles, either way: the strip says it is
+  // loading instead of "No key games queued" in the meantime.
+  const [gamesLoading, setGamesLoading] = useState(true);
 
   useEffect(() => {
     fetchWithTimeout("/api/v2/games?league=NFL", {}, 4500)
@@ -150,7 +153,8 @@ function NFLBoardInner() {
           }));
         setLiveGames(adapted);
       })
-      .catch(() => { setLiveGames([]); setAllGames([]); });
+      .catch(() => { setLiveGames([]); setAllGames([]); })
+      .finally(() => setGamesLoading(false));
   }, []);
 
   const { signals: liveNFLSignals, loading, isLive, error, refresh } = useNFLSignals([]);
@@ -164,6 +168,11 @@ function NFLBoardInner() {
 
   const { situations: canonicalSituations, loading: canonicalLoading, error: canonicalError, refresh: refreshCanonical } = useCanonicalSituations(nflSituationsOptions);
   const profile = getLeagueBoardProfile("NFL");
+  // No settled answer from the signals feed or the situations feed yet. While
+  // true, the board shows loading states instead of its empty copy ("0
+  // updates", "no active signals", "Nothing verified yet"), which is only
+  // true once both feeds have answered.
+  const boardLoading = loading || canonicalLoading;
 
   const rankedNFL = useMemo(() => {
     const source = (liveNFLSignals as NFLSignal[]).map((signal) => ({ ...signal, sport: "NFL" as const }));
@@ -256,14 +265,14 @@ function NFLBoardInner() {
 
   return (
     <div className="league-board-shell es-league-nfl">
-      <LiveTicker items={buildBoardTickerItems(storyItems.map((item) => item.story))} />
+      <LiveTicker items={buildBoardTickerItems(storyItems.map((item) => item.story))} loading={boardLoading} />
       <main className="board-main-col mx-auto flex w-[calc(100vw-24px)] max-w-[calc(100vw-24px)] flex-col gap-3 overflow-x-hidden py-3 sm:w-full sm:max-w-7xl sm:gap-4 sm:px-6 sm:py-5">
         <BoardCommandBar
           kicker="NFL Story Board"
           title={profile.boardLabel}
           // Same as CFB: "Verified source watch" turned on when the canonical
           // endpoint returned a non-empty list, which verifies nothing.
-          statusLabel={`${rankedNFL.length} updates`}
+          statusLabel={boardLoading && rankedNFL.length === 0 ? "Loading…" : `${rankedNFL.length} updates`}
           liveCount={situations.filter((situation) => situation.lane === "escalating" || situation.lane === "live").length}
           tabs={NFL_FILTERS.map((filter) => ({ id: filter.id, label: filter.label }))}
           activeTabId={activeFilter}
@@ -273,6 +282,7 @@ function NFLBoardInner() {
 
         <div className="sm:grid sm:grid-cols-[minmax(0,1fr)_220px] sm:items-start sm:gap-4">
           <FeaturedSituation
+            loading={boardLoading}
             situation={featured ? toSituationRowData(featured) : undefined}
             eyebrow={profile.featuredLabel}
             title={featuredDetails.title}
@@ -286,12 +296,13 @@ function NFLBoardInner() {
             className="sm:mb-1"
             actions={featured ? [{ label: "Open Story", onClick: () => openSituation(featured) }] : undefined}
           />
-          <BoardSignalRail situations={situations} />
+          <BoardSignalRail situations={situations} loading={boardLoading} />
         </div>
 
         {SHOW_TRACK_RECORD_STRIP && <TrackRecordStrip league="NFL" darkMode={darkMode} />}
 
         <LiveGameStrip
+          loading={gamesLoading}
           title={profile.liveStripLabel}
           summary="Games stay quiet unless a story attaches to a real game window."
           games={livePills}

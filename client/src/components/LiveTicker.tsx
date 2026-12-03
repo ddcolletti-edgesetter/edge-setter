@@ -1,5 +1,8 @@
 import { reportCountText } from "@/lib/reportCount";
 
+export const TICKER_EMPTY_COPY = "No new reports on this board";
+export const TICKER_LOADING_COPY = "Loading reports…";
+
 const TICKER_CSS = `
 .live-intel-ticker {
   position: relative;
@@ -90,8 +93,12 @@ const TICKER_CSS = `
 }
 `;
 
-export function LiveTicker({ items, className }: { items: string[]; className?: string }) {
-  const visibleItems = items.length ? items : ["No new reports on this board"];
+/**
+ * `loading`: the board has no settled answer yet. With no items, the ticker
+ * then says it is loading instead of claiming the board has no reports.
+ */
+export function LiveTicker({ items, className, loading = false }: { items: string[]; className?: string; loading?: boolean }) {
+  const visibleItems = items.length ? items : [loading ? TICKER_LOADING_COPY : TICKER_EMPTY_COPY];
   const doubled = [...visibleItems, ...visibleItems];
   return (
     <>

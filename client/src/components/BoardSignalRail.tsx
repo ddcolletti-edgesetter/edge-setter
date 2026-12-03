@@ -231,7 +231,11 @@ function SignalRow({ s }: { s: BoardSituation }) {
   );
 }
 
-export function BoardSignalRail({ situations, className }: { situations: BoardSituation[]; className?: string }) {
+/**
+ * `loading`: the board has no settled answer yet. An empty feed then reads as
+ * loading, not as "no active signals".
+ */
+export function BoardSignalRail({ situations, className, loading = false }: { situations: BoardSituation[]; className?: string; loading?: boolean }) {
   const feed = dedupeBySignalType(
     situations.filter((s) => !isStale(s) && namesItsSubject(s)),
   ).slice(0, 7);
@@ -245,7 +249,9 @@ export function BoardSignalRail({ situations, className }: { situations: BoardSi
             Signal Feed
           </header>
           <div className="bloomberg-feed">
-            {feed.length === 0 ? (
+            {feed.length === 0 && loading ? (
+              <p className="bloomberg-empty" role="status">Loading signals…</p>
+            ) : feed.length === 0 ? (
               <p className="bloomberg-empty">ES Agents monitoring — no active signals</p>
             ) : (
               feed.map((s) => <SignalRow key={s.id} s={s} />)

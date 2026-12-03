@@ -139,7 +139,10 @@ describe("NFL board with prod-shaped data (42 line moves on 10 games, 8 gameless
       const seen = serve(prodNflPayload(), mode);
       renderBoard(NFLBoard);
       await waitFor(() => expect(seen.signals).toBe(1));
-      await waitFor(() => expect(text()).toMatch(ZERO_UPDATES));
+      // A failed first request leaves the board loading (no settled answer);
+      // an empty one settles it at "0 updates". See board-loading-state.
+      await waitFor(() => expect(text()).toMatch(mode === "error" ? /Loading…/ : ZERO_UPDATES));
+      expect(text()).not.toMatch(mode === "error" ? ZERO_UPDATES : /Loading…/);
       await act(async () => { await vi.advanceTimersByTimeAsync(RETRY_BASE_MS + 100); });
       await waitFor(() => expect(text()).toMatch(SOME_UPDATES), { timeout: 4000 });
       expect(seen.signals).toBe(2);
@@ -187,7 +190,8 @@ describe("MLB board with prod-shaped data (gameless transactions and injuries)",
   it("renders stories, a signal feed and a ticker", async () => {
     serve(prodMlbPayload());
     renderBoard(MLBBoard);
-    await waitFor(() => expect(text()).not.toContain(QUIET_TICKER), { timeout: 4000 });
+    // Not "ticker not quiet": while loading, the ticker reads "Loading reports…".
+    await waitFor(() => expect((text().match(/Single report|\d+ reports/g) ?? []).length).toBeGreaterThanOrEqual(5), { timeout: 4000 });
     expectPopulatedBoard(5);
     expect(leadText()).not.toMatch(ODDS_MOVE);
   });
@@ -198,7 +202,7 @@ describe("MLB board with prod-shaped data (gameless transactions and injuries)",
     renderBoard(MLBBoard);
     await waitFor(() => expect(seen.signals).toBe(1));
     await act(async () => { await vi.advanceTimersByTimeAsync(RETRY_BASE_MS + 100); });
-    await waitFor(() => expect(text()).not.toContain(QUIET_TICKER), { timeout: 4000 });
+    await waitFor(() => expect((text().match(/Single report|\d+ reports/g) ?? []).length).toBeGreaterThanOrEqual(5), { timeout: 4000 });
     expect(seen.signals).toBe(2);
     expectPopulatedBoard(5);
   });

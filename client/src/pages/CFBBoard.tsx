@@ -122,6 +122,9 @@ function CFBBoardInner() {
   // The whole table, unwindowed: a story's game is often outside the slate
   // (yesterday's final, a signal's own game_id). See lib/boardStoryGame.
   const [allGames, setAllGames] = useState<BoardGameInput[]>([]);
+  // True until the games request settles, either way: the strip says it is
+  // loading instead of "No key games queued" in the meantime.
+  const [gamesLoading, setGamesLoading] = useState(true);
 
   useEffect(() => {
     fetchWithTimeout("/api/v2/games?league=CFB", {}, 4500)
@@ -158,7 +161,8 @@ function CFBBoardInner() {
           }));
         setLiveGames(adapted);
       })
-      .catch(() => { setLiveGames([]); setAllGames([]); });
+      .catch(() => { setLiveGames([]); setAllGames([]); })
+      .finally(() => setGamesLoading(false));
   }, []);
 
   const { signals: liveCFBSignals, loading, isLive, error, refresh } = useCFBSignals([]);
@@ -172,6 +176,11 @@ function CFBBoardInner() {
 
   const { situations: canonicalSituations, loading: canonicalLoading, error: canonicalError, refresh: refreshCanonical } = useCanonicalSituations(cfbSituationsOptions);
   const profile = getLeagueBoardProfile("CFB");
+  // No settled answer from the signals feed or the situations feed yet. While
+  // true, the board shows loading states instead of its empty copy ("0
+  // updates", "no active signals", "Nothing verified yet"), which is only
+  // true once both feeds have answered.
+  const boardLoading = loading || canonicalLoading;
   const hasLiveCFBData = canonicalSituations.length > 0 || isLive;
 
   const rankedCFB = useMemo(() => {
@@ -269,7 +278,7 @@ function CFBBoardInner() {
 
   return (
     <div className="league-board-shell es-league-cfb">
-      <LiveTicker items={buildBoardTickerItems(storyItems.map((item) => item.story))} />
+      <LiveTicker items={buildBoardTickerItems(storyItems.map((item) => item.story))} loading={boardLoading} />
       <main className="board-main-col mx-auto flex w-[calc(100vw-24px)] max-w-[calc(100vw-24px)] flex-col gap-3 overflow-x-hidden py-3 sm:w-full sm:max-w-7xl sm:gap-4 sm:px-6 sm:py-5">
         <BoardCommandBar
           kicker="CFB Story Board"
@@ -278,9 +287,11 @@ function CFBBoardInner() {
           // returned anything at all — it was a count being non-zero, not a
           // verification of anything. A neutral count makes the same claim the
           // number already makes.
-          statusLabel={hasLiveCFBData
-            ? `${rankedCFB.length} updates`
-            : `${rankedCFB.length} watch items`}
+          statusLabel={boardLoading && rankedCFB.length === 0
+            ? "Loading…"
+            : hasLiveCFBData
+              ? `${rankedCFB.length} updates`
+              : `${rankedCFB.length} watch items`}
           liveCount={hasLiveCFBData ? situations.filter((situation) => situation.lane === "escalating" || situation.lane === "live").length : undefined}
           tabs={CFB_FILTERS.map((filter) => ({ id: filter.key, label: filter.label }))}
           activeTabId={sidebarFilter}
@@ -291,6 +302,7 @@ function CFBBoardInner() {
 
         <div className="sm:grid sm:grid-cols-[minmax(0,1fr)_220px] sm:items-start sm:gap-4">
           <FeaturedSituation
+            loading={boardLoading}
             situation={featured ? toSituationRowData(featured) : undefined}
             eyebrow={hasLiveCFBData ? profile.featuredLabel : "Watch Context"}
             title={featuredDetails.title}
@@ -302,12 +314,13 @@ function CFBBoardInner() {
             className="sm:mb-1"
             actions={featured ? [{ label: "Open Story", onClick: () => openSituation(featured) }] : undefined}
           />
-          <BoardSignalRail situations={situations} />
+          <BoardSignalRail situations={situations} loading={boardLoading} />
         </div>
 
         {SHOW_TRACK_RECORD_STRIP && <TrackRecordStrip league="CFB" darkMode={darkMode} />}
 
         <LiveGameStrip
+          loading={gamesLoading}
           title={profile.liveStripLabel}
           summary="Scheduled games recede unless a story attaches."
           games={livePills}
@@ -413,7 +426,7 @@ function CFBBoardInner() {
 
         {(loading || canonicalLoading) && <div className="es-skeleton h-20 rounded border border-border" />}
 
-        {!isLive && !hasLiveCFBData && (
+        {!boardLoading && !isLive && !hasLiveCFBData && (
           <section className="max-w-full overflow-hidden rounded-md border border-border bg-card/75 px-3 py-2.5 sm:px-4 sm:py-3">
             <div className="flex flex-wrap items-center gap-2">
               <div className="min-w-0 flex-1">
