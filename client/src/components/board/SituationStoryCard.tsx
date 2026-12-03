@@ -187,6 +187,11 @@ function StoryIdentityLine({ story }: { story: SituationStoryCardData }) {
           {story.injuryDesignation}
         </span>
       )}
+      {story.injuryDesignation && story.injuryDesignationAttribution && (
+        <span data-testid="story-injury-attribution" className="shrink-0 text-[0.66rem] font-semibold text-muted-foreground">
+          per {story.injuryDesignationAttribution}
+        </span>
+      )}
       {showPlayer && (
         <span data-testid="story-player" className="min-w-0 truncate text-[0.82rem] font-bold text-foreground">
           {story.player}

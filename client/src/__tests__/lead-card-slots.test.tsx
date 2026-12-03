@@ -59,9 +59,13 @@ describe("Kicker", () => {
     expect(slots(one).kicker.chip).toBe("Reported");
     const two = signal({ sources: [{ name: "ESPN NFL", type: "sports_api" }, { name: "Rotowire", type: "rss" }], source_count: 2 } as never);
     expect(slots(two).kicker.chip).toBe("Verified");
-    const official = signal({ sources: [{ name: "ESPN NFL", type: "sports_api" }], source_count: 1, injury_designation_source: "api:espn:NFL:payload.designation" } as never);
+    // DECIDED 2026-12-03: ESPN's structured designation alone is not an official
+    // source for "Verified". MLB StatsAPI's still is.
+    const espnOnly = signal({ sources: [{ name: "ESPN NFL", type: "sports_api" }], source_count: 1, injury_designation_source: "api:espn:NFL:payload.designation" } as never);
+    expect(slots(espnOnly).kicker.chip).toBe("Reported");
+    const official = signal({ league: "MLB", sources: [{ name: "MLB StatsAPI", type: "league_api" }], source_count: 1, injury_designation_source: "api:mlb_statsapi:MLB:payload.designation" } as never);
     expect(slots(official).kicker.chip).toBe("Verified");
-    for (const s of [one, two, official]) expect(slots(s).kicker.chip).not.toMatch(/Breaking|Urgent|Elevated|Watch|Quiet/);
+    for (const s of [one, two, espnOnly, official]) expect(slots(s).kicker.chip).not.toMatch(/Breaking|Urgent|Elevated|Watch|Quiet/);
   });
 
   it("6 hours or more: the chip becomes 'N hours old' and replaces the age", () => {
@@ -172,9 +176,9 @@ describe("rail cards", () => {
 describe("Headline rule 1, official-source flag from injury_designation_source", () => {
   const ESPN_NFL = "api:espn:NFL:payload.designation";
 
-  it("an ESPN-sourced story drops the 'Report:' prefix and prints its headline as stored", () => {
+  it("an ESPN-sourced story drops the 'Report:' prefix and prints its headline as stored, as ESPN's", () => {
     const s = slots(signal({ headline: "Colton McKivitz (Lower Leg) — OUT", injury_designation_source: ESPN_NFL } as any));
-    expect(s.headline).toBe("Colton McKivitz (Lower Leg) — OUT");
+    expect(s.headline).toBe("ESPN: Colton McKivitz (Lower Leg) — OUT");
     expect(s.headline).not.toMatch(/^Report:/);
   });
 

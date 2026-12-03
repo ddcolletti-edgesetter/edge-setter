@@ -16,6 +16,8 @@
  * still limited." under it, and every canonical card's source line read
  * "Single report / Validator agreement is partial".
  */
+
+import { splitSentences } from "./sentences";
 const ENGINE_RATIONALE: readonly RegExp[] = [
   // explainConfidenceFactors
   /confidence (?:increased|decreased) by \d+ points/i,
@@ -66,7 +68,7 @@ export function withoutEngineRationale(value?: string | null): string | undefine
   if (!isEngineRationale(text)) return text;
   const kept = text
     .split(/\s+\/\s+/)
-    .flatMap((segment) => segment.split(/(?<=[.!?])\s+/))
+    .flatMap((segment) => splitSentences(segment))
     .map((piece) => piece.trim())
     .filter((piece) => piece && !isEngineRationale(piece));
   return kept.length ? kept.join(" ") : undefined;

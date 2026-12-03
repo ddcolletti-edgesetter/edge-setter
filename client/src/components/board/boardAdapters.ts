@@ -1,4 +1,4 @@
-import type { BoardSituation } from "@/lib/boardSituations";
+import { lastUpdatedIso, type BoardSituation } from "@/lib/boardSituations";
 import type { BoardEscalation, SituationLane } from "@/lib/boardEscalation";
 import type { BoardSortMode } from "@/lib/signalBoardUx";
 import type { Sport } from "@/lib/leagueModifiers";
@@ -49,6 +49,8 @@ export type SituationStoryCardData = {
    * Undefined when the signal carries no designation; never a placeholder.
    */
   injuryDesignation?: string;
+  /** The feed the badge is attributed to ("ESPN"), when it does not back "Verified". See designationAttribution. */
+  injuryDesignationAttribution?: string;
   /**
    * "vs HOU" / "at HOU" — the opponent with the side we can prove. Undefined
    * when home/away cannot be established, because guessing the preposition
@@ -365,7 +367,7 @@ export function toSituationRowData(situation: BoardSituation): SituationRowData 
     sourceConvergenceStage: canonical ? sourceConvergenceStage(canonical, reports) : fallbackSourceStage(situation),
     sourceReliabilityLabel: canonical ? sourceReliabilityLabel(canonical) : situation.trustLabel,
     uncertaintyLabel: canonical?.confidenceFactors.whatRemainsUncertain[0],
-    timingStageLabel: canonical ? timingStageLabel(canonical) : fallbackTimingStage(situation),
+    timingStageLabel: canonical ? timingStageLabel(canonical) : realTimingStage(fallbackTimingStage(situation), situation),
     evidenceChain: canonical ? evidenceChain(canonical, reports) : fallbackEvidenceChain(situation),
     sportsIdentity: sportsIdentityForSituation(situation, canonical),
     confidenceNote: situation.confidenceNote,
@@ -405,8 +407,10 @@ function uniqueTags(values: ReadonlyArray<string | null | undefined>): string[] 
 // live in @/lib/injuryDesignation so lib code can share them without importing
 // the board. Re-exported here for existing callers.
 export { badgeableInjuryDesignation, normalizeInjuryDesignation } from "@/lib/injuryDesignation";
-import { badgeableInjuryDesignation, normalizeInjuryDesignation } from "@/lib/injuryDesignation";
+import { badgeableInjuryDesignation, designationAttribution, normalizeInjuryDesignation } from "@/lib/injuryDesignation";
 import { isInGameInjuryRecap } from "@/lib/boardStoryGame";
+import { splitSentences } from "@/lib/sentences";
+import { hasOfficialSourceEntry } from "@/lib/officialSource";
 
 const normalizeTeamToken = (value?: string | null): string => {
   const raw = String(value ?? "").trim();
@@ -701,6 +705,8 @@ const verification = publicStoryText(mappedVerification, row.league);
       `${row.title} ${row.subtitle ?? ""}`,
       row.injuryDesignationSource,
     ),
+    // "per ESPN" beside the badge when the designation is a relaying feed's.
+    injuryDesignationAttribution: designationAttribution(row.injuryDesignationSource) ?? undefined,
     opponentLabel: opponentLabelFor(identity, gameMatch),
     // Gated by league: see KICKOFF_TRUSTED_LEAGUES. An untrusted league takes
     // the same blank as a missing time rather than printing one we cannot stand
@@ -745,6 +751,11 @@ export const PRE_GAME_MARKET_WINDOW_HOURS = 6;
  */
 function storyTimingLabel(row: SituationRowData, gameMatch: StoryGameMatch | undefined, now: number = Date.now()): string | undefined {
   const raw = row.timingStageLabel ?? row.timingAdvantage;
+  // Already a real timing (realTimingStage): print as is, not title-cased.
+  if (/^Updated /.test(raw ?? "")) return raw;
+  // An evidence stage is not a timing: print the age, or nothing.
+  // Only a relative age: a game row's timestamp is its start time ("7:30 PM").
+  if (isEvidenceStageTiming(raw)) return /ago$|^just now$/i.test(row.timestamp ?? "") ? `Updated ${row.timestamp}` : undefined;
   const isMarket = Boolean(row.marketMove) || /market|line move/i.test(String(raw ?? ""));
   if (!isMarket) return publicTimingLabel(raw, row.league);
   const start = gameMatch && kickoffIsTrustedForLeague(row.league)
@@ -898,7 +909,7 @@ export function featuredCopy(situation: BoardSituation | null, league: Sport) {
       // A metric LABELLED "Verification" is the last place an unbacked
       // "Confirmed" belongs. See verifiedClaimIsBacked.
       { label: "Verification", value: editorialCopy ? publicLifecycleLabel(situation.lifecycleStage, verifiedClaimContextFor(situation)) : lifecycleDisplayLabel(situation.lifecycleStage), tone: situation.lifecycleStage === "Context Moving" ? "warning" : situation.lifecycleStage === "Resolved / Stale" ? "default" : "positive" },
-      { label: "Timing", value: editorialCopy ? publicTimingLabel(situation.timingAdvantage, situation.league) : timingMetricLabel(situation.timingAdvantage), tone: situation.isActionable ? "positive" : "warning" },
+      leadTimingMetric(situation, editorialCopy),
     ].filter(Boolean) as SituationMetric[],
   };
 }
@@ -1035,9 +1046,49 @@ function fallbackEvidenceChain(situation: BoardSituation): SituationEvidenceStep
     { label: "Reports", value: fallbackSourceStage(situation), state: sourceCount > 1 ? "active" : "caution" },
     { label: "Evidence", value: reportCountText(sourceCount), state: sourceCount > 1 ? "active" : "caution" },
     { label: "Confidence", value: fallbackConfidenceStage(situation), state: situation.confidence >= 75 ? "complete" : situation.confidence >= 55 ? "active" : "caution" },
-    { label: "Timing", value: fallbackTimingStage(situation), state: situation.isActionable ? "active" : "quiet" },
+    ((timing) => timing ? { label: "Timing", value: timing, state: situation.isActionable ? "active" : "quiet" } as SituationEvidenceStep : null)(realTimingStage(fallbackTimingStage(situation), situation)),
     { label: hasMarket ? "Market reaction" : "Watch next", value: hasMarket ? "Early market reaction" : "Quiet", state: hasMarket ? "active" : "quiet" },
-  ];
+  ].filter(Boolean) as SituationEvidenceStep[];
+}
+
+/**
+ * Evidence-stage words that reached the Timing tile: verifiedTimingStage and
+ * signalTimingAdvantage answer "single report" / "3 reports; context shifted",
+ * and publicTimingLabel title-cased that into "Single Report" under a label
+ * that says Timing. How many reports back a story is the Reports tile's to say.
+ */
+const EVIDENCE_STAGE_TIMING = /^(?:single report|\d+ reports?)(?:\s*;.*)?$/i;
+
+export function isEvidenceStageTiming(value?: string | null): boolean {
+  return EVIDENCE_STAGE_TIMING.test(String(value ?? "").trim());
+}
+
+/** "Updated 14h ago" from when the situation last changed, or undefined. */
+export function updatedAgoLabel(situation: BoardSituation, now: number = Date.now()): string | undefined {
+  const iso = lastUpdatedIso(situation);
+  const ms = iso ? now - Date.parse(iso) : Number.NaN;
+  if (!Number.isFinite(ms) || ms < 0) return undefined;
+  const m = Math.floor(ms / 60_000);
+  if (m < 1) return "Updated just now";
+  if (m < 60) return `Updated ${m}m ago`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `Updated ${h}h ago`;
+  return `Updated ${Math.floor(h / 24)}d ago`;
+}
+
+/** A timing stage, or a real timing in place of an evidence stage, or undefined (tile omitted). */
+function realTimingStage(stage: string, situation: BoardSituation): string | undefined {
+  return isEvidenceStageTiming(stage) ? updatedAgoLabel(situation) : stage;
+}
+
+/** The lead's Timing metric, or null (omitted) when all it had was an evidence stage and no time. */
+function leadTimingMetric(situation: BoardSituation, editorialCopy: boolean): SituationMetric | null {
+  const tone = situation.isActionable ? "positive" : "warning";
+  if (isEvidenceStageTiming(situation.timingAdvantage)) {
+    const updated = updatedAgoLabel(situation);
+    return updated ? { label: "Timing", value: updated, tone } : null;
+  }
+  return { label: "Timing", value: editorialCopy ? publicTimingLabel(situation.timingAdvantage, situation.league) : timingMetricLabel(situation.timingAdvantage), tone };
 }
 
 function confidenceMovementSummary(canonical: CanonicalSituation, reports: number | undefined) {
@@ -1109,8 +1160,10 @@ const TEMPLATE_SENTENCES: readonly RegExp[] = [
 
 /** The value with every template sentence removed, or undefined if nothing is left. */
 export function withoutTemplateSentences(value?: string | null): string | undefined {
-  const kept = String(value ?? "")
-    .split(/(?<=[.!?])\s+/)
+  // splitSentences, not split(/(?<=[.!?])\s+/): that cut "T.J. Bass is a
+  // confirmed scratch — …" after "T.J.", dropped the rest as a template
+  // sentence and printed "T.J." as the card's "Why it matters".
+  const kept = splitSentences(value)
     .filter((sentence) => sentence.trim() && !TEMPLATE_SENTENCES.some((pattern) => pattern.test(sentence)));
   const text = kept.join(" ").trim();
   return text || undefined;
@@ -1222,8 +1275,7 @@ function verifiedClaimContextFor(situation: BoardSituation) {
  * repeated rather than imported because that module is upstream of this one.
  */
 function hasOfficialSource(signal?: AnyBoardSignal) {
-  const text = [...(signal?.sourceLabels ?? []), ...(signal?.sourceTypes ?? [])].join(" ").toLowerCase();
-  return text.includes("official") || text.includes("injury report") || text.includes("depth chart") || text.includes("transaction wire");
+  return hasOfficialSourceEntry(signal?.sourceLabels, signal?.sourceTypes);
 }
 
 function urgencyLabel(score: number) {

@@ -312,7 +312,8 @@ function EditorialLeadBlock({ story, onOpen }: { story: SituationStoryCardData; 
           <span className="data-label mr-1 text-primary">EdgeSetter Intelligence</span>
           <ProofPill label="Evidence strength" value={story.confidence ?? "Monitoring"} />
           <ProofPill label="Reports" value={story.sourceCount ? reportCountText(story.sourceCount) : story.verification ?? "Checking sources"} />
-          <ProofPill label="Timing" value={story.timing ?? "Monitoring"} />
+          {/* No placeholder: without a real timing the pill is left out. */}
+          {story.timing && <ProofPill label="Timing" value={story.timing} />}
           <ProofPill label="Evidence" value={story.evidence ?? "Nothing verified yet"} />
           <AgentCalibrationBadge
             compact

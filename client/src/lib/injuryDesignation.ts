@@ -4,7 +4,7 @@
  * code, pages and the board adapters all read one gate. boardAdapters
  * re-exports both functions.
  */
-import { isOfficialInjuryDesignationSource } from "@shared/injury-designation-source";
+import { designationFeedLabel, designationSourceBacksVerified, isOfficialInjuryDesignationSource } from "@shared/injury-designation-source";
 
 /**
  * Fold a raw designation into the short tag the card shows.
@@ -119,4 +119,20 @@ export function badgeableInjuryDesignation(
     return undefined;
   }
   return designation;
+}
+
+/**
+ * Who an OUT badge or an "out" headline is attributed to, or null.
+ *
+ * DECIDED (2026-12-03): ESPN's and balldontlie's structured designations keep
+ * the badge and the "out" headline, but they are not an official source for
+ * "Verified" (designationSourceBacksVerified), so the claim is printed as the
+ * feed's: "ESPN" for ESPN NFL/NBA, "balldontlie" for balldontlie. MLB StatsAPI
+ * (backs Verified) and every non-structured source return null.
+ */
+export function designationAttribution(source?: string | null): string | null {
+  if (!isOfficialInjuryDesignationSource(source) || designationSourceBacksVerified(source)) return null;
+  const label = designationFeedLabel(source);
+  if (!label) return null;
+  return label.startsWith("ESPN") ? "ESPN" : label;
 }

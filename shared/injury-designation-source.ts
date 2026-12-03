@@ -55,3 +55,27 @@ export function isOfficialInjuryDesignationSource(source: string | null | undefi
   if (sourceType !== "api" || !STRUCTURED_FIELDS.has(field)) return false;
   return OFFICIAL_DESIGNATION_FEEDS.some((f) => f.sourceId === sourceId && f.league === league);
 }
+
+/**
+ * Whether a designation's source may back the word "Verified" on its own, and
+ * whether the processor may store an OUT from it as verdict "confirmed".
+ *
+ * DECIDED (2026-12-03): only MLB StatsAPI, the league's own injured-list
+ * record. ESPN (NFL, NBA) and balldontlie are structured feeds that relay team
+ * reports. They keep the OUT badge and the "out" headline
+ * ({@link isOfficialInjuryDesignationSource}), attributed to the feed. But a
+ * story whose only backing is one of them is a single-source report:
+ * "Reported" on the client, and verdict "likely" / "Developing" with lower
+ * confidence in storage.
+ */
+export function designationSourceBacksVerified(source: string | null | undefined): boolean {
+  if (!isOfficialInjuryDesignationSource(source)) return false;
+  return String(source).split(":")[1] === "mlb_statsapi";
+}
+
+/** The display label of the feed a structured designation came from ("ESPN NFL"), or null. */
+export function designationFeedLabel(source: string | null | undefined): string | null {
+  if (!isOfficialInjuryDesignationSource(source)) return null;
+  const [, sourceId, league] = String(source).split(":");
+  return OFFICIAL_DESIGNATION_FEEDS.find((f) => f.sourceId === sourceId && f.league === league)?.label ?? null;
+}

@@ -1,4 +1,5 @@
 import { shouldCapSingleSourceStrength, verifiedClaimIsBacked } from "./storyLanguage";
+import { hasOfficialSourceEntry } from "./officialSource";
 import type { MarketMove } from "./marketMove";
 import { signalSourceKeys } from "./sourceIdentity";
 
@@ -334,7 +335,13 @@ export function signalReplayChain(signal: BoardSignalLike): string[] {
   if (signalHasMovement(signal)) chain.push("Market reacted");
   const lifecycle = signalLifecycle(signal);
   const confirmation = (signal.confirmationStrength ?? "").toLowerCase();
-  if (lifecycle === "Confirmed" || confirmation.includes("consensus")) chain.push("Verified");
+  // The pipeline's verdict/strength are not evidence: an ESPN NFL OUT is stored
+  // verdict "confirmed" off one feed. The chain step needs the same backing as
+  // every other "Verified" (2+ distinct sources or an official source).
+  if ((lifecycle === "Confirmed" || confirmation.includes("consensus"))
+    && verifiedClaimIsBacked({ sourceCount: signalDistinctSourceCount(signal), officialSource: officialSourcePresent(signal) })) {
+    chain.push("Verified");
+  }
   if (lifecycle === "Widely Known") chain.push("Public story");
   if (lifecycle === "Expiring" || lifecycle === "Stale") chain.push("Cooling");
   return chain.slice(0, 4);
@@ -346,8 +353,7 @@ export function signalHasOfficialSource(signal: BoardSignalLike) {
 }
 
 function officialSourcePresent(signal: BoardSignalLike) {
-  const text = [...(signal.sourceLabels ?? []), ...(signal.sourceTypes ?? [])].join(" ").toLowerCase();
-  return text.includes("official") || text.includes("injury report") || text.includes("depth chart") || text.includes("transaction wire");
+  return hasOfficialSourceEntry(signal.sourceLabels, signal.sourceTypes);
 }
 
 function marketSourcePresent(signal: BoardSignalLike) {

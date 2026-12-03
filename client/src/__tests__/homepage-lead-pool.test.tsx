@@ -180,7 +180,7 @@ describe("homepage render", () => {
 
   it("does not lead with the HOU story once HOU–IND is final", async () => {
     // Plus a line move (never leads: no player, no designation) so the
-    // "Quiet Board Context" tile takes its line-move branch.
+    // "Board Activity" tile takes its line-move branch.
     const move = signal({
       id: "hou-move", signal_type: "line_move", player: null, injury_designation: null,
       headline: "HOU: +3 → +4.5", game_id: "hou-ind",

@@ -19,17 +19,19 @@ import { compareLeadRank } from "@/lib/boardSituations";
 import { publicConfidenceLabel } from "@/lib/storyLanguage";
 import { HOMEPAGE_LEAD_FRESH_HOURS, HOMEPAGE_LEAD_MAX_AGE_HOURS, LEAD_MAX_AGE_HOURS, ageHoursFrom, homepageLeadAgeHours, homepageLeadPool } from "@/lib/leadRanker";
 import { badgeableInjuryDesignation } from "@/lib/injuryDesignation";
-import { buildLeadCardSlots, officialSourceFlag } from "@/lib/leadCardSlots";
-import { reportCountText, UNBACKED_VERIFIED_LABEL, verifiedWordIsBacked } from "@/lib/reportCount";
+import { buildLeadCardSlots, verifiedOfficialSourceFlag } from "@/lib/leadCardSlots";
+import { liveSignalDistinctSources, reportCountText, UNBACKED_VERIFIED_LABEL, verifiedWordIsBacked } from "@/lib/reportCount";
+import { gameOpeners, resolveMarketMove } from "@/lib/marketMove";
 import { liveSignalQualifiesToLead } from "@/lib/leadEligibility";
 
-/** "Verified" on the homepage: 2+ distinct sources, the official flag, or the Official state. */
+/** "Verified" on the homepage: 2+ distinct sources, a non-ESPN official designation feed, or the Official state. */
 function homepageVerifiedIsBacked(situation: IntelligenceSituation): boolean {
-  return verifiedWordIsBacked(situation.sourceSummary.count, officialSourceFlag(situation) || situation.escalationState === "Official");
+  return verifiedWordIsBacked(situation.sourceSummary.count, verifiedOfficialSourceFlag(situation) || situation.escalationState === "Official");
 }
 import { sourceIdentityKey } from "@/lib/sourceIdentity";
 import { AlertTriangle, RefreshCw, ShieldCheck, Zap } from "lucide-react";
 import { Link, useLocation } from "wouter";
+import { firstSentence } from "@/lib/sentences";
 
 const REFRESH_MS = 60_000;
 const BACKOFF_BASE_MS = 5_000;
@@ -202,7 +204,7 @@ export default function LiveIntelligenceHome() {
     return [...games].sort((a, b) => leagueRank(a) - leagueRank(b) || b.activeSituations - a.activeSituations);
   }, [games]);
   const livePressure = useMemo(() => buildLivePressureContext(games, publicSituations, loading), [games, publicSituations, loading]);
-  const tickerItems = useMemo(() => buildTickerItems({ situations: publicSituations, games }), [games, publicSituations]);
+  const tickerItems = useMemo(() => buildTickerItems({ situations: publicSituations, games, gamesTable }), [games, gamesTable, publicSituations]);
   const homepageStories = useMemo(
     () => buildHomepageStoryModel({
       activeLeague,
@@ -389,7 +391,9 @@ export function buildHomepageStoryModel({
     const stories = leagueSituations.slice(0, 3).map((situation) => situationToStoryCard(situation, { slot: "league" }));
     return {
       league,
-      summary: leagueSituations.length ? `${leagueSituations.length} evidence-backed update${leagueSituations.length === 1 ? "" : "s"}` : "No major verified shift",
+      // "evidence-backed" claimed something about every one of these; most are
+      // a single report. It is a count of recent updates, so it says that.
+      summary: leagueSituations.length ? `${leagueSituations.length} recent update${leagueSituations.length === 1 ? "" : "s"}` : "No recent updates",
       stories,
     } satisfies HomepageLeagueSection;
   }).filter((section) => section.stories.length > 0);
@@ -623,12 +627,15 @@ function HomepageSupportStack({
   const gameWindow = stories.games[0]?.headline ?? (loading ? "Checking live game windows" : pressure.timing);
   const storyWatch = stories.rail[0]?.headline ?? stories.leagues[0]?.stories[0]?.headline ?? "No verified lead change behind the top story";
   const sourceTrail = stories.rail[0]?.overlay.sourceSummary?.convergence ?? pressure.source;
-  const latestNote = stories.leagues[0]?.summary ?? "Quiet board context remains useful while source support develops.";
+  const latestNote = stories.leagues[0]?.summary ?? "No recent updates";
   const modules = [
     { label: "Game Windows", value: gameWindow },
     { label: "Stories to Watch", value: storyWatch },
     { label: "Source Trail", value: sourceTrail },
-    { label: "Quiet Board Context", value: pressure.changed },
+    // Was "Quiet Board Context", over a value that is a line-move count or a
+    // games-starting-soon count: neither is context, and a board with 62 line
+    // moves is not quiet. The label now names what the value counts.
+    { label: "Board Activity", value: pressure.changed },
     { label: "Latest Notes", value: latestNote },
   ];
 
@@ -1377,7 +1384,7 @@ function buildLivePressureContext(games: LiveGameSituation[], situations: Intell
     timing: timingLine,
     market: marketCount ? `${marketCount} sports shift${marketCount === 1 ? "" : "s"}` : "impact still developing",
     source: sourceCount ? `${sourceCount} report${sourceCount === 1 ? "" : "s"} attached` : "Awaiting reports",
-    // "Quiet Board Context" tile: plain counts only. The old first branch
+    // "Board Activity" tile (was "Quiet Board Context"): plain counts only. The old first branch
     // ("news moving before public consensus") claimed a lead over the public
     // that nothing measures; "Confidence building" read the hardcoded
     // confidence prior.
@@ -1435,7 +1442,7 @@ function dedupeSignalFeed(situations: IntelligenceSituation[]): IntelligenceSitu
 }
 
 // North Star ticker: real situations with real copy only — no generic filler.
-function buildTickerItems({ situations, games }: { situations: IntelligenceSituation[]; games: LiveGameSituation[] }) {
+export function buildTickerItems({ situations, games, gamesTable = [] }: { situations: IntelligenceSituation[]; games: LiveGameSituation[]; gamesTable?: readonly GamesTableRow[] }) {
   const used = new Set<string>();
   const items: string[] = [];
 
@@ -1455,13 +1462,29 @@ function buildTickerItems({ situations, games }: { situations: IntelligenceSitua
   // no field records, and a subject that failed the token check read "watch
   // item". An item with no fact to print is left out.
 
-  // Priority 2: market reaction — both numbers, or nothing.
+  // Priority 2: market reaction — the market, both numbers and the report
+  // count, or nothing. "CFB: ROC @ BUL 4.5 → 7.5" named neither the market nor
+  // how much stood behind it. The market is decided the boards' way
+  // (resolveMarketMove: the game's stored openers, then the line's size); a
+  // move it cannot place in spread or total is left out rather than guessed.
+  // The count is the distinct one, with the boards' " · Single report" suffix.
   for (const situation of situations) {
     if (items.length >= 8) break;
-    const move = situation.marketReaction;
+    const reaction = situation.marketReaction;
     const subject = tickerSubject(situation.subject.matchup ?? situation.subject.team);
-    if (!move?.open || !move.current || move.open === move.current || !subject) continue;
-    tryAdd(situation.id, `${situation.league}: ${subject} ${move.open} → ${move.current}`);
+    if (!reaction?.open || !reaction.current || !subject) continue;
+    const game = situation.raw.game_id ? gamesTable.find((row) => row.id === situation.raw.game_id) : undefined;
+    const move = resolveMarketMove({
+      open: reaction.open,
+      current: reaction.current,
+      team: situation.raw.team,
+      league: situation.league,
+      ...gameOpeners(game as Parameters<typeof gameOpeners>[0]),
+    });
+    if (!move || move.kind === "unknown") continue;
+    const count = liveSignalDistinctSources(situation.raw);
+    const suffix = count ? ` · ${reportCountText(count)}` : "";
+    tryAdd(situation.id, `${situation.league}: ${subject} ${move.kind} ${move.text.replace(/^(?:Total|Spread)\s+/, "")}${suffix}`);
   }
 
   // Priority 3: lineup/injury — the designation or the lineup status itself.
@@ -2213,8 +2236,8 @@ function leagueWatchLabel(count: number) {
 
 function compactIntelPhrase(value?: string) {
   if (!value) return undefined;
-  const firstSentence = value.split(/[.!?]/)[0]?.trim();
-  const phrase = (firstSentence || value.trim()).replace(/\((\d+(\.\d+)?)\/100\)/g, "").replace(/\s{2,}/g, " ").trim();
+  const first = firstSentence(value).replace(/[.!?]+$/, "").trim();
+  const phrase = (first || value.trim()).replace(/\((\d+(\.\d+)?)\/100\)/g, "").replace(/\s{2,}/g, " ").trim();
   if (phrase.length <= 72) return phrase;
   return `${phrase.slice(0, 69).trim()}...`;
 }

@@ -217,9 +217,13 @@ describe("homepage public story render", () => {
     expect(screen.getByText("Game Windows")).toBeInTheDocument();
     expect(screen.getByText("Stories to Watch")).toBeInTheDocument();
     expect(screen.getByText("Source Trail")).toBeInTheDocument();
-    expect(screen.getByText("Quiet Board Context")).toBeInTheDocument();
+    expect(screen.getByText("Board Activity")).toBeInTheDocument();
     expect(screen.getByText("Latest Notes")).toBeInTheDocument();
     expect(domText).not.toContain("Latest Verified Notes");
+    // Item 6 (2026-12-03): a count of recent updates, not "evidence-backed".
+    expect(domText).not.toMatch(/evidence-backed update/);
+    expect(domText).not.toContain("Quiet Board Context");
+    expect(domText).toMatch(/\d+ recent updates?|No recent updates/);
     // Homepage-wide: no hardcoded-confidence ticker line, and no rail card
     // carries the sections cut from the lead.
     expect(domText).not.toContain("Confidence building");
