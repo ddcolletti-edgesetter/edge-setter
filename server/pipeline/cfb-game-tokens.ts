@@ -76,7 +76,12 @@ export function cfbStoredTokenCandidates(input: string): string[] {
   const candidates = [raw.toUpperCase()];
   const team = cfbTeamFor(raw);
   if (team) {
-    for (const token of [team.abbr, team.stored]) {
+    // ESPN's abbreviation letters-and-digits only, as the odds adapter now
+    // stores it for a school its hand map lacks ("M-OH" -> MOH): see
+    // odds-team-codes.ts. Same as abbr for every FBS team but Miami (OH) and
+    // Texas A&M, and Texas A&M is stored as its hand-mapped TAMU.
+    const storedAbbr = team.abbr?.toUpperCase().replace(/[^A-Z0-9]/g, "");
+    for (const token of [team.abbr, storedAbbr, team.stored]) {
       const upper = token?.trim().toUpperCase();
       if (upper && !candidates.includes(upper)) candidates.push(upper);
     }

@@ -60,9 +60,11 @@ beforeAll(async () => {
 
 const HOME = "Memphis Tigers";
 const AWAY = "Houston Cougars";
-/** shortCode() of the names above: both fall to the mascot slice. */
-const HOME_CODE = "TIG";
-const AWAY_CODE = "COU";
+/**
+ * The stored codes for the names above. CFB takes ESPN's abbreviation (MEM,
+ * HOU; see odds-team-codes.ts); other leagues keep the mascot slice, as before.
+ */
+const codesFor = (league: string) => league === "CFB" ? { home: "MEM", away: "HOU" } : { home: "TIG", away: "COU" };
 
 interface PayloadOpts {
   commenceTime: string;
@@ -115,7 +117,7 @@ async function runCycle(league: "CFB" | "NFL" | "NBA" | "MLB", payload: unknown)
   return odds.ingestOdds(league as any);
 }
 
-const gameIdFor = (league: string, date: string) => `${league}_${date.replace(/-/g, "_")}_${AWAY_CODE}_${HOME_CODE}`;
+const gameIdFor = (league: string, date: string) => `${league}_${date.replace(/-/g, "_")}_${codesFor(league).away}_${codesFor(league).home}`;
 
 const PAST = "2026-10-08T19:00:00.000Z";   // long past
 const FUTURE = "2099-10-08T19:00:00.000Z"; // comfortably future
@@ -184,9 +186,9 @@ describe("after kickoff the market side is frozen", () => {
       // Now give it a pre-game history, then freeze it.
       store.getPipelineDb().prepare("DELETE FROM games").run();
       store.upsertGame({
-        id, league, home_team: HOME_CODE, away_team: AWAY_CODE,
+        id, league, home_team: codesFor(league).home, away_team: codesFor(league).away,
         game_time: PAST, status: "scheduled",
-        spread_line: -3.5, spread_team: HOME_CODE, total_line: 57.5,
+        spread_line: -3.5, spread_team: codesFor(league).home, total_line: 57.5,
         moneyline_home: -160, moneyline_away: 140,
         open_spread: -3.5, open_total: 57.5,
         home_score: null, away_score: null, source_game_id: "src-1",
@@ -199,7 +201,7 @@ describe("after kickoff the market side is frozen", () => {
       expect(snapshotCount(id)).toBe(0);
       const g = store.getGame(id)!;
       expect(g.spread_line).toBe(-3.5);      // pre-game value preserved
-      expect(g.spread_team).toBe(HOME_CODE);
+      expect(g.spread_team).toBe(codesFor(league).home);
       expect(g.total_line).toBe(57.5);
       expect(g.moneyline_home).toBe(-160);
       expect(g.moneyline_away).toBe(140);
@@ -215,9 +217,9 @@ describe("after kickoff the market side is frozen", () => {
   it("does not drag a final game back to scheduled", async () => {
     const id = gameIdFor("CFB", "2026-10-08");
     store.upsertGame({
-      id, league: "CFB", home_team: HOME_CODE, away_team: AWAY_CODE,
+      id, league: "CFB", home_team: codesFor("CFB").home, away_team: codesFor("CFB").away,
       game_time: PAST, status: "scheduled",
-      spread_line: -3.5, spread_team: HOME_CODE, total_line: 57.5,
+      spread_line: -3.5, spread_team: codesFor("CFB").home, total_line: 57.5,
       moneyline_home: -160, moneyline_away: 140,
       open_spread: -3.5, open_total: 57.5,
       home_score: null, away_score: null, source_game_id: "src-1",
@@ -251,9 +253,9 @@ describe("MLB scope is env-driven, not hardcoded", () => {
   /** Seeds a pre-game MLB row so an overwrite is detectable either way. */
   function seedPregameMLB(id: string) {
     store.upsertGame({
-      id, league: "MLB", home_team: HOME_CODE, away_team: AWAY_CODE,
+      id, league: "MLB", home_team: codesFor("MLB").home, away_team: codesFor("MLB").away,
       game_time: PAST, status: "scheduled",
-      spread_line: -1.5, spread_team: HOME_CODE, total_line: 8.5,
+      spread_line: -1.5, spread_team: codesFor("MLB").home, total_line: 8.5,
       moneyline_home: -160, moneyline_away: 140,
       open_spread: -1.5, open_total: 8.5,
       home_score: null, away_score: null, source_game_id: "src-1",
@@ -427,9 +429,9 @@ describe("delayed start", () => {
   it("stays frozen at the scheduled time while the feed keeps the old commence_time", async () => {
     const id = gameIdFor("CFB", "2026-10-08");
     store.upsertGame({
-      id, league: "CFB", home_team: HOME_CODE, away_team: AWAY_CODE,
+      id, league: "CFB", home_team: codesFor("CFB").home, away_team: codesFor("CFB").away,
       game_time: PAST, status: "scheduled",
-      spread_line: -3.5, spread_team: HOME_CODE, total_line: 57.5,
+      spread_line: -3.5, spread_team: codesFor("CFB").home, total_line: 57.5,
       moneyline_home: -160, moneyline_away: 140,
       open_spread: -3.5, open_total: 57.5,
       home_score: null, away_score: null, source_game_id: "src-1",
@@ -558,9 +560,9 @@ describe("source_game_id", () => {
   it("is not re-pointed by a post-kickoff conflict", async () => {
     const id = gameIdFor("CFB", "2026-10-08");
     store.upsertGame({
-      id, league: "CFB", home_team: HOME_CODE, away_team: AWAY_CODE,
+      id, league: "CFB", home_team: codesFor("CFB").home, away_team: codesFor("CFB").away,
       game_time: PAST, status: "scheduled",
-      spread_line: -3.5, spread_team: HOME_CODE, total_line: 57.5,
+      spread_line: -3.5, spread_team: codesFor("CFB").home, total_line: 57.5,
       moneyline_home: -160, moneyline_away: 140,
       open_spread: -3.5, open_total: 57.5,
       home_score: null, away_score: null, source_game_id: "src-original",

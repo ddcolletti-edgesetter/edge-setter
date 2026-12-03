@@ -78,8 +78,9 @@ beforeAll(async () => {
  */
 const CFB_HOME = "Memphis Tigers";
 const CFB_AWAY = "Houston Cougars";
-const CFB_HOME_CODE = "TIG";
-const CFB_AWAY_CODE = "COU";
+// ESPN's abbreviations since odds-team-codes.ts (were the mascot slices TIG / COU).
+const CFB_HOME_CODE = "MEM";
+const CFB_AWAY_CODE = "HOU";
 
 const MLB_HOME = "New York Yankees";
 const MLB_AWAY = "Boston Red Sox";
@@ -160,6 +161,32 @@ describe("the columns themselves", () => {
       expect(col!.notnull).toBe(0);
       expect(col!.dflt_value).toBeNull();
     }
+  });
+});
+
+/* ─── CFB code cutover ──────────────────────────────────────────────── */
+
+describe("a CFB fixture already stored under its mascot-slice codes", () => {
+  it("keeps its id: the cycle updates the legacy row and mints no second one", async () => {
+    // A games row written before odds-team-codes.ts: Houston @ Memphis as COU @ TIG.
+    const legacyId = canonicalId("CFB", FUTURE, "COU", "TIG");
+    store.upsertGame({
+      id: legacyId, league: "CFB", home_team: "TIG", away_team: "COU", game_time: FUTURE, status: "scheduled",
+      spread_line: -2.5, spread_team: "TIG", total_line: 55.5, open_spread: -2.5, open_total: 55.5,
+      moneyline_home: null, moneyline_away: null, home_score: null, away_score: null, source_game_id: "src-1",
+    } as any);
+    await runOddsCycle("CFB", oddsPayload({ commenceTime: FUTURE, home: CFB_HOME, away: CFB_AWAY, sportKey: "americanfootball_ncaaf" }));
+    const rows = store.getPipelineDb().prepare("SELECT id, home_team, away_team, spread_team, open_spread, spread_line FROM games WHERE league='CFB'").all() as any[];
+    expect(rows.map((r) => r.id)).toEqual([legacyId]);
+    expect(rows[0]).toMatchObject({ home_team: "TIG", away_team: "COU", spread_team: "TIG", open_spread: -2.5, spread_line: -3.5 });
+    const snapshots = store.getPipelineDb().prepare("SELECT DISTINCT game_id FROM odds_snapshots").all() as any[];
+    expect(snapshots.map((r) => r.game_id)).toEqual([legacyId]);
+  });
+
+  it("a new fixture takes ESPN's codes", async () => {
+    await runOddsCycle("CFB", oddsPayload({ commenceTime: FUTURE, home: CFB_HOME, away: CFB_AWAY, sportKey: "americanfootball_ncaaf" }));
+    const ids = (store.getPipelineDb().prepare("SELECT id FROM games WHERE league='CFB'").all() as any[]).map((r) => r.id);
+    expect(ids).toEqual([canonicalId("CFB", FUTURE, "HOU", "MEM")]);
   });
 });
 

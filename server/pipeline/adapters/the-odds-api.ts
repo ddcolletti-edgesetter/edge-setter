@@ -24,6 +24,7 @@
  * it by up to an hour.
  */
 
+import { resolveGameTeamCodes } from "../odds-team-codes";
 import { upsertGame, touchGameSchedule, getGame, insertRawEvent, insertOddsSnapshot, getOddsFetchState, recordOddsFetchState, type OddsFetchState } from "../store";
 import { ODDS_FEED_SOURCE_KEY, type League } from "../types";
 import { canonicalGameId } from "../canonical-game-id";
@@ -475,13 +476,19 @@ export async function ingestOdds(league: League): Promise<{ games: number; event
     const mlHome = h2hMarket?.outcomes.find(o => o.name === ag.home_team)?.price ?? null;
     const mlAway = h2hMarket?.outcomes.find(o => o.name === ag.away_team)?.price ?? null;
 
-    // Build canonical game id (shared helper — the one id scheme all leagues use)
-    const gameId = canonicalGameId(
+    // Both team codes, once, for every column below. A CFB school the hand map
+    // lacks gets ESPN's abbreviation, unless this fixture is already stored
+    // under its pre-fix mascot-slice codes: then it keeps them, so the game is
+    // not re-keyed mid-slate (see odds-team-codes.ts).
+    const codes = resolveGameTeamCodes(
       league,
-      ag.commence_time,
-      shortCode(ag.away_team),
-      shortCode(ag.home_team),
+      ag.away_team,
+      ag.home_team,
+      NAME_TO_CODE,
+      (away, home) => getGame(canonicalGameId(league, ag.commence_time, away, home)) !== null,
     );
+    // Build canonical game id (shared helper — the one id scheme all leagues use)
+    const gameId = canonicalGameId(league, ag.commence_time, codes.away, codes.home);
     // GATE 1 — no in-play snapshot. getClosingSnapshot() is "newest row for
     // this game" with no game_time bound, so one of these becomes the closing
     // line for every signal on the game.
@@ -491,7 +498,7 @@ export async function ingestOdds(league: League): Promise<{ games: number; event
         league,
         sportsbook: bm.key,
         spread_line: spreadLine,
-        spread_team: spreadTeam ? shortCode(spreadTeam) : null,
+        spread_team: spreadTeam ? codes.home : null,
         total_line: totalLine,
         moneyline_home: mlHome,
         moneyline_away: mlAway,
@@ -572,8 +579,8 @@ export async function ingestOdds(league: League): Promise<{ games: number; event
       touchGameSchedule({
         id: gameId,
         league,
-        home_team: shortCode(ag.home_team),
-        away_team: shortCode(ag.away_team),
+        home_team: codes.home,
+        away_team: codes.away,
         // The feed's own names, stored beside the codes shortCode() derives
         // from them. For 88 of 136 FBS teams that code is a slice of the
         // MASCOT ("Rice Owls" -> "OWL"), and 16 of those slices are shared by
@@ -591,8 +598,8 @@ export async function ingestOdds(league: League): Promise<{ games: number; event
       upsertGame({
         id: gameId,
         league,
-        home_team: shortCode(ag.home_team),
-        away_team: shortCode(ag.away_team),
+        home_team: codes.home,
+        away_team: codes.away,
         // See the touchGameSchedule call above. This is the only writer in the
         // pipeline that has a full team name in hand for every league.
         home_team_name: ag.home_team,
@@ -600,7 +607,7 @@ export async function ingestOdds(league: League): Promise<{ games: number; event
         game_time: ag.commence_time,
         status: "scheduled",
         spread_line: spreadLine,
-        spread_team: spreadTeam ? shortCode(spreadTeam) : null,
+        spread_team: spreadTeam ? codes.home : null,
         total_line: totalLine,
         moneyline_home: mlHome,
         moneyline_away: mlAway,
@@ -666,7 +673,7 @@ export async function ingestOdds(league: League): Promise<{ games: number; event
           source_type: "api",
           league,
           game_id: gameId,
-          team: shortCode(spreadTeam ?? ag.home_team),
+          team: codes.home,
           player: null,
           event_type: "line_move",
           payload: {
@@ -676,7 +683,7 @@ export async function ingestOdds(league: League): Promise<{ games: number; event
             market: "spread",
             sharp_money: false,
             crossed_key_number: crossesKeyNumber(openSpread, spreadLine),
-            matchup: `${shortCode(ag.away_team)} @ ${shortCode(ag.home_team)}`,
+            matchup: `${codes.away} @ ${codes.home}`,
             game_time: ag.commence_time,
             source_types: ["sportsbook"],
             source_labels: [bm.title],
@@ -689,7 +696,7 @@ export async function ingestOdds(league: League): Promise<{ games: number; event
           },
         });
         eventsCreated++;
-        console.log(`[odds-api] Spread move: ${league} ${shortCode(ag.away_team)}@${shortCode(ag.home_team)} open ${openSpread} → ${spreadLine} (Δ${deltaFromOpen} from open, prev ${existing.spread_line})`);
+        console.log(`[odds-api] Spread move: ${league} ${codes.away}@${codes.home} open ${openSpread} → ${spreadLine} (Δ${deltaFromOpen} from open, prev ${existing.spread_line})`);
       }
     }
 
@@ -705,7 +712,7 @@ export async function ingestOdds(league: League): Promise<{ games: number; event
           source_type: "api",
           league,
           game_id: gameId,
-          team: shortCode(ag.home_team),
+          team: codes.home,
           player: null,
           event_type: "line_move",
           payload: {
@@ -715,7 +722,7 @@ export async function ingestOdds(league: League): Promise<{ games: number; event
             market: "total",
             sharp_money: false,
             crossed_key_number: crossesKeyNumber(openTotal, totalLine),
-            matchup: `${shortCode(ag.away_team)} @ ${shortCode(ag.home_team)}`,
+            matchup: `${codes.away} @ ${codes.home}`,
             game_time: ag.commence_time,
             source_types: ["sportsbook"],
             source_labels: [bm.title],
@@ -728,7 +735,7 @@ export async function ingestOdds(league: League): Promise<{ games: number; event
           },
         });
         eventsCreated++;
-        console.log(`[odds-api] Total move: ${league} ${shortCode(ag.away_team)}@${shortCode(ag.home_team)} open O/U ${openTotal} → ${totalLine} (Δ${totalDeltaFromOpen} from open)`);
+        console.log(`[odds-api] Total move: ${league} ${codes.away}@${codes.home} open O/U ${openTotal} → ${totalLine} (Δ${totalDeltaFromOpen} from open)`);
       }
     }
 
@@ -742,13 +749,13 @@ export async function ingestOdds(league: League): Promise<{ games: number; event
         source_type: "api",
         league,
         game_id: gameId,
-        team: shortCode(ag.home_team),
+        team: codes.home,
         player: null,
         event_type: "odds_open",
         payload: {
           open_spread: spreadLine,
           open_total: totalLine,
-          matchup: `${shortCode(ag.away_team)} @ ${shortCode(ag.home_team)}`,
+          matchup: `${codes.away} @ ${codes.home}`,
           game_time: ag.commence_time,
           bookmaker: bm.key,
         },
@@ -868,6 +875,6 @@ const NAME_TO_CODE: Record<string, string> = {
   "Army Black Knights": "ARMY",      "Navy Midshipmen": "NAVY",
 };
 
-function shortCode(name: string): string {
-  return NAME_TO_CODE[name] ?? name.split(" ").pop()?.slice(0, 3).toUpperCase() ?? name.slice(0, 3).toUpperCase();
-}
+// shortCode() lived here: NAME_TO_CODE, else the first three letters of the
+// last word of the name. Team codes now come from odds-team-codes.ts, which
+// keeps that rule as legacyTeamCode for fixtures already stored under it.
