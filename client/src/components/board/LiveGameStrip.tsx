@@ -2,6 +2,7 @@ import { Radio } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 import { LiveGamePill, type LiveGamePillData } from "./LiveGamePill";
+import { SLOW_LOADING_COPY, useSlowLoading } from "@/hooks/useSlowLoading";
 
 interface LiveGameStripProps {
   games: LiveGamePillData[];
@@ -37,6 +38,7 @@ export function LiveGameStrip({
   const featuredGame = sortedGames[0];
   const keyGameCount = sortedGames.filter((game) => urgencyRank(game) >= 2).length;
   const loadingGames = loading && games.length === 0;
+  const slowGames = useSlowLoading(loadingGames);
   const activityLabel = loadingGames
     ? "Loading"
     : formatActivityLabel(liveCount, keyGameCount, copyVariant === "editorial" ? watchStoryCount : undefined);
@@ -90,7 +92,7 @@ export function LiveGameStrip({
           ))}
         </div>
       ) : (
-        <div className={cn("px-4 font-medium text-muted-foreground", compactMonitoring ? "py-2 text-[0.78rem]" : "py-3 text-sm")} role={loadingGames ? "status" : undefined}>{loadingGames ? "Loading games…" : emptyLabel}</div>
+        <div className={cn("px-4 font-medium text-muted-foreground", compactMonitoring ? "py-2 text-[0.78rem]" : "py-3 text-sm")} role={loadingGames ? "status" : undefined}>{loadingGames ? (slowGames ? SLOW_LOADING_COPY : "Loading games…") : emptyLabel}</div>
       )}
     </section>
   );

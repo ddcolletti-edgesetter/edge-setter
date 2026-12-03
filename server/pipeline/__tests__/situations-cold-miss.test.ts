@@ -330,6 +330,19 @@ describe("the snapshot directory cannot grow with the query string", () => {
     await new Promise((r) => setTimeout(r, 100));
     expect(fs.readdirSync(SNAPSHOT_DIR)).toEqual([kept]);
   });
+
+  it("the sweep deletes only its own .json/.tmp files, never anything else in the directory", async () => {
+    await cache.getSituationsPayload(NFL);
+    const [kept] = await snapshotFiles();
+    // What a shared directory might hold if SITUATIONS_SNAPSHOT_DIR pointed at it.
+    const foreign = ["edge_setter.db", "edge_setter.db-wal", "config.json", "notes.txt", "README", "backup.tmp"];
+    for (const name of foreign) fs.writeFileSync(path.join(SNAPSHOT_DIR, name), "keep me");
+    fs.mkdirSync(path.join(SNAPSHOT_DIR, "subdir"));
+    fs.writeFileSync(path.join(SNAPSHOT_DIR, "abc123.json"), "{}"); // ours, stale shape
+    simulateRestart();
+    await new Promise((r) => setTimeout(r, 100));
+    expect(fs.readdirSync(SNAPSHOT_DIR).sort()).toEqual([kept, ...foreign, "subdir"].sort());
+  });
 });
 
 describe("snapshot writes wait for the boot warm-up window", () => {

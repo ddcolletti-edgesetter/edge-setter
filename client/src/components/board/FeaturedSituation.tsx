@@ -11,6 +11,7 @@ import { EvidenceChain, SportsIdentityLine, SportsIdentityMark, type SituationMe
 import { SportsStoryVisual } from "@/components/SportsMedia";
 import { resolveSportsImageAsset } from "@/lib/sportsImageAssets";
 import { toSituationStoryCardData, type SituationStoryCardData } from "./boardAdapters";
+import { SLOW_LOADING_COPY, useSlowLoading } from "@/hooks/useSlowLoading";
 
 interface FeaturedSituationAction {
   label: string;
@@ -65,6 +66,7 @@ export function FeaturedSituation({
   verificationStateEnabled = import.meta.env.VITE_VERIFICATION_STATE_HOMEPAGE === "true",
   loading = false,
 }: FeaturedSituationProps) {
+  const slow = useSlowLoading(loading && !situation);
   if (loading && !situation) {
     return (
       <section
@@ -73,7 +75,7 @@ export function FeaturedSituation({
         aria-busy="true"
       >
         <span className="data-label text-primary">{eyebrow}</span>
-        <p className="mt-1 text-sm font-medium text-muted-foreground">Loading the board…</p>
+        <p className="mt-1 text-sm font-medium text-muted-foreground">{slow ? SLOW_LOADING_COPY : "Loading the board…"}</p>
         <div className="es-skeleton mt-3 h-16 rounded border border-border" />
       </section>
     );

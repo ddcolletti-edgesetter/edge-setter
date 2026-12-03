@@ -289,16 +289,27 @@ export function openSituationsSnapshotWrites(): void {
 }
 
 /**
- * Delete anything in the snapshot dir that is not a current shape's file: files
- * of shapes since dropped from WARMUP_SHAPES, and `.tmp` files a crash left
- * between write and rename. Keeps the directory at its fixed size across
- * releases, not just within one process.
+ * Names this module writes, and so the only names the sweep may delete: a
+ * snapshot (`<hex key>.json`) or its temp file (`<hex key>.json.<pid>.tmp`).
+ * SITUATIONS_SNAPSHOT_DIR is an env var; pointed at a shared directory (the
+ * data dir that holds the pipeline DB, say), a sweep that deleted "anything not
+ * ours" would delete the DB. Anything else in the directory is left alone.
+ */
+const SNAPSHOT_FILE_NAME = /^[0-9a-f]+\.json(?:\.\d+\.tmp)?$/;
+
+/**
+ * Delete this module's files in the snapshot dir that are not a current
+ * shape's: snapshots of shapes since dropped from WARMUP_SHAPES, and `.tmp`
+ * files a crash left between write and rename. Only .json/.tmp files named by
+ * snapshotFile are touched (SNAPSHOT_FILE_NAME). Keeps the directory at its
+ * fixed size across releases, not just within one process.
  */
 async function sweepSnapshotDir(dir: string): Promise<void> {
   try {
     const keep = new Set(WARMUP_SHAPES.map((s) => path.basename(snapshotFile(dir, situationsCacheKey(s)))));
     for (const name of await fs.promises.readdir(dir)) {
-      if (!keep.has(name)) await fs.promises.unlink(path.join(dir, name)).catch(() => undefined);
+      if (keep.has(name) || !SNAPSHOT_FILE_NAME.test(name)) continue;
+      await fs.promises.unlink(path.join(dir, name)).catch(() => undefined);
     }
   } catch (e: any) {
     if (e?.code !== "ENOENT") console.warn(`[situations-cache] snapshot sweep failed: ${e?.message ?? e}`);
