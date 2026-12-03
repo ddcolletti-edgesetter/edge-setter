@@ -158,7 +158,13 @@ function useLeagueSignals<T>(
       if (isFirstLoad.current) setSignals(mockFallback);
       setIsLive(false);
     }
-    setLoading(false);
+    // `loading` means "no settled answer yet", which is what boards use to
+    // choose between a loading state and their empty copy ("0 updates", "no
+    // active signals"). An answer settles it, empty included. A failure does
+    // not, because a failed request says nothing about whether the league is
+    // empty. It settles only once the retries below run out.
+    const delay = shown ? null : firstLoadRetryDelay(retryAttempt.current);
+    if (live || delay === null) setLoading(false);
     // Until live signals are on screen, retry on the firstLoadRetry schedule,
     // whether or not the board polls: NBA/MLB don't, so a failed first load
     // used to wait for a manual Refresh. Capped, because a league can be
@@ -167,7 +173,6 @@ function useLeagueSignals<T>(
       retryAttempt.current = 0;
       return;
     }
-    const delay = firstLoadRetryDelay(retryAttempt.current);
     if (delay === null) return;
     retryAttempt.current += 1;
     retryRef.current = setTimeout(() => {

@@ -9,6 +9,8 @@ interface LiveGameStripProps {
   title?: string;
   summary?: string;
   emptyLabel?: string;
+  /** No settled games answer yet: say so instead of printing the empty copy. */
+  loading?: boolean;
   density?: "default" | "compact";
   watchStoryCount?: number;
   copyVariant?: "legacy" | "editorial";
@@ -22,6 +24,7 @@ export function LiveGameStrip({
   title = "Live Board",
   summary,
   emptyLabel = "No key games queued",
+  loading = false,
   density = "default",
   watchStoryCount,
   copyVariant = "legacy",
@@ -33,7 +36,10 @@ export function LiveGameStrip({
   const sortedGames = [...games].sort((a, b) => urgencyRank(b) - urgencyRank(a));
   const featuredGame = sortedGames[0];
   const keyGameCount = sortedGames.filter((game) => urgencyRank(game) >= 2).length;
-  const activityLabel = formatActivityLabel(liveCount, keyGameCount, copyVariant === "editorial" ? watchStoryCount : undefined);
+  const loadingGames = loading && games.length === 0;
+  const activityLabel = loadingGames
+    ? "Loading"
+    : formatActivityLabel(liveCount, keyGameCount, copyVariant === "editorial" ? watchStoryCount : undefined);
 
   return (
     <section className={cn("board-live-strip max-w-full overflow-hidden rounded-md border border-border bg-card/80 shadow-[0_18px_48px_rgba(0,0,0,0.18)]", className)}>
@@ -84,7 +90,7 @@ export function LiveGameStrip({
           ))}
         </div>
       ) : (
-        <div className={cn("px-4 font-medium text-muted-foreground", compactMonitoring ? "py-2 text-[0.78rem]" : "py-3 text-sm")}>{emptyLabel}</div>
+        <div className={cn("px-4 font-medium text-muted-foreground", compactMonitoring ? "py-2 text-[0.78rem]" : "py-3 text-sm")} role={loadingGames ? "status" : undefined}>{loadingGames ? "Loading games…" : emptyLabel}</div>
       )}
     </section>
   );
