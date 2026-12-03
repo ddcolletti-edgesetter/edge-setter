@@ -2,6 +2,7 @@ import { distinctSignalSources, type BoardSignalInput, type BoardSituation } fro
 import { evidenceStageLabel, printedReportCount } from "@/lib/reportCount";
 import { signalAgeMinutes, signalHasOfficialSource, type BoardSignalLike } from "@/lib/signalBoardUx";
 import { verifiedClaimIsBacked } from "@/lib/storyLanguage";
+import { SLOW_LOADING_COPY, useSlowLoading } from "@/hooks/useSlowLoading";
 
 const STALE_THRESHOLD_MINUTES = 48 * 60;
 
@@ -239,6 +240,7 @@ export function BoardSignalRail({ situations, className, loading = false }: { si
   const feed = dedupeBySignalType(
     situations.filter((s) => !isStale(s) && namesItsSubject(s)),
   ).slice(0, 7);
+  const slowFeed = useSlowLoading(feed.length === 0 && loading);
   return (
     <>
       <style>{SIGNAL_RAIL_CSS}</style>
@@ -250,7 +252,7 @@ export function BoardSignalRail({ situations, className, loading = false }: { si
           </header>
           <div className="bloomberg-feed">
             {feed.length === 0 && loading ? (
-              <p className="bloomberg-empty" role="status">Loading signals…</p>
+              <p className="bloomberg-empty" role="status">{slowFeed ? SLOW_LOADING_COPY : "Loading signals…"}</p>
             ) : feed.length === 0 ? (
               <p className="bloomberg-empty">ES Agents monitoring — no active signals</p>
             ) : (

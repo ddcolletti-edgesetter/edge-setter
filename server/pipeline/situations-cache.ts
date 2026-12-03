@@ -280,25 +280,43 @@ function snapshotFile(dir: string, key: string): string {
  */
 let snapshotWritesOpen = false;
 
+/** Snapshot writes and sweeps in flight; no caller awaits one (see situationsSnapshotWritesIdle). */
+const snapshotWrites = new Set<Promise<void>>();
+
 /** Open snapshot writes. Called by the warm-up scheduler; exported for tests. */
 export function openSituationsSnapshotWrites(): void {
   if (snapshotWritesOpen) return;
   snapshotWritesOpen = true;
   const dir = resolveSituationsSnapshotDir();
-  if (dir) void sweepSnapshotDir(dir);
+  if (dir) {
+    const sweep = sweepSnapshotDir(dir);
+    snapshotWrites.add(sweep);
+    void sweep.finally(() => snapshotWrites.delete(sweep));
+  }
 }
 
 /**
- * Delete anything in the snapshot dir that is not a current shape's file: files
- * of shapes since dropped from WARMUP_SHAPES, and `.tmp` files a crash left
- * between write and rename. Keeps the directory at its fixed size across
- * releases, not just within one process.
+ * Names this module writes, and so the only names the sweep may delete: a
+ * snapshot (`<hex key>.json`) or its temp file (`<hex key>.json.<pid>.tmp`).
+ * SITUATIONS_SNAPSHOT_DIR is an env var; pointed at a shared directory (the
+ * data dir that holds the pipeline DB, say), a sweep that deleted "anything not
+ * ours" would delete the DB. Anything else in the directory is left alone.
+ */
+const SNAPSHOT_FILE_NAME = /^[0-9a-f]+\.json(?:\.\d+\.tmp)?$/;
+
+/**
+ * Delete this module's files in the snapshot dir that are not a current
+ * shape's: snapshots of shapes since dropped from WARMUP_SHAPES, and `.tmp`
+ * files a crash left between write and rename. Only .json/.tmp files named by
+ * snapshotFile are touched (SNAPSHOT_FILE_NAME). Keeps the directory at its
+ * fixed size across releases, not just within one process.
  */
 async function sweepSnapshotDir(dir: string): Promise<void> {
   try {
     const keep = new Set(WARMUP_SHAPES.map((s) => path.basename(snapshotFile(dir, situationsCacheKey(s)))));
     for (const name of await fs.promises.readdir(dir)) {
-      if (!keep.has(name)) await fs.promises.unlink(path.join(dir, name)).catch(() => undefined);
+      if (keep.has(name) || !SNAPSHOT_FILE_NAME.test(name)) continue;
+      await fs.promises.unlink(path.join(dir, name)).catch(() => undefined);
     }
   } catch (e: any) {
     if (e?.code !== "ENOENT") console.warn(`[situations-cache] snapshot sweep failed: ${e?.message ?? e}`);
@@ -333,7 +351,7 @@ function writeSnapshot(key: string, entry: CacheEntry): void {
   const file = snapshotFile(dir, key);
   const tmp = `${file}.${process.pid}.tmp`;
   const body = JSON.stringify({ v: SNAPSHOT_VERSION, key, builtAt: entry.builtAt, payload: entry.payload });
-  void (async () => {
+  const write = (async () => {
     try {
       await fs.promises.mkdir(dir, { recursive: true });
       await fs.promises.writeFile(tmp, body);
@@ -344,6 +362,18 @@ function writeSnapshot(key: string, entry: CacheEntry): void {
       await fs.promises.unlink(tmp).catch(() => undefined);
     }
   })();
+  snapshotWrites.add(write);
+  void write.finally(() => snapshotWrites.delete(write));
+}
+
+
+/**
+ * Settles once every snapshot write started so far has finished. For tests and
+ * shutdown: a write is fire-and-forget, so without this a caller that clears
+ * the directory can race a write still between writeFile and rename.
+ */
+export async function situationsSnapshotWritesIdle(): Promise<void> {
+  while (snapshotWrites.size) await Promise.all([...snapshotWrites]);
 }
 
 /**

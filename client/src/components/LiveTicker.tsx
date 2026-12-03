@@ -1,4 +1,5 @@
 import { reportCountText } from "@/lib/reportCount";
+import { SLOW_LOADING_COPY, useSlowLoading } from "@/hooks/useSlowLoading";
 
 export const TICKER_EMPTY_COPY = "No new reports on this board";
 export const TICKER_LOADING_COPY = "Loading reports…";
@@ -98,7 +99,8 @@ const TICKER_CSS = `
  * then says it is loading instead of claiming the board has no reports.
  */
 export function LiveTicker({ items, className, loading = false }: { items: string[]; className?: string; loading?: boolean }) {
-  const visibleItems = items.length ? items : [loading ? TICKER_LOADING_COPY : TICKER_EMPTY_COPY];
+  const slow = useSlowLoading(loading && items.length === 0);
+  const visibleItems = items.length ? items : [loading ? (slow ? SLOW_LOADING_COPY : TICKER_LOADING_COPY) : TICKER_EMPTY_COPY];
   const doubled = [...visibleItems, ...visibleItems];
   return (
     <>
