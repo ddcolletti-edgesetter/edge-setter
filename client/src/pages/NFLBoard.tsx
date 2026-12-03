@@ -30,6 +30,7 @@ import {
   featuredCopy,
   situationMatchesPriority,
   sortModeFromPriority,
+  slateGamesForStrip,
   toLiveGamePillData,
   toSituationRowData,
   toSituationStoryCardData,
@@ -224,7 +225,7 @@ function NFLBoardInner() {
   const featured = selectFeaturedSituation(situations);
   const featuredDetails = featuredCopy(featured, "NFL");
   const livePills: LiveGamePillData[] = useMemo(
-    () => liveGames.map((game) => toLiveGamePillData(game, relatedSignalCount(game, rankedNFL, liveGames), "nfl")),
+    () => slateGamesForStrip(liveGames).map((game) => toLiveGamePillData(game, relatedSignalCount(game, rankedNFL, liveGames), "nfl")),
     [liveGames, rankedNFL],
   );
   const visibleLanes = profile.laneOrder.filter((lane) => activeLane === "all" || activeLane === lane);
@@ -255,7 +256,7 @@ function NFLBoardInner() {
 
   return (
     <div className="league-board-shell es-league-nfl">
-      <LiveTicker items={buildBoardTickerItems(canonicalSituations)} />
+      <LiveTicker items={buildBoardTickerItems(storyItems.map((item) => item.story))} />
       <main className="board-main-col mx-auto flex w-[calc(100vw-24px)] max-w-[calc(100vw-24px)] flex-col gap-3 overflow-x-hidden py-3 sm:w-full sm:max-w-7xl sm:gap-4 sm:px-6 sm:py-5">
         <BoardCommandBar
           kicker="NFL Story Board"
@@ -292,7 +293,7 @@ function NFLBoardInner() {
 
         <LiveGameStrip
           title={profile.liveStripLabel}
-          summary="Games stay quiet unless a source-backed story attaches to a real game window."
+          summary="Games stay quiet unless a story attaches to a real game window."
           games={livePills}
           density="compact"
           activeGameId={activeGameId}
@@ -323,7 +324,8 @@ function NFLBoardInner() {
 
         <div className="grid gap-3">
           {visibleLanes.map((lane, index) => {
-            const laneItems = storyItems.filter((item) => item.situation.lane === lane);
+            // The lead prints once: not again as a card in its lane.
+            const laneItems = storyItems.filter((item) => item.situation.lane === lane && item.situation.id !== featured?.id);
             if (!laneItems.length) return null;
             return (
               <section
@@ -407,8 +409,8 @@ function relatedSignalCount(game: NFLLiveGame, signals: readonly BoardAttachSign
 
 function laneSummary(lane: SituationLaneType) {
   const copy: Record<SituationLaneType, string> = {
-    escalating: "Injury, practice, weather, and line stories where source agreement or market reaction is accelerating.",
-    live: "Game-window watch states that stay elevated only when verification, timing, or market reaction is attached.",
+    escalating: "Injury, practice and weather stories, ranked by priority, with each source count shown.",
+    live: "Stories tied to a game in progress.",
     decision: "Participation, depth chart, role, weather, and line windows that still need a timing call.",
     confirmed: "Status reports from official reports, local beats, and other sources, with each source count shown.",
     background: "Lower-priority monitoring across matchups, fantasy impact, team/fan impact, camp notes, and cooling/resolved stories.",

@@ -44,6 +44,9 @@ function makeBoardSituation(overrides: Partial<BoardSituation> = {}): BoardSitua
     score: 50,
     confidence: 80,
     sourceCount: 2,
+    // A canonical row's printable count. Without it the row has no count and
+    // cannot qualify to lead (lib/leadEligibility, #151 item 2).
+    distinctRealSources: 2,
     trustLabel: "Strong",
     lifecycle: "Developing",
     lifecycleStage: "Developing",

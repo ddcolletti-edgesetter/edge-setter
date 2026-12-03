@@ -25,7 +25,7 @@ const EDITORIAL_LANE_LABELS: Record<SituationLane, string> = {
   escalating: "Lead Stories",
   live: "Game Windows",
   decision: "Watch Before Lock",
-  confirmed: "Confirmed Updates",
+  confirmed: "Status Reports",
   background: "Monitoring",
 };
 

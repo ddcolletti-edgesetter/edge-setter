@@ -7,6 +7,7 @@ import {
   type BoardEscalationInput,
   type SituationLane,
 } from "./boardEscalation";
+import { boardSituationQualifiesToLead } from "./leadEligibility";
 import { getLeagueBoardProfile } from "./leagueBoardProfiles";
 import { ageHoursFrom } from "./storyAge";
 import type { Sport } from "./leagueModifiers";
@@ -622,7 +623,9 @@ export function selectFeaturedSituation(
   // Age gate: drop situations we can prove are older than the board cap. Unknown-age
   // situations are kept (see featuredAgeHours). If nothing survives, callers fall back
   // to the quiet-board empty state via featuredCopy(null, league).
-  const withinAge = situations.filter((s) => {
+  // Evidence gate first: an odds-only story never leads, and when nothing
+  // qualifies the caller shows its quiet lead. See lib/leadEligibility.
+  const withinAge = situations.filter(boardSituationQualifiesToLead).filter((s) => {
     const age = featuredAgeHours(s, referenceTime);
     return age === null || age <= FEATURED_MAX_AGE_HOURS;
   });

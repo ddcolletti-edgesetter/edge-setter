@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { Bell, Bookmark, CheckCircle2, Clock3, History, LineChart, ShieldCheck, TrendingUp, X } from "lucide-react";
 
 import { AgentCalibrationBadge, ChainReactionPreview, WhatToWatchNext } from "@/components/AgentCalibration";
-import { evidenceStageLabel, UNBACKED_VERIFIED_LABEL } from "@/lib/reportCount";
+import { evidenceStageLabel, evidenceVerificationLabel } from "@/lib/reportCount";
 import { signalHasOfficialSource } from "@/lib/signalBoardUx";
 import { verifiedClaimIsBacked } from "@/lib/storyLanguage";
 import { SportsStoryVisual } from "@/components/SportsMedia";
@@ -631,8 +631,11 @@ export function SignalDetailDrawer({ open, signal, sport, onClose }: SignalDetai
   // the flag is on. Off => the public status phrase, so card and drawer stay
   // consistent and neither leaks the internal word while the flag is off.
   const verificationStateEnabled = import.meta.env.VITE_VERIFICATION_STATE_HOMEPAGE === "true";
+  // Flag on: the state from evidence only (distinct sources, official flag),
+  // never the engine's word — "Escalating" read over one source. Flag off:
+  // the public phrase, which already reads off the same count.
   const verificationDisplayWord = verificationStateEnabled
-    ? (verificationWord.state === "Verified" && !verifiedBacked(signal) ? UNBACKED_VERIFIED_LABEL : verificationWord.state)
+    ? evidenceVerificationLabel(distinctSourceCount(signal), signalHasOfficialSource(signal as Parameters<typeof signalHasOfficialSource>[0]))
     : storyVerificationState;
   const evidenceStrength = evidenceStrengthDisplay(model.confidence, distinctSourceCount(signal), verificationWord.state === "Verified", editorialCopy);
   const storyImpactRows = impactRows(signal);

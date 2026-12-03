@@ -45,12 +45,23 @@ const slots = (s: LiveSignal, table: GamesTableRow[] = [sfGame]) =>
 afterEach(cleanup);
 
 describe("Kicker", () => {
-  it("fresh: league, one tier chip, and the age", () => {
+  it("fresh: league, one evidence-state chip, and the age", () => {
     const k = slots(signal()).kicker;
     expect(k.league).toBe("NFL");
-    expect(["Breaking", "Urgent", "Elevated", "Watch", "Quiet"]).toContain(k.chip);
+    expect(["Verified", "Reported"]).toContain(k.chip);
     expect(k.stale).toBe(false);
     expect(k.age).toBe("2h ago");
+  });
+
+  it("the chip is the evidence state, never the escalation tier (#151 item 3)", () => {
+    // One report, not official: prod printed "Breaking" here (2026-12-02).
+    const one = signal({ sources: [{ name: "Rotowire", type: "rss" }], source_count: 1, injury_designation_source: null, score: 99, confidence: 99 } as never);
+    expect(slots(one).kicker.chip).toBe("Reported");
+    const two = signal({ sources: [{ name: "ESPN NFL", type: "sports_api" }, { name: "Rotowire", type: "rss" }], source_count: 2 } as never);
+    expect(slots(two).kicker.chip).toBe("Verified");
+    const official = signal({ sources: [{ name: "ESPN NFL", type: "sports_api" }], source_count: 1, injury_designation_source: "api:espn:NFL:payload.designation" } as never);
+    expect(slots(official).kicker.chip).toBe("Verified");
+    for (const s of [one, two, official]) expect(slots(s).kicker.chip).not.toMatch(/Breaking|Urgent|Elevated|Watch|Quiet/);
   });
 
   it("6 hours or more: the chip becomes 'N hours old' and replaces the age", () => {

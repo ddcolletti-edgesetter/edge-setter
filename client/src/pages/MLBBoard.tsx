@@ -16,6 +16,7 @@ import {
   featuredCopy,
   situationMatchesPriority,
   sortModeFromPriority,
+  slateGamesForStrip,
   toLiveGamePillData,
   toSituationStoryCardData,
   toSituationRowData,
@@ -221,7 +222,7 @@ export default function MLBBoard() {
   // View cap, not a filter: the ranking above is invisible when every row is
   // printed. See useBoardCardCap.
   const { visible: storyItems, hidden: hiddenCards, total: totalCards, showAll: showAllCards } = useBoardCardCap(allStoryItems);
-  const livePills = useMemo(() => liveGames.map((game) => toLiveGamePillData(game, relatedSignalCount(game, allSignals, liveGames), "mlb")), [allSignals, liveGames]);
+  const livePills = useMemo(() => slateGamesForStrip(liveGames).map((game) => toLiveGamePillData(game, relatedSignalCount(game, allSignals, liveGames), "mlb")), [allSignals, liveGames]);
   const visibleLanes = profile.laneOrder.filter((lane) => activeLane === "all" || activeLane === lane);
   const hasSituations = cleanSituations.length > 0;
   const isInitialBoardLoading = !hasSituations && (isLoading || canonicalLoading || gamesLoading);
@@ -244,7 +245,7 @@ export default function MLBBoard() {
   return (
     <AppShell>
       <div className="league-board-shell es-league-mlb">
-        <LiveTicker items={buildBoardTickerItems(canonicalSituations)} />
+        <LiveTicker items={buildBoardTickerItems(storyItems.map((item) => item.story))} />
         <main className="board-main-col mx-auto flex w-[calc(100vw-24px)] max-w-[calc(100vw-24px)] flex-col gap-3 overflow-x-hidden py-3 sm:w-full sm:max-w-7xl sm:px-6 sm:py-5">
           <BoardCommandBar
           kicker="MLB Watch Desk"
@@ -328,7 +329,8 @@ export default function MLBBoard() {
 
             <div className="grid gap-3">
               {visibleLanes.map((lane, index) => {
-                const laneItems = storyItems.filter((item) => item.situation.lane === lane);
+                // The lead prints once: not again as a card in its lane.
+                const laneItems = storyItems.filter((item) => item.situation.lane === lane && item.situation.id !== leadSituation?.id);
                 if (!laneItems.length) return null;
                 return (
                   <section
@@ -507,10 +509,10 @@ function canonicalTypeForTab(tab: string) {
 
 function laneSummary(lane: SituationLaneType) {
   const copy: Record<SituationLaneType, string> = {
-    escalating: "Lineup, pitcher, weather, scratch, and source-backed stories where the verification chain is moving now.",
-    live: "Inning, bullpen, fantasy impact, and live-game stories with source checks or context changes still active.",
+    escalating: "Lineup, pitcher, weather and scratch stories, ranked by priority, with each source count shown.",
+    live: "Inning, bullpen and live-game stories tied to a game in progress.",
     decision: "Pregame windows where lineup-card, pitcher, weather, or market reaction controls timing.",
-    confirmed: "Lineup, pitcher, and conditions status reports, with each source count shown.",
+    confirmed: "Lineup, pitcher, roster-move and conditions status reports, with each source count shown.",
     background: "Lower-urgency monitoring across parks, trends, source checks, and cooling/resolved stories.",
   };
   return copy[lane];
@@ -521,7 +523,7 @@ function emptyLaneCopy(lane: SituationLaneType) {
     escalating: "No urgent MLB developing story is above threshold.",
     live: "No inning-state watch item is driving priority.",
     decision: "No lineup, pitcher, or weather decision window is open.",
-    confirmed: "No confirmed lineup or pitcher context is queued.",
+    confirmed: "No lineup or pitcher status report is queued.",
     background: "Background park, weather, bullpen, source, and market reaction monitoring remain active.",
   };
   return copy[lane];

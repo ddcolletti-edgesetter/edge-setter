@@ -17,6 +17,7 @@ import {
   featuredCopy,
   situationMatchesPriority,
   sortModeFromPriority,
+  slateGamesForStrip,
   toLiveGamePillData,
   toSituationStoryCardData,
   toSituationRowData,
@@ -225,7 +226,7 @@ export default function NBABoard() {
   // printed. See useBoardCardCap.
   // No `total` here: this board prints no "N stories shown" footer to name it.
   const { visible: storyItems, hidden: hiddenCards, showAll: showAllCards } = useBoardCardCap(allStoryItems);
-  const livePills = useMemo(() => liveGames.map((game) => toLiveGamePillData(game, relatedSignalCount(game, allSignals, liveGames), "nba")), [allSignals, liveGames]);
+  const livePills = useMemo(() => slateGamesForStrip(liveGames).map((game) => toLiveGamePillData(game, relatedSignalCount(game, allSignals, liveGames), "nba")), [allSignals, liveGames]);
   const visibleLanes = profile.laneOrder.filter((lane) => activeLane === "all" || activeLane === lane);
   const hasSituations = situations.length > 0;
   const isInitialBoardLoading = !hasSituations && (isLoading || canonicalLoading || gamesLoading);
@@ -253,7 +254,7 @@ export default function NBABoard() {
   return (
     <AppShell>
       <div className="league-board-shell es-league-nba">
-        <LiveTicker items={buildBoardTickerItems(canonicalSituations)} />
+        <LiveTicker items={buildBoardTickerItems(storyItems.map((item) => item.story))} />
         <main ref={scrollContainerRef} className="board-main-col mx-auto flex w-[calc(100vw-24px)] max-w-[calc(100vw-24px)] flex-col gap-3 overflow-x-hidden py-3 sm:w-full sm:max-w-7xl sm:px-6 sm:py-5">
           <BoardCommandBar
             kicker="NBA Watch Desk"
@@ -340,7 +341,8 @@ export default function NBABoard() {
 
               <div className="grid gap-3">
                 {visibleLanes.map((lane, index) => {
-                  const laneItems = storyItems.filter((item) => item.situation.lane === lane);
+                  // The lead prints once: not again as a card in its lane.
+                  const laneItems = storyItems.filter((item) => item.situation.lane === lane && item.situation.id !== leadSituation?.id);
                   return (
                     <section
                       key={lane}
@@ -432,8 +434,8 @@ function canonicalTypeForTab(tab: string) {
 
 function laneSummary(league: "NBA", lane: SituationLaneType) {
   const copy: Record<SituationLaneType, string> = {
-    escalating: "Fresh changes where source agreement, signal strength, or public context are moving faster than the broad board.",
-    live: "In-game stories tied to active source checks, market reaction, fantasy impact, or role changes still in progress.",
+    escalating: "Injury, lineup and rotation stories, ranked by priority, with each source count shown.",
+    live: "Stories tied to a game in progress.",
     decision: "Pre-tip windows where timing depends on the next warmup, lineup, or market reaction.",
     confirmed: "Rotation and injury status reports, with each source count shown.",
     background: "Lower-urgency monitoring across rotations, trends, source checks, and cooling/resolved stories.",

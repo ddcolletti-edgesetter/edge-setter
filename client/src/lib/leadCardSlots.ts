@@ -15,14 +15,13 @@
  * generic sentence: a fact with no data is dropped, never padded.
  */
 import type { GamesTableRow, IntelligenceSituation } from "./intelligenceSituationsApi";
-import { adaptToCFBSignal, adaptToNFLSignal, adaptToV2Signal, opponentFromMatchup } from "./signalsApi";
-import { deriveBoardEscalation, type BoardEscalation } from "./boardEscalation";
+import { opponentFromMatchup } from "./signalsApi";
 import { indexStoryGames, resolveStoryGame, type StoryGameRow } from "./boardStoryGame";
 import type { BoardSituation } from "./boardSituations";
 import { HOMEPAGE_LEAD_FRESH_HOURS, homepageLeadAgeHours } from "./leadRanker";
 import { badgeableInjuryDesignation } from "./injuryDesignation";
 import { isOfficialInjuryDesignationSource } from "@shared/injury-designation-source";
-import { liveSignalDistinctSources } from "./reportCount";
+import { evidenceVerificationLabel, liveSignalDistinctSources } from "./reportCount";
 
 /** At or over this, the chip becomes "N hours old" in gray (spec: States → Stale). */
 export const LEAD_STALE_AFTER_HOURS = HOMEPAGE_LEAD_FRESH_HOURS;
@@ -75,7 +74,7 @@ export type LeadCardFact = { label: "Status" | "Line" | "Total" | "Reports" | "B
 export type LeadCardSlots = {
   kicker: {
     league: string;
-    /** The product's own label: the board escalation tier, or "N hours old" when stale. */
+    /** The evidence state (Verified / Reported, see evidenceVerificationLabel), or "N hours old" when stale. */
     chip: string;
     stale: boolean;
     /** Shown only when not stale; the stale chip replaces it. */
@@ -101,7 +100,10 @@ export function buildLeadCardSlots(
   return {
     kicker: {
       league: situation.league,
-      chip: stale ? staleChip(ageHours) : boardTier(situation),
+      // The evidence state, not the board's escalation tier: a one-report NFL
+      // injury led the homepage under "Breaking" (prod, 2026-12-02). Same
+      // derivation as the board lead's Verification state (#151 item 3).
+      chip: stale ? staleChip(ageHours) : evidenceVerificationLabel(liveSignalDistinctSources(raw), officialSourceFlag(situation)),
       stale,
       age: stale ? null : ageLabel(ageHours),
     },
@@ -110,15 +112,6 @@ export function buildLeadCardSlots(
     facts: factsFor(situation, game),
     button: { label: "Open story", href: `/${situation.league.toLowerCase()}` },
   };
-}
-
-/** The tier the league board gives this signal: same adapter, same rule. */
-function boardTier(situation: IntelligenceSituation): BoardEscalation {
-  const raw = situation.raw;
-  const adapted = situation.league === "NFL" ? adaptToNFLSignal(raw)
-    : situation.league === "CFB" ? adaptToCFBSignal(raw)
-    : adaptToV2Signal(raw, situation.league);
-  return deriveBoardEscalation(adapted as never);
 }
 
 function staleChip(ageHours: number): string {

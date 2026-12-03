@@ -212,7 +212,10 @@ describe("SituationStoryCard identity line", () => {
     render(<SituationStoryCard story={story} />);
 
     expect(screen.getByTestId("story-injury-designation")).toHaveTextContent("OUT");
-    expect(screen.getByTestId("story-player")).toHaveTextContent("Travis Kelce");
+    // An injury row's headline is built from its structured facts (#151 item
+    // 10) and names the player, so the chip does not print him twice.
+    expect(story.headline).toBe("Travis Kelce injury puts KC availability in focus");
+    expect(screen.queryByTestId("story-player")).not.toBeInTheDocument();
     expect(screen.getByTestId("story-where-when")).toHaveTextContent(`at BUF, ${expectedKickoff(KICKOFF_ISO)}`);
   });
 

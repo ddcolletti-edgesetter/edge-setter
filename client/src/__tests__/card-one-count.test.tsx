@@ -236,7 +236,9 @@ describe("the canonical PHI@ATL card prod printed", () => {
     const { container } = render(<SituationStoryCard story={story} />);
     const text = textOf(container);
     expect(text).toContain("Matchup focus");
-    expect(text).toContain("Single report / Validator agreement is partial");
+    // The engine's validator sentence no longer rides along (#151 item 4).
+    expect(text).toContain("Single report");
+    expect(text).not.toMatch(/Validator agreement/);
     expectEveryCountIsOne(text);
   });
 
@@ -262,14 +264,21 @@ describe("the canonical PHI@ATL card prod printed", () => {
     expect(container.textContent ?? "").not.toMatch(/within \d+h \d+m/);
 
     // A level that WAS reached after more than a day reads in whole days.
+    // Two distinct sources: one source prints no journey at all (#151 item 1).
     const strong = canonicalSituationToBoardSituation(canonical({
+      distinctRealSources: 2,
       confidenceHistoryPreview: [{ previousConfidence: 50, newConfidence: 82, delta: 32, reasons: [], timestamp: new Date(Date.parse(hoursAgo(70.5)) + (69 * 60 + 27) * 60_000).toISOString(), replayHash: "c" }],
     }));
     expect(strong.confidenceJourney).toBe("Strong support within 3d");
   });
 
-  it("ticker: one feed + the engine is not 'N reports tracking market'", () => {
-    expect(buildBoardTickerItems([canonical()]).join(" ")).not.toMatch(/reports tracking/);
-    expect(buildBoardTickerItems([canonical({ distinctRealSources: 2 })]).join(" ")).toContain("NBA: 2 reports tracking market");
+  it("ticker: one feed + the engine prints the card's one count, not 'N reports tracking market'", () => {
+    // The ticker reads the rendered cards (#151 item 6), so its count is the
+    // card's printed count by construction.
+    const card = (c: CanonicalSituation) => toSituationStoryCardData(toSituationRowData(canonicalSituationToBoardSituation(c)));
+    const one = buildBoardTickerItems([card(canonical())]).join(" ");
+    expect(one).not.toMatch(/reports tracking/);
+    expect(one).toMatch(/Single report$/);
+    expect(buildBoardTickerItems([card(canonical({ distinctRealSources: 2 }))]).join(" ")).toMatch(/^NBA: .+ · 2 reports$/);
   });
 });

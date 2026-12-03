@@ -301,7 +301,9 @@ describe("5. no week-long 'before pickup' or 'within' durations, and no untitled
     expect(computeDetectionLeadDisplay(withPickupAfter(30))).toEqual({ lead: "30h", kind: "pickup" });
   });
 
+  // Two distinct sources: a one-source story prints no journey at all (#151).
   const journey = (hours: number) => canonicalSituationToBoardSituation(canonical({
+    distinctRealSources: 2,
     firstSeenAt: hoursAgo(hours + 1),
     confidenceHistoryPreview: [{ previousConfidence: 60, newConfidence: 82, delta: 22, reasons: [], timestamp: hoursAgo(1), replayHash: "c" }],
   })).confidenceJourney;

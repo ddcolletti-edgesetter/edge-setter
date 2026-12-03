@@ -1,6 +1,7 @@
 import { BrainCircuit, GitBranch, History, ShieldCheck } from "lucide-react";
 
-import { publicConfidenceLabel, publicStoryText } from "@/lib/storyLanguage";
+import { reportCountText } from "@/lib/reportCount";
+import { publicConfidenceLabel } from "@/lib/storyLanguage";
 import { cn } from "@/lib/utils";
 
 export type CalibrationTone = "default" | "strong" | "watch";
@@ -136,17 +137,16 @@ function calibrationTone(input: AgentCalibrationInput): CalibrationTone {
   return "default";
 }
 
+/**
+ * The badge's one line: the report count, a fact the card already holds.
+ *
+ * It used to read "Sources checked / Source support attached / Timing
+ * tracked" on every card — three claims of work, none recorded anywhere, and
+ * "attached" was true of any card with a count. The homepage variant read
+ * "ES Agents monitoring", the same claim about agents.
+ */
 function calibrationDetail(input: AgentCalibrationInput) {
-  if (input.storyType === "public-homepage") {
-    return "ES Agents monitoring — developing.";
-  }
-
-  const pieces = [
-    "Sources checked",
-    input.sourceCount ? "Source support attached" : "Source support pending",
-    input.timingLabel ? "Timing tracked" : "Timing pending",
-  ];
-  return publicStoryText(pieces.join(" / "));
+  return reportCountText(input.sourceCount);
 }
 
 function patternLabel(input: AgentCalibrationInput) {

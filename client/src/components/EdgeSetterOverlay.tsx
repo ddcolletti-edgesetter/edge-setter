@@ -1,7 +1,7 @@
 import { Clock3, History, ShieldCheck } from "lucide-react";
 
 import { AgentCalibrationBadge } from "@/components/AgentCalibration";
-import { UNBACKED_VERIFIED_LABEL, verifiedWordIsBacked } from "@/lib/reportCount";
+import { evidenceVerificationLabel } from "@/lib/reportCount";
 import { ConfidenceMovement, EscalationBadge, SourceChainMini } from "@/components/intelligence/SituationCard";
 import type { EscalationState, IntelligenceSituation, TimingWindow } from "@/lib/intelligenceSituationsApi";
 import type { VerificationStateResult } from "@shared/verification-state";
@@ -58,12 +58,10 @@ export function EdgeSetterOverlay({ data, situation, compact, copyVariant = "leg
   const delta = data.confidence?.delta;
   const publicCopy = copyVariant === "editorial";
   const showVerificationWord = verificationStateEnabled && data.verification != null;
-  // "Verified" needs 2+ distinct sources or the official state.
-  const verifiedBacked = verifiedWordIsBacked(data.sourceSummary?.count, data.escalationState === "Official");
   const confidenceLabel = showVerificationWord
-    ? (data.verification!.state === "Verified" && !verifiedBacked ? UNBACKED_VERIFIED_LABEL : data.verification!.state)
+    ? evidenceVerificationLabel(data.sourceSummary?.count, data.escalationState === "Official")
     : typeof confidence === "number"
-    ? publicConfidenceLabel(confidence)
+    ? publicConfidenceLabel(confidence, { sourceCount: data.sourceSummary?.count })
     : "Awaiting verification";
   const deltaLabel = typeof delta === "number" && delta !== 0 ? `${delta > 0 ? "+" : ""}${Math.round(delta)}` : "Hold";
   const sourceCount = data.sourceSummary?.count ?? 0;

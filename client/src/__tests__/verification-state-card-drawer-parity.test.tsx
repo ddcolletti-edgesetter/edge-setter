@@ -11,15 +11,12 @@ import { toBoardSignalSituation, type BoardSignalInput } from "@/lib/boardSituat
  * (FeaturedSituation) showed "Escalating" while the DRAWER (SignalDetailDrawer)
  * showed "Verified" for the SAME underlying signal.
  *
- * The raw evidence-grounded word ("Verified" / "Escalating" / "Developing") is
- * now gated behind VITE_VERIFICATION_STATE_HOMEPAGE on BOTH surfaces, so this
- * guard renders both from the SAME fixture in BOTH flag states:
- *   - flag ON  => both surfaces show the SAME engine word (exact parity).
- *   - flag OFF => neither surface renders the bare engine word (both gated), so
- *     the old "card says X, drawer says Y" disagreement cannot recur.
+ * Both surfaces now derive the state from evidence only (#151 item 3): distinct
+ * sources and the official flag. Two sources read "Verified", one reads
+ * "Reported", whatever the verdict, and no engine word ("Escalating" /
+ * "Developing") prints in either flag state. Where the drawer prints the word
+ * at all, it matches the card.
  */
-
-const ENGINE_WORDS = ["Verified", "Escalating", "Developing"];
 
 // The exact story from the live-site audit.
 const MATT_BRASH: SignalDetailLike = {
@@ -63,11 +60,11 @@ function cardVerificationState(signal: SignalDetailLike): string {
   return value;
 }
 
-function drawerVerificationState(signal: SignalDetailLike): string {
+function drawerVerificationState(signal: SignalDetailLike): string | undefined {
   const { unmount } = render(
     <SignalDetailDrawer open signal={signal} sport="MLB" onClose={() => undefined} />,
   );
-  const value = screen.getByTestId("verification-state-word").textContent ?? "";
+  const value = screen.queryByTestId("verification-state-word")?.textContent ?? undefined;
   unmount();
   return value;
 }
@@ -79,45 +76,23 @@ describe("verification state parity between story card and drawer", () => {
     vi.unstubAllEnvs();
   });
 
-  describe("flag ON — both surfaces render the same engine word", () => {
-    it("card and drawer agree for the Matt Brash IL-60 story (Verified, not Escalating)", () => {
-      vi.stubEnv("VITE_VERIFICATION_STATE_HOMEPAGE", "true");
-      const card = cardVerificationState(MATT_BRASH);
-      const drawer = drawerVerificationState(MATT_BRASH);
-
-      expect(card).toBe("Verified");
-      expect(drawer).toBe("Verified");
-      expect(card).toBe(drawer);
-    });
-
-    it.each([
-      ["Verified", MATT_BRASH],
-      ["Escalating", ESCALATING],
-      ["Developing", DEVELOPING],
-    ] as const)("card and drawer render the same %s state", (expected, signal) => {
-      vi.stubEnv("VITE_VERIFICATION_STATE_HOMEPAGE", "true");
+  it.each([
+    ["Verified", MATT_BRASH],
+    ["Verified", ESCALATING],
+    ["Reported", DEVELOPING],
+  ] as const)("both flag states: %s off the source count, card and drawer agree", (expected, signal) => {
+    for (const flag of ["true", ""]) {
+      vi.stubEnv("VITE_VERIFICATION_STATE_HOMEPAGE", flag);
       const card = cardVerificationState(signal);
       const drawer = drawerVerificationState(signal);
-
       expect(card).toBe(expected);
-      expect(drawer).toBe(expected);
-      expect(card).toBe(drawer);
-    });
-  });
-
-  describe("flag OFF — neither surface leaks the bare engine word", () => {
-    it.each([
-      ["Verified", MATT_BRASH],
-      ["Escalating", ESCALATING],
-      ["Developing", DEVELOPING],
-    ] as const)("%s story: card and drawer both suppress the bare word", (_expected, signal) => {
-      vi.stubEnv("VITE_VERIFICATION_STATE_HOMEPAGE", "");
-      const card = cardVerificationState(signal);
-      const drawer = drawerVerificationState(signal);
-
-      // Both surfaces fall back to public status copy — never the bare engine word.
-      expect(ENGINE_WORDS).not.toContain(card);
-      expect(ENGINE_WORDS).not.toContain(drawer);
-    });
+      // Flag on, the drawer prints the same word. Flag off it keeps its own
+      // plain copy ("Needs more confirmation" ...), which may not claim more
+      // than the card does.
+      if (flag) expect(drawer).toBe(card);
+      else if (card === "Reported") expect(drawer ?? "").not.toMatch(/Verified|Confirmed|Corroborated|Official/i);
+      expect(["Escalating", "Developing"]).not.toContain(card);
+      expect(["Escalating", "Developing"]).not.toContain(drawer);
+    }
   });
 });

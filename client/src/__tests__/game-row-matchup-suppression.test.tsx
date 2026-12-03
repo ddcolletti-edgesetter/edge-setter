@@ -339,7 +339,11 @@ describe("CFB board", () => {
     // "GAM-BEA line movement follows late availability context", which asserted
     // a cause the row cannot support and is gone. Suppressing the fixture's
     // card must still leave the story's card standing.
-    const storyCards = cardText().filter((t) => /GAM-BEA/.test(t));
+    // It is the board's only story, so it is the lead; the lead is not
+    // printed a second time in its lane (#151), so look in both.
+    const lead = Array.from(document.querySelectorAll(".board-featured-situation, .board-featured-situation-story"))
+      .map((el) => (el.textContent ?? "").replace(/\s+/g, " "));
+    const storyCards = [...lead, ...cardText()].filter((t) => /GAM-BEA|GAM\s*VS\s*BEA/.test(t));
     expect(storyCards.length).toBeGreaterThan(0);
     expect(storyCards.join(" ")).not.toMatch(/follows late availability context/i);
   });

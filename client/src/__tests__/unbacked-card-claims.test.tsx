@@ -32,6 +32,7 @@ import { buildBoardTickerItems } from "@/components/LiveTicker";
 import { publicConfidenceLabel } from "@/lib/storyLanguage";
 import { evidenceStageLabel } from "@/lib/reportCount";
 import type { CanonicalSituation } from "@/lib/situationsApi";
+import { canonicalSituationToBoardSituation } from "@/lib/situationAdapters";
 import { fetchLiveGamesForSituations } from "@/lib/intelligenceSituationsApi";
 import LiveIntelligenceHome from "@/pages/LiveIntelligenceHome";
 import StoryDetail from "@/pages/StoryDetail";
@@ -210,16 +211,20 @@ describe("2. 'Verified' only with 2+ distinct sources or an official source", ()
     }
   });
 
-  it("ticker: 'ES Agents verified' needs 2+ distinct sources or the official state", () => {
+  it("ticker: no 'ES Agents verified' line at all; it prints the card's headline and count", () => {
+    // The ticker used to print "ES Agents verified <player>" off the canonical
+    // lifecycle. It now reads the rendered cards (#151 item 6): a headline and
+    // the card's one count, never a verification claim.
     const base = {
       id: "c1", title: "t", summary: "s", sport: "football", league: "NFL", teams: ["CHI"], players: ["Colston Loveland"],
       situationType: "injury", lifecycleState: "confirmed", detectionLeadMinutes: 90,
       confidenceFactors: { scores: {}, whyConfidenceIncreased: [], whyConfidenceDecreased: [], evidenceThatMattersMost: [], whatRemainsUncertain: [] },
       latestEvidence: [], confidenceHistoryPreview: [], stateHistoryPreview: [], sourceCount: 2, evidenceCount: 8,
     } as unknown as CanonicalSituation;
-    expect(buildBoardTickerItems([{ ...base, distinctRealSources: 1 }]).join(" ")).not.toMatch(/verified/i);
-    expect(buildBoardTickerItems([{ ...base, distinctRealSources: 2 }]).join(" ")).toMatch(/ES Agents verified Colston Loveland/);
-    expect(buildBoardTickerItems([{ ...base, distinctRealSources: 1, lifecycleState: "official" }]).join(" ")).toMatch(/verified/);
+    const card = (c: CanonicalSituation) => toSituationStoryCardData(toSituationRowData(canonicalSituationToBoardSituation(c)));
+    for (const over of [{ distinctRealSources: 1 }, { distinctRealSources: 2 }, { distinctRealSources: 1, lifecycleState: "official" }]) {
+      expect(buildBoardTickerItems([card({ ...base, ...over } as CanonicalSituation)]).join(" ")).not.toMatch(/verified/i);
+    }
   });
 
   it("story page: a confirmed one-source story reads Reported and prints one report, not engine sourceCount", () => {
