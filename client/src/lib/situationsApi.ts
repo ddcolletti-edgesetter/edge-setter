@@ -4,6 +4,8 @@ import { apiRequest } from "./queryClient";
 import type { Sport } from "./leagueModifiers";
 
 const REFRESH_MS = 60_000;
+/** First retry after a failed first load; doubles up to REFRESH_MS. */
+export const CANONICAL_RETRY_BASE_MS = 5_000;
 
 export type CanonicalSituationLifecycleState =
   | "watching"
@@ -161,23 +163,45 @@ export function useCanonicalSituations(options: FetchCanonicalSituationsOptions 
     optionsRef.current = options;
   });
 
+  const retryRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const retryAttempt = useRef(0);
+  const hasLoaded = useRef(false);
+  const refreshRef = useRef<() => Promise<void>>(async () => {});
+
   const refresh = useCallback(async () => {
     if (abortRef.current) abortRef.current.abort();
+    if (retryRef.current) { clearTimeout(retryRef.current); retryRef.current = null; }
     abortRef.current = new AbortController();
+    let failed = false;
     try {
       const next = await fetchCanonicalSituations(optionsRef.current);
       setSituations(next);
       setIsLive(next.length > 0);
       setError(null);
+      hasLoaded.current = true;
     } catch (err: unknown) {
       if (err instanceof Error && err.name === "AbortError") return;
-      setSituations([]);
+      failed = true;
+      // Keep the last good answer: one failed refresh (a deploy restart, a
+      // slow cold cache) must not wipe a board that already loaded.
+      if (!hasLoaded.current) setSituations([]);
       setIsLive(false);
       setError("Canonical situations unavailable; using existing signal feed.");
     } finally {
       setLoading(false);
     }
+    // Never loaded: retry with backoff, whether or not the board polls (the
+    // NFL/NBA/MLB boards pass poll: false, so a failed first load used to
+    // stay empty until a manual Refresh).
+    if (failed && !hasLoaded.current) {
+      const delay = Math.min(CANONICAL_RETRY_BASE_MS * 2 ** retryAttempt.current, REFRESH_MS);
+      retryAttempt.current += 1;
+      retryRef.current = setTimeout(() => { void refreshRef.current(); }, delay);
+    } else if (!failed) {
+      retryAttempt.current = 0;
+    }
   }, []);
+  refreshRef.current = refresh;
 
   useEffect(() => {
     refresh();
@@ -186,6 +210,7 @@ export function useCanonicalSituations(options: FetchCanonicalSituationsOptions 
     }
     return () => {
       if (timerRef.current) clearInterval(timerRef.current);
+      if (retryRef.current) clearTimeout(retryRef.current);
       if (abortRef.current) abortRef.current.abort();
     };
   }, [refresh]);
