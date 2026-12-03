@@ -107,6 +107,14 @@ async function buildAll() {
     entryPoints: ["server/scripts/team-story-trigger-census.ts"],
     outfile: "dist/team-story-trigger-census.cjs",
   });
+
+  // CFB legacy-id backfill (dry run by default; --apply backs up first).
+  console.log("building cfb id backfill script...");
+  await esbuild({
+    ...serverBundle,
+    entryPoints: ["script/backfill-cfb-ids.ts"],
+    outfile: "dist/backfill-cfb-ids.cjs",
+  });
 }
 
 buildAll().catch((err) => {
