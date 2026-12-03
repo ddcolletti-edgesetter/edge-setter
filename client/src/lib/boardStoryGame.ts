@@ -32,6 +32,7 @@
  *    land on a Pacers game. CFB is left out: its feed reuses one code for
  *    several schools, so a lone code can name the wrong school's game.
  */
+import { splitSentences } from "./sentences";
 import { lastUpdatedIso, rankBoardSituations, situationMatchupPair, type BoardGameInput, type BoardSituation } from "./boardSituations";
 
 export type StoryGameRow = BoardGameInput & { id?: string | number; league?: string | null };
@@ -212,7 +213,7 @@ const IN_GAME_NOUN = /\b(?:game|contest|quarter|half)\b/i;
  * (a real status), "did not return to practice", "exited practice early".
  */
 export function isInGameInjuryRecap(text?: string | null): boolean {
-  for (const sentence of String(text ?? "").split(/(?<=[.!?])\s+/)) {
+  for (const sentence of splitSentences(text)) {
     if (/\b(?:rest|remainder) of (?:[\w']+\s+){0,3}(?:game|contest)\b/i.test(sentence)) return true;
     if (/\bexited\b/i.test(sentence) && IN_GAME_NOUN.test(sentence)) return true;
     if (

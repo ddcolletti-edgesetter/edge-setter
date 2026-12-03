@@ -30,6 +30,7 @@ function homepageVerifiedIsBacked(situation: IntelligenceSituation): boolean {
 import { sourceIdentityKey } from "@/lib/sourceIdentity";
 import { AlertTriangle, RefreshCw, ShieldCheck, Zap } from "lucide-react";
 import { Link, useLocation } from "wouter";
+import { firstSentence } from "@/lib/sentences";
 
 const REFRESH_MS = 60_000;
 const BACKOFF_BASE_MS = 5_000;
@@ -2213,8 +2214,8 @@ function leagueWatchLabel(count: number) {
 
 function compactIntelPhrase(value?: string) {
   if (!value) return undefined;
-  const firstSentence = value.split(/[.!?]/)[0]?.trim();
-  const phrase = (firstSentence || value.trim()).replace(/\((\d+(\.\d+)?)\/100\)/g, "").replace(/\s{2,}/g, " ").trim();
+  const first = firstSentence(value).replace(/[.!?]+$/, "").trim();
+  const phrase = (first || value.trim()).replace(/\((\d+(\.\d+)?)\/100\)/g, "").replace(/\s{2,}/g, " ").trim();
   if (phrase.length <= 72) return phrase;
   return `${phrase.slice(0, 69).trim()}...`;
 }

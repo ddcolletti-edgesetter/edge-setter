@@ -407,6 +407,7 @@ function uniqueTags(values: ReadonlyArray<string | null | undefined>): string[] 
 export { badgeableInjuryDesignation, normalizeInjuryDesignation } from "@/lib/injuryDesignation";
 import { badgeableInjuryDesignation, normalizeInjuryDesignation } from "@/lib/injuryDesignation";
 import { isInGameInjuryRecap } from "@/lib/boardStoryGame";
+import { splitSentences } from "@/lib/sentences";
 
 const normalizeTeamToken = (value?: string | null): string => {
   const raw = String(value ?? "").trim();
@@ -1109,8 +1110,10 @@ const TEMPLATE_SENTENCES: readonly RegExp[] = [
 
 /** The value with every template sentence removed, or undefined if nothing is left. */
 export function withoutTemplateSentences(value?: string | null): string | undefined {
-  const kept = String(value ?? "")
-    .split(/(?<=[.!?])\s+/)
+  // splitSentences, not split(/(?<=[.!?])\s+/): that cut "T.J. Bass is a
+  // confirmed scratch — …" after "T.J.", dropped the rest as a template
+  // sentence and printed "T.J." as the card's "Why it matters".
+  const kept = splitSentences(value)
     .filter((sentence) => sentence.trim() && !TEMPLATE_SENTENCES.some((pattern) => pattern.test(sentence)));
   const text = kept.join(" ").trim();
   return text || undefined;
