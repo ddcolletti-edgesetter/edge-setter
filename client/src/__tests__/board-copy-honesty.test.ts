@@ -262,35 +262,45 @@ describe("verifiedClaimIsBacked", () => {
   });
 });
 
+/**
+ * Item 4 (2026-12-03): the Timing stage is a timing. It used to print the
+ * evidence stage ("single report", "2 reports"), which publicTimingLabel
+ * title-cased into the Timing tile; now it is "Updated <age>" from when the
+ * story last changed, or absent. Either way it never claims verification.
+ */
+function expectRealTiming(value: string | undefined) {
+  if (value !== undefined) expect(value).toMatch(/^Updated (just now|\d+[mhd] ago)$/);
+  expect(value ?? "").not.toMatch(/verified|report|out\b/i);
+}
+
 describe("the timing stage stops claiming verification it does not have", () => {
-  it("says single report, not that Edge Setter verified it, and does not restate the badge", () => {
+  it("prints a real timing, not that Edge Setter verified it, and does not restate the badge", () => {
     const { row, story } = rowFor(SINGLE_SOURCE_OUT);
     expect(row.lifecycleLabel).toBe("Verified"); // the stage itself is untouched
     // Was "Reported out": the OUT badge restated as a timing word, and the
     // whole Watch next tile on every single-wire OUT card.
-    expect(row.timingStageLabel).toBe("single report");
+    expectRealTiming(row.timingStageLabel);
     expect(story.watchNext).toBeUndefined();
     expect(JSON.stringify(story)).not.toMatch(/Reported out/i);
     expect(story.timing).not.toMatch(/ES Agents verified/i);
     expect(story.relatedItems ?? []).not.toContain("ES Agents verified");
   });
 
-  it("prints the report count, not a verification, once a second source agrees", () => {
+  it("prints a real timing, not a verification, once a second source agrees", () => {
     const { row, story } = rowFor(TWO_SOURCE_OUT);
-    expect(row.timingStageLabel).toBe("2 reports");
+    expectRealTiming(row.timingStageLabel);
     expect(story.timing).not.toMatch(/verified/i);
     expect(JSON.stringify(story.relatedItems ?? [])).not.toMatch(/verified/i);
   });
 
-  it("prints 'single report' on a lone official source", () => {
+  it("prints a real timing, not a verification, on a lone official source", () => {
     const { row } = rowFor(OFFICIAL_SOURCE_OUT);
-    expect(row.timingStageLabel).toBe("single report");
+    expectRealTiming(row.timingStageLabel);
   });
 
   it("stays neutral when the one source attached no showable designation", () => {
     const { row } = rowFor({ ...SINGLE_SOURCE_OUT, injuryDesignation: null, headline: "NYJ roster update" });
-    expect(row.timingStageLabel).toBe("single report");
-    expect(row.timingStageLabel).not.toMatch(/verified|out\b/i);
+    expectRealTiming(row.timingStageLabel);
   });
 
   it("does not promote a designation the card itself withholds", () => {

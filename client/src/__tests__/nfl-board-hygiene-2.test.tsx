@@ -138,23 +138,27 @@ describe("1. no score number in a headline", () => {
 /* ── 2. verification wording ─────────────────────────────────────────────── */
 
 describe("2. no 'Verified' / 'ES Agents verified' on the card", () => {
-  it("prints the report count on the prod CAR @ TB row instead", () => {
+  it("prints no verification on the prod CAR @ TB row", () => {
     const gameRow = board([CAR_TB], [dennis(), ...teammates]).find((s) => s.kind === "game")!;
     const story = storyOf(gameRow);
     // Four rows, each one report with no source names: one source as far as
-    // anyone can tell, not four (see distinctSignalSources).
-    expect(story.row.timingStageLabel).toBe("single report");
-    expect(story.timing).not.toMatch(/verified/i);
+    // anyone can tell, not four (see distinctSignalSources). Item 4
+    // (2026-12-03): the timing stage is an age or absent (a game row has no
+    // last-changed time), never an evidence stage like "single report".
+    expect(story.row.timingStageLabel ?? "").not.toMatch(/report|verified/i);
+    expect(story.timing ?? "").not.toMatch(/verified/i);
     const text = cardText(gameRow);
     expect(text).not.toMatch(/verified/i);
     expect(text).not.toContain("4 reports");
   });
 
-  it("prints '2 reports' on two reports with no independence flag", () => {
+  it("prints no verification on two reports with no independence flag", () => {
     const two = board([], [dennis({ source_count: 2 })]).find((s) => s.kind === "signal")!;
     const story = storyOf(two);
-    expect(story.row.timingStageLabel).toBe("2 reports");
-    expect(story.timing).toBe("2 Reports");
+    // Item 4: an age ("Updated 2d ago") or nothing, not "2 Reports".
+    for (const value of [story.row.timingStageLabel, story.timing]) {
+      if (value !== undefined) expect(value).toMatch(/^Updated /);
+    }
     expect(JSON.stringify(story)).not.toMatch(/ES Agents verified/);
     expect(cardText(two)).not.toMatch(/verified/i);
   });
