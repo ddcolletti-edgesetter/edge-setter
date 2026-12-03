@@ -121,9 +121,9 @@ describe("handleInjuryUpdate stores no default designation", () => {
     expect(signal?.headline).toMatch(/— Questionable$/);
   });
 
-  it("writes 'confirmed scratch' only for a structured OUT from a league data feed", async () => {
+  it("writes 'confirmed scratch' only for an OUT from the league's own record (MLB StatsAPI)", async () => {
     const espn = await processor.processOne(raw("api", "espn", { designation: "OUT", status: "Out" }, "Feed Out"));
-    expect(espn?.why_it_matters).toBe("Feed Out is a confirmed scratch — direct market impact expected.");
+    expect(espn?.why_it_matters).toBe("ESPN NFL lists Feed Out OUT. One source so far.");
 
     const manual = await processor.processOne(raw("manual", "operator", { status: "OUT" }, "Manual Out"));
     expect(manual?.injury_designation).toBe("OUT");

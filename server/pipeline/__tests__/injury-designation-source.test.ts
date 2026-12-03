@@ -6,6 +6,8 @@ import path from "path";
 import {
   isOfficialInjuryDesignationSource,
   formatInjuryDesignationSource,
+  designationSourceBacksVerified,
+  designationFeedLabel,
 } from "../../../shared/injury-designation-source";
 
 /**
@@ -14,8 +16,10 @@ import {
  *   - live_signals.injury_designation_source records where the designation came
  *     from ("<source_type>:<source_id>:<league>:payload.<field>").
  *   - "confirmed" / "Consensus" / 88 and "confirmed scratch" need an OUT from
- *     an official structured feed: ESPN NFL, ESPN NBA, balldontlie, MLB
- *     StatsAPI. Not ESPN CFB, not manual, not text.
+ *     the league's own record: MLB StatsAPI (designationSourceBacksVerified,
+ *     2026-12-03). ESPN NFL, ESPN NBA and balldontlie relay team reports: their
+ *     OUT is a single-source report (likely / Developing / 65), whatever
+ *     confidence and confirmation the payload sends.
  *   - DNP is not OUT.
  *   - A merged event without a designation keeps the existing one and its source.
  *   - ESPN NBA and balldontlie store "Day-to-day", not "Questionable".
@@ -106,6 +110,26 @@ describe("isOfficialInjuryDesignationSource", () => {
   });
 });
 
+describe("designationSourceBacksVerified / designationFeedLabel", () => {
+  const src = (sourceType: string, sourceId: string, league: string) =>
+    formatInjuryDesignationSource({ sourceType, sourceId, league, field: "designation" });
+
+  it("only MLB StatsAPI backs Verified; ESPN and balldontlie do not", () => {
+    expect(designationSourceBacksVerified(src("api", "mlb_statsapi", "MLB"))).toBe(true);
+    expect(designationSourceBacksVerified(src("api", "espn", "NFL"))).toBe(false);
+    expect(designationSourceBacksVerified(src("api", "espn", "NBA"))).toBe(false);
+    expect(designationSourceBacksVerified(src("api", "balldontlie", "NBA"))).toBe(false);
+    expect(designationSourceBacksVerified(src("manual", "mlb_statsapi", "MLB"))).toBe(false);
+    expect(designationSourceBacksVerified(null)).toBe(false);
+  });
+
+  it("names the feed for attribution", () => {
+    expect(designationFeedLabel(src("api", "espn", "NFL"))).toBe("ESPN NFL");
+    expect(designationFeedLabel(src("api", "balldontlie", "NBA"))).toBe("balldontlie");
+    expect(designationFeedLabel(src("api", "espn", "CFB"))).toBeNull();
+  });
+});
+
 describe("the processor writes injury_designation_source", () => {
   it("records source type, id, league and the payload field, and reads it back", async () => {
     const espn = await processor.processOne(raw("api", "espn", { designation: "Questionable", status: "Questionable" }));
@@ -126,19 +150,44 @@ describe("the processor writes injury_designation_source", () => {
 describe("handleInjuryUpdate: confirmed only for an official structured OUT", () => {
   const fields = (r: RawEvent) => processor.routeEventToFields(r);
 
-  it("ESPN NFL / ESPN NBA / balldontlie / MLB StatsAPI OUT is confirmed, Consensus, 88", () => {
-    for (const r of [
-      raw("api", "espn", { designation: "OUT" }),
-      raw("api", "espn", { designation: "OUT" }, { league: "NBA", team: "LAL" }),
-      raw("api", "balldontlie", { designation: "OUT" }, { league: "NBA", team: "LAL" }),
-      raw("api", "mlb_statsapi", { designation: "IL-60" }, { league: "MLB", team: "NYY" }),
-    ]) {
+  it("an MLB StatsAPI IL-60 is confirmed, Consensus, 88", () => {
+    const f = fields(raw("api", "mlb_statsapi", { designation: "IL-60" }, { league: "MLB", team: "NYY" }));
+    expect(f.verdict).toBe("confirmed");
+    expect(f.confirmation_strength).toBe("Consensus");
+    expect(f.confidence).toBe(88);
+    expect(f.why_it_matters).toMatch(/confirmed scratch/);
+  });
+
+  it("an ESPN NFL / ESPN NBA / balldontlie OUT is a single-source report, not confirmed", () => {
+    // Payloads exactly as the adapters send them (espn-nfl.ts, espn-nba.ts,
+    // balldontlie.ts): high confidence and "Corroborated" on one source.
+    for (const [r, label] of [
+      [raw("api", "espn", { designation: "OUT", status: "Out", confidence: 84, confirmation: "Corroborated", source_count: 1 }), "ESPN NFL"],
+      [raw("api", "espn", { designation: "OUT", status: "Out", confidence: 88, confirmation: "Corroborated", source_count: 1 }, { league: "NBA", team: "LAL" }), "ESPN NBA"],
+      [raw("api", "balldontlie", { designation: "OUT", confidence: 85, confirmation: "Corroborated", source_count: 1 }, { league: "NBA", team: "LAL" }), "balldontlie"],
+      [raw("api", "espn", { designation: "OUT" }), "ESPN NFL"],
+    ] as const) {
       const f = fields(r);
-      expect(f.verdict, r.source_id).toBe("confirmed");
-      expect(f.confirmation_strength).toBe("Consensus");
-      expect(f.confidence).toBe(88);
-      expect(f.why_it_matters).toMatch(/confirmed scratch/);
+      expect(f.verdict, label).toBe("likely");
+      expect(f.verdict).not.toBe("confirmed");
+      expect(f.confirmation_strength).toBe("Developing");
+      expect(f.confidence).toBe(processor.RELAYED_OUT_CONFIDENCE);
+      expect(f.confidence).toBeLessThan(84);
+      expect(f.why_it_matters).toBe(`${label} lists ${r.player} OUT. One source so far.`);
+      // The OUT itself, and where it came from, are kept.
+      expect(f.injury_designation).toBe("OUT");
+      expect(isOfficialInjuryDesignationSource(f.injury_designation_source)).toBe(true);
+      expect(f.action_note).toMatch(/^Adjust roster exposure/);
     }
+  });
+
+  it("stores the relayed OUT that way end to end, not just in the handler", async () => {
+    const s = await processor.processOne(raw("api", "espn", { designation: "OUT", status: "Out", confidence: 84, confirmation: "Corroborated", source_count: 1, sources: [{ name: "ESPN NFL", type: "sports_api" }] }));
+    const stored = store.getLiveSignal(s!.id)!;
+    expect(stored.verdict).toBe("likely");
+    expect(stored.confirmation_strength).toBe("Developing");
+    expect(stored.confidence).toBeLessThan(84);
+    expect(stored.source_count).toBe(1);
   });
 
   it("ESPN CFB, manual and status-less OUTs are likely / Developing / 65", () => {
@@ -156,11 +205,12 @@ describe("handleInjuryUpdate: confirmed only for an official structured OUT", ()
     }
   });
 
-  it("a payload's own confidence / confirmation still wins over the defaults", () => {
-    const f = fields(raw("api", "espn", { designation: "OUT", confidence: 84, confirmation: "Corroborated" }));
-    expect(f.confidence).toBe(84);
-    expect(f.confirmation_strength).toBe("Corroborated");
-    expect(f.verdict).toBe("confirmed");
+  it("a payload's own confidence / confirmation still wins over the defaults off the relayed-OUT path", () => {
+    const official = fields(raw("api", "mlb_statsapi", { designation: "IL-60", confidence: 92, confirmation: "Consensus" }, { league: "MLB", team: "NYY" }));
+    expect(official.confidence).toBe(92);
+    expect(official.verdict).toBe("confirmed");
+    const questionable = fields(raw("api", "espn", { designation: "Questionable", confidence: 62, confirmation: "Developing" }));
+    expect(questionable.confidence).toBe(62);
   });
 
   it("DNP is a practice code, not OUT", () => {
