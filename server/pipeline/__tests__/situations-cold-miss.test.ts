@@ -90,7 +90,7 @@ async function drainBuilds() {
   while (cache.situationsCacheStats().queuedBuilds > 0 && Date.now() < giveUpAt) {
     await new Promise((r) => setTimeout(r, 20));
   }
-  await new Promise((r) => setTimeout(r, 50)); // the snapshot write after it
+  await cache.situationsSnapshotWritesIdle(); // the fire-and-forget snapshot writes after them
 }
 
 async function until(check: () => boolean) {

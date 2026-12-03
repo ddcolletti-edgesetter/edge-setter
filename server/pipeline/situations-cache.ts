@@ -280,12 +280,19 @@ function snapshotFile(dir: string, key: string): string {
  */
 let snapshotWritesOpen = false;
 
+/** Snapshot writes and sweeps in flight; no caller awaits one (see situationsSnapshotWritesIdle). */
+const snapshotWrites = new Set<Promise<void>>();
+
 /** Open snapshot writes. Called by the warm-up scheduler; exported for tests. */
 export function openSituationsSnapshotWrites(): void {
   if (snapshotWritesOpen) return;
   snapshotWritesOpen = true;
   const dir = resolveSituationsSnapshotDir();
-  if (dir) void sweepSnapshotDir(dir);
+  if (dir) {
+    const sweep = sweepSnapshotDir(dir);
+    snapshotWrites.add(sweep);
+    void sweep.finally(() => snapshotWrites.delete(sweep));
+  }
 }
 
 /**
@@ -344,7 +351,7 @@ function writeSnapshot(key: string, entry: CacheEntry): void {
   const file = snapshotFile(dir, key);
   const tmp = `${file}.${process.pid}.tmp`;
   const body = JSON.stringify({ v: SNAPSHOT_VERSION, key, builtAt: entry.builtAt, payload: entry.payload });
-  void (async () => {
+  const write = (async () => {
     try {
       await fs.promises.mkdir(dir, { recursive: true });
       await fs.promises.writeFile(tmp, body);
@@ -355,6 +362,18 @@ function writeSnapshot(key: string, entry: CacheEntry): void {
       await fs.promises.unlink(tmp).catch(() => undefined);
     }
   })();
+  snapshotWrites.add(write);
+  void write.finally(() => snapshotWrites.delete(write));
+}
+
+
+/**
+ * Settles once every snapshot write started so far has finished. For tests and
+ * shutdown: a write is fire-and-forget, so without this a caller that clears
+ * the directory can race a write still between writeFile and rename.
+ */
+export async function situationsSnapshotWritesIdle(): Promise<void> {
+  while (snapshotWrites.size) await Promise.all([...snapshotWrites]);
 }
 
 /**
