@@ -16,12 +16,14 @@ export async function apiRequest(
   url: string,
   data?: unknown | undefined,
   headers?: Record<string, string>,
+  options: { signal?: AbortSignal } = {},
 ): Promise<Response> {
   const res = await fetchWithTimeout(`${API_BASE}${url}`, {
     method,
     credentials: "include",
     headers: { ...(data ? { "Content-Type": "application/json" } : {}), ...headers },
     body: data ? JSON.stringify(data) : undefined,
+    signal: options.signal,
   }, 12000);
 
   await throwIfResNotOk(res);

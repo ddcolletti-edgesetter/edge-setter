@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { apiRequest } from "./queryClient";
+import { firstLoadRetryDelay } from "./firstLoadRetry";
 import type { Sport } from "./leagueModifiers";
 
 const REFRESH_MS = 60_000;
-/** First retry after a failed first load; doubles up to REFRESH_MS. */
-export const CANONICAL_RETRY_BASE_MS = 5_000;
 
 export type CanonicalSituationLifecycleState =
   | "watching"
@@ -135,7 +134,10 @@ interface CanonicalSituationsResponse {
   situations: CanonicalSituation[];
 }
 
-export async function fetchCanonicalSituations(options: FetchCanonicalSituationsOptions = {}): Promise<CanonicalSituation[]> {
+export async function fetchCanonicalSituations(
+  options: FetchCanonicalSituationsOptions = {},
+  signal?: AbortSignal,
+): Promise<CanonicalSituation[]> {
   const params = new URLSearchParams();
   if (options.league) params.set("league", options.league);
   if (options.sport) params.set("sport", options.sport);
@@ -145,7 +147,7 @@ export async function fetchCanonicalSituations(options: FetchCanonicalSituations
   params.set("limit", String(options.limit ?? 100));
   params.set("orderBy", options.orderBy ?? "operational_visibility_score");
 
-  const res = await apiRequest("GET", `/api/v2/situations?${params.toString()}`);
+  const res = await apiRequest("GET", `/api/v2/situations?${params.toString()}`, undefined, undefined, { signal });
   const data = (await res.json()) as CanonicalSituationsResponse;
   return rankCanonicalSituations(data.situations ?? [], options.orderBy ?? "operational_visibility_score");
 }
@@ -165,52 +167,72 @@ export function useCanonicalSituations(options: FetchCanonicalSituationsOptions 
 
   const retryRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const retryAttempt = useRef(0);
-  const hasLoaded = useRef(false);
+  // True once an answer with situations in it has arrived.
+  const hasRows = useRef(false);
+  // See useLeagueSignals: a request resolving under an older generation
+  // belongs to an unmounted hook and must not set state or schedule a retry.
+  const generation = useRef(0);
   const refreshRef = useRef<() => Promise<void>>(async () => {});
 
   const refresh = useCallback(async () => {
     if (abortRef.current) abortRef.current.abort();
     if (retryRef.current) { clearTimeout(retryRef.current); retryRef.current = null; }
-    abortRef.current = new AbortController();
+    const gen = generation.current;
+    const controller = new AbortController();
+    abortRef.current = controller;
     let failed = false;
+    let empty = false;
     try {
-      const next = await fetchCanonicalSituations(optionsRef.current);
+      const next = await fetchCanonicalSituations(optionsRef.current, controller.signal);
+      if (gen !== generation.current || controller.signal.aborted) return;
       setSituations(next);
       setIsLive(next.length > 0);
       setError(null);
-      hasLoaded.current = true;
-    } catch (err: unknown) {
-      if (err instanceof Error && err.name === "AbortError") return;
+      if (next.length > 0) hasRows.current = true;
+      empty = next.length === 0;
+    } catch {
+      // Cancelled by unmount or by a newer refresh: nothing to report. Keyed
+      // on our own controller, not err.name: fetchWithTimeout's 12s timeout
+      // also throws an AbortError, and that one is a failure to retry.
+      if (gen !== generation.current || controller.signal.aborted) return;
       failed = true;
       // Keep the last good answer: one failed refresh (a deploy restart, a
       // slow cold cache) must not wipe a board that already loaded.
-      if (!hasLoaded.current) setSituations([]);
       setIsLive(false);
       setError("Canonical situations unavailable; using existing signal feed.");
     } finally {
-      setLoading(false);
+      if (gen === generation.current) setLoading(false);
     }
-    // Never loaded: retry with backoff, whether or not the board polls (the
-    // NFL/NBA/MLB boards pass poll: false, so a failed first load used to
-    // stay empty until a manual Refresh).
-    if (failed && !hasLoaded.current) {
-      const delay = Math.min(CANONICAL_RETRY_BASE_MS * 2 ** retryAttempt.current, REFRESH_MS);
-      retryAttempt.current += 1;
-      retryRef.current = setTimeout(() => { void refreshRef.current(); }, delay);
-    } else if (!failed) {
-      retryAttempt.current = 0;
+    // No situations yet: retry on the firstLoadRetry schedule. A failure
+    // retries on every board. An empty answer retries on boards that don't
+    // poll (NFL/NBA/MLB pass poll: false): /api/v2/situations answers a cold
+    // cache miss with 200 and an EMPTY payload once its 9s build wait runs out
+    // (situations-cache.ts, state "timeout"). Polling boards get their 60s poll.
+    const needsRetry = !hasRows.current && (failed || (empty && optionsRef.current.poll === false));
+    if (!needsRetry) {
+      if (hasRows.current) retryAttempt.current = 0;
+      return;
     }
+    const delay = firstLoadRetryDelay(retryAttempt.current);
+    if (delay === null) return;
+    retryAttempt.current += 1;
+    retryRef.current = setTimeout(() => {
+      retryRef.current = null;
+      if (gen === generation.current) void refreshRef.current();
+    }, delay);
   }, []);
   refreshRef.current = refresh;
 
   useEffect(() => {
+    generation.current += 1;
     refresh();
     if (options.poll !== false) {
       timerRef.current = setInterval(refresh, REFRESH_MS);
     }
     return () => {
+      generation.current += 1;
       if (timerRef.current) clearInterval(timerRef.current);
-      if (retryRef.current) clearTimeout(retryRef.current);
+      if (retryRef.current) { clearTimeout(retryRef.current); retryRef.current = null; }
       if (abortRef.current) abortRef.current.abort();
     };
   }, [refresh]);

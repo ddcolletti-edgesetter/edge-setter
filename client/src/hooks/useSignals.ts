@@ -19,10 +19,9 @@ import type { V2Signal } from "../data/v2MockData";
 import type { NFLSignal } from "../data/nflMockData";
 import type { CFBSignal } from "../data/cfbMockData";
 import type { SignalScore } from "../lib/signalScorer";
+import { firstLoadRetryDelay } from "../lib/firstLoadRetry";
 
 const REFRESH_MS = 60_000;
-/** First retry after a failed or empty first load; doubles up to REFRESH_MS. */
-export const RETRY_BASE_MS = 5_000;
 
 type SportAdapted<S extends "NBA" | "MLB"> = V2Signal & { _score: SignalScore; _live: true };
 
@@ -113,60 +112,68 @@ function useLeagueSignals<T>(
 
   const retryRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const retryAttempt = useRef(0);
+  // Bumped on every mount and unmount. A request that resolves under an older
+  // generation belongs to an unmounted (or StrictMode-remounted) hook: it sets
+  // no state and schedules no retry.
+  const generation = useRef(0);
 
   const load = useCallback(async () => {
     if (retryRef.current) { clearTimeout(retryRef.current); retryRef.current = null; }
+    const gen = generation.current;
     let shown = !isFirstLoad.current;
+    let live: LiveSignal[] | null = null;
     try {
-      const live = await fetchSignals(league);
-      if (live.length > 0) {
-        const adapted = dedupeLiveSignals(live).map(adapter);
-        if (isFirstLoad.current) {
-          // Nothing live is on screen yet: show immediately.
-          setSignals(adapted);
-          displayedIds.current = new Set(adapted.map((s: any) => String(s.id)));
-          isFirstLoad.current = false;
-          shown = true;
-        } else {
-          // Subsequent polls: queue truly new signals, never auto-replace
-          const fresh = adapted.filter((s: any) => !displayedIds.current.has(String(s.id)));
-          if (fresh.length > 0) {
-            setPending(prev => {
-              const pendingIds = new Set(prev.map((s: any) => String(s.id)));
-              const novel = fresh.filter((s: any) => !pendingIds.has(String(s.id)));
-              return novel.length ? [...novel, ...prev] : prev;
-            });
-          }
-        }
-        setIsLive(true);
-        setError(null);
+      live = await fetchSignals(league);
+    } catch {
+      live = null;
+    }
+    if (gen !== generation.current) return;
+    if (live && live.length > 0) {
+      const adapted = dedupeLiveSignals(live).map(adapter);
+      if (isFirstLoad.current) {
+        // Nothing live is on screen yet: show immediately.
+        setSignals(adapted);
+        displayedIds.current = new Set(adapted.map((s: any) => String(s.id)));
+        isFirstLoad.current = false;
+        shown = true;
       } else {
-        // An empty answer is not a first load. Keep isFirstLoad set so the
-        // next answer with signals in it is shown, not queued as "pending"
-        // (NFL and CFB never render pending: that left the board at
-        // "0 updates" for the rest of the visit, Refresh included).
-        if (isFirstLoad.current) setSignals(mockFallback);
-        setIsLive(false);
+        // Subsequent polls: queue truly new signals, never auto-replace
+        const fresh = adapted.filter((s: any) => !displayedIds.current.has(String(s.id)));
+        if (fresh.length > 0) {
+          setPending(prev => {
+            const pendingIds = new Set(prev.map((s: any) => String(s.id)));
+            const novel = fresh.filter((s: any) => !pendingIds.has(String(s.id)));
+            return novel.length ? [...novel, ...prev] : prev;
+          });
+        }
       }
-    } catch (e: any) {
-      setError("Live data unavailable — showing last known state");
-      // Same rule on a failed request: a failure during a deploy restart must
-      // not lock the board empty. See the empty branch above.
+      setIsLive(true);
+      setError(null);
+    } else {
+      // An empty or failed answer is not a first load. Keep isFirstLoad set so
+      // the next answer with signals in it is shown, not queued as "pending"
+      // (NFL and CFB never render pending: that left the board at "0 updates"
+      // for the rest of the visit, Refresh included).
+      if (!live) setError("Live data unavailable — showing last known state");
       if (isFirstLoad.current) setSignals(mockFallback);
       setIsLive(false);
-    } finally {
-      setLoading(false);
     }
-    // Until live signals are on screen, retry with backoff (5s, 10s, 20s,
-    // 40s, then every 60s), whether or not the board polls: NBA/MLB don't,
-    // so before this a failed first load waited for a manual Refresh.
-    if (!shown) {
-      const delay = Math.min(RETRY_BASE_MS * 2 ** retryAttempt.current, REFRESH_MS);
-      retryAttempt.current += 1;
-      retryRef.current = setTimeout(() => { void loadRef.current(); }, delay);
-    } else {
+    setLoading(false);
+    // Until live signals are on screen, retry on the firstLoadRetry schedule,
+    // whether or not the board polls: NBA/MLB don't, so a failed first load
+    // used to wait for a manual Refresh. Capped, because a league can be
+    // legitimately empty.
+    if (shown) {
       retryAttempt.current = 0;
+      return;
     }
+    const delay = firstLoadRetryDelay(retryAttempt.current);
+    if (delay === null) return;
+    retryAttempt.current += 1;
+    retryRef.current = setTimeout(() => {
+      retryRef.current = null;
+      if (gen === generation.current) void loadRef.current();
+    }, delay);
   }, [league]);
   const loadRef = useRef(load);
   loadRef.current = load;
@@ -183,11 +190,13 @@ function useLeagueSignals<T>(
   }, []);
 
   useEffect(() => {
+    generation.current += 1;
     load();
     if (shouldPoll) timerRef.current = setInterval(load, REFRESH_MS);
     return () => {
+      generation.current += 1;
       if (timerRef.current) clearInterval(timerRef.current);
-      if (retryRef.current) clearTimeout(retryRef.current);
+      if (retryRef.current) { clearTimeout(retryRef.current); retryRef.current = null; }
     };
   }, [load, shouldPoll]);
 

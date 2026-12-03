@@ -20,7 +20,7 @@ import MLBBoard from "@/pages/MLBBoard";
 import { SignalGateProvider } from "@/context/SignalGate";
 import { useAuth } from "@/context/AuthContext";
 import { fetchWithTimeout } from "@/lib/fetchWithTimeout";
-import { RETRY_BASE_MS } from "@/hooks/useSignals";
+import { FIRST_LOAD_RETRY_BASE_MS as RETRY_BASE_MS } from "@/lib/firstLoadRetry";
 import { INJURED_PLAYERS, prodCfbPayload, prodMlbPayload, prodNflPayload } from "./fixtures/prodBoardShape";
 
 vi.mock("@/context/AuthContext", () => ({ useAuth: vi.fn() }));
