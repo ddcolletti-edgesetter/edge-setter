@@ -33,6 +33,8 @@ import { ODDS_FEED_SOURCE_KEY, type RawEvent, type LiveSignal, type League, type
 import {
   formatInjuryDesignationSource,
   isOfficialInjuryDesignationSource,
+  designationSourceBacksVerified,
+  designationFeedLabel,
 } from "../../shared/injury-designation-source";
 
 /* ─── Helper ────────────────────────────────────────────── */
@@ -96,15 +98,12 @@ function designationSource(raw: RawEvent, field: string): string {
 }
 
 /**
- * True when the designation is a structured status field from one of the
- * league feeds in OFFICIAL_DESIGNATION_FEEDS — ESPN NFL, ESPN NBA, balldontlie
- * and MLB StatsAPI, all source_type "api". Not ESPN CFB, not text
- * classification, not the vision agent, and not the operator /ingest endpoint
- * ("manual"), which takes any payload a caller sends.
+ * Confidence stored for an OUT that one relaying feed reported (ESPN NFL,
+ * ESPN NBA, balldontlie). The same as the handler's default for any reported
+ * OUT. The adapters send 84 (ESPN NFL), 88 (ESPN NBA) and 85 (balldontlie)
+ * with confirmation "Corroborated", which is a claim one source cannot make.
  */
-function hasOfficialStructuredStatus(source: string | null): boolean {
-  return isOfficialInjuryDesignationSource(source);
-}
+export const RELAYED_OUT_CONFIDENCE = 65;
 
 function handleInjuryUpdate(raw: RawEvent): Partial<LiveSignal> {
   const p = raw.payload as any;
@@ -115,9 +114,15 @@ function handleInjuryUpdate(raw: RawEvent): Partial<LiveSignal> {
   const bodyPart: string = p.body_part ?? p.injury ?? "undisclosed";
   // DNP is a practice-participation code, not a game status.
   const isOut = designation === "OUT" || designation === "IL-60";
-  // "confirmed", "Consensus" and 88 are claims only an official injury report
-  // can make. An OUT from anywhere else is reported, not confirmed.
-  const officialOut = isOut && hasOfficialStructuredStatus(source);
+  // "confirmed", "Consensus" and 88 are claims only the league's own record
+  // can make (designationSourceBacksVerified: MLB StatsAPI). An OUT from
+  // anywhere else is reported, not confirmed.
+  const officialOut = isOut && designationSourceBacksVerified(source);
+  // A structured OUT from a feed that relays team reports (ESPN NFL/NBA,
+  // balldontlie) is one source's report. Its payload's confidence and
+  // "Corroborated" are not carried over.
+  const relayedOut = isOut && !officialOut && isOfficialInjuryDesignationSource(source);
+  const feed = designationFeedLabel(source);
   const defaultConfidence = officialOut ? 88 : 65;
   const player = raw.player ?? "Player";
   const bodyPartKnown = bodyPart !== "undisclosed";
@@ -136,16 +141,18 @@ function handleInjuryUpdate(raw: RawEvent): Partial<LiveSignal> {
         : `Monitor status. No designation has been reported yet.`,
     why_it_matters: officialOut
       ? `${player} is a confirmed scratch — direct market impact expected.`
-      : isOut
+      : relayedOut
+        ? `${feed} lists ${player} ${designation}. One source so far.`
+        : isOut
         ? `${player} is reported ${designation}; the official injury report has not confirmed it.`
         : `${player}'s status is uncertain; wait for a final designation before committing.`,
     injury_designation: designation,
     injury_designation_source: source,
     betting_relevance: true,
     fantasy_relevance: true,
-    confidence: p.confidence ?? defaultConfidence,
+    confidence: relayedOut ? RELAYED_OUT_CONFIDENCE : p.confidence ?? defaultConfidence,
     verdict: officialOut ? "confirmed" : "likely",
-    confirmation_strength: p.confirmation ?? (officialOut ? "Consensus" : "Developing"),
+    confirmation_strength: relayedOut ? "Developing" : p.confirmation ?? (officialOut ? "Consensus" : "Developing"),
   };
 }
 
