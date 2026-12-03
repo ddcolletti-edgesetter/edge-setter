@@ -17,14 +17,14 @@ import { fetchSignals } from "@/lib/signalsApi";
 import { containsPublicInvalidToken, hasCleanPublicTeamIdentity, hasCleanPublicText, publicFallbackLabel } from "@/lib/publicDisplayHygiene";
 import { compareLeadRank } from "@/lib/boardSituations";
 import { publicConfidenceLabel } from "@/lib/storyLanguage";
-import { HOMEPAGE_LEAD_FRESH_HOURS, HOMEPAGE_LEAD_MAX_AGE_HOURS, LEAD_MAX_AGE_HOURS, ageHoursFrom, homepageLeadAgeHours, homepageLeadPool } from "@/lib/leadRanker";
+import { HOMEPAGE_LEAD_FRESH_HOURS, HOMEPAGE_LEAD_MAX_AGE_HOURS, ageHoursFrom, homepageLeadAgeHours } from "@/lib/leadRanker";
 import { badgeableInjuryDesignation } from "@/lib/injuryDesignation";
 import { buildLeadCardSlots, verifiedOfficialSourceFlag } from "@/lib/leadCardSlots";
 import { liveSignalDistinctSources, reportCountText, UNBACKED_VERIFIED_LABEL, verifiedWordIsBacked } from "@/lib/reportCount";
 import { gameOpeners, resolveMarketMove } from "@/lib/marketMove";
 import { liveSignalQualifiesToLead } from "@/lib/leadEligibility";
-import { selectBoardLeadLinks, type BoardLeadLink } from "@/lib/homepageBoardLeads";
-import { trackHomepageHero, type HomepageHeroOutcome } from "@/lib/analytics";
+import { selectBoardLeadLinks, selectHomepageHero, type BoardLeadLink } from "@/lib/homepageBoardLeads";
+import { trackHomepageHero, trackHomepageHeroClick, type HomepageHeroOutcome } from "@/lib/analytics";
 
 /** "Verified" on the homepage: 2+ distinct sources, a non-ESPN official designation feed, or the Official state. */
 function homepageVerifiedIsBacked(situation: IntelligenceSituation): boolean {
@@ -182,12 +182,16 @@ export default function LiveIntelligenceHome() {
       .sort((a, b) => b.priority - a.priority);
   }, [publicSituations, activeLeague]);
 
-  const featured = selectHomepageLead(visibleSituations, games, gamesTable) ?? selectHomepageLead(publicSituations, games, gamesTable);
-  const heroSituation = featured;
-  const boardLeads = useMemo(
-    () => (featured ? [] : selectBoardLeadLinks(publicSituations, gamesTable)),
-    [featured, publicSituations, gamesTable],
+  // The hero is the best of the four board leads (lib/homepageBoardLeads):
+  // the same leads the fallback lists as links when none of them qualifies.
+  const boardLeads = useMemo(() => selectBoardLeadLinks(publicSituations, gamesTable), [publicSituations, gamesTable]);
+  const hero = useMemo(
+    () => selectHomepageHero(boardLeads.filter((link) => activeLeague === "ALL" || link.league === activeLeague), gamesTable)
+      ?? selectHomepageHero(boardLeads, gamesTable),
+    [activeLeague, boardLeads, gamesTable],
   );
+  const featured = hero?.situation ?? null;
+  const heroSituation = featured;
   // How often the hero falls back to the board-lead links: one event per page
   // view, once the first load has answered. Measured in Plausible, not shown.
   const heroOutcome: HomepageHeroOutcome | null = loading
@@ -226,6 +230,7 @@ export default function LiveIntelligenceHome() {
     () => buildHomepageStoryModel({
       activeLeague,
       featured,
+      featuredHeadline: hero?.headline,
       editorialSituation,
       games: leadGames,
       gamesTable,
@@ -233,7 +238,7 @@ export default function LiveIntelligenceHome() {
       pressure: livePressure,
       situations: visibleSituations,
     }),
-    [activeLeague, editorialSituation, featured, gamesTable, leadGames, livePressure, loading, visibleSituations],
+    [activeLeague, editorialSituation, featured, gamesTable, hero, leadGames, livePressure, loading, visibleSituations],
   );
   const hasAssignmentRail = homepageStories.rail.length > 0;
   // Feature flag: surface the shared verification word ("Verified" / "Escalating"
@@ -306,7 +311,16 @@ export default function LiveIntelligenceHome() {
                 {featured ? "Lead story" : "Coverage status"}
               </div>
               {featured
-                ? <StoryCard story={homepageStories.lead} variant="lead" copyVariant="public" verificationStateEnabled={verificationStateEnabled} />
+                ? (
+                  // One Plausible event per click through the hero, by league.
+                  <div
+                    onClick={(event) => {
+                      if (hero && (event.target as Element | null)?.closest?.("a")) trackHomepageHeroClick(hero.league);
+                    }}
+                  >
+                    <StoryCard story={homepageStories.lead} variant="lead" copyVariant="public" verificationStateEnabled={verificationStateEnabled} />
+                  </div>
+                )
                 : <HomepageQuietLead loading={loading} boardLeads={boardLeads} />
               }
               <HomepageSupportStack stories={homepageStories} pressure={livePressure} loading={loading} />
@@ -358,6 +372,7 @@ export function buildHomepageStoryModel({
   activeLeague,
   editorialSituation,
   featured,
+  featuredHeadline,
   games,
   gamesTable = [],
   loading,
@@ -367,6 +382,8 @@ export function buildHomepageStoryModel({
   activeLeague: "ALL" | typeof LEAGUES[number];
   editorialSituation: IntelligenceSituation | null | undefined;
   featured: IntelligenceSituation | null | undefined;
+  /** The hero's text: its board's own lead card title (homepageBoardLeads.boardLeadTitle). */
+  featuredHeadline?: string;
   games: LiveGameSituation[];
   /** Every league's whole games table; the lead card's matchup and Line fact read it. */
   gamesTable?: readonly GamesTableRow[];
@@ -378,7 +395,7 @@ export function buildHomepageStoryModel({
   const cleanFeatured = featured && isCleanHomepageSituation(featured) ? featured : null;
   const cleanEditorial = editorialSituation && isCleanHomepageSituation(editorialSituation) ? editorialSituation : null;
   const lead = cleanFeatured
-    ? situationToStoryCard(cleanFeatured, { slot: "lead", gamesTable })
+    ? situationToStoryCard(cleanFeatured, { slot: "lead", gamesTable, boardTitle: featuredHeadline })
     : quietNetworkStory(activeLeague, loading, cleanSituations);
 
   const usedSituationIds = new Set<string>();
@@ -452,7 +469,7 @@ function uniqueSituations(items: Array<IntelligenceSituation | null | undefined>
 // vs the timeline entry where the story reached Official. Verified stories only.
 function situationToStoryCard(
   situation: IntelligenceSituation,
-  { slot, gamesTable = [] }: { slot: "lead" | "rail" | "league"; gamesTable?: readonly GamesTableRow[] },
+  { slot, gamesTable = [], boardTitle }: { slot: "lead" | "rail" | "league"; gamesTable?: readonly GamesTableRow[]; boardTitle?: string },
 ): StoryCardData {
   const matchupTeams = splitMatchup(situation.subject.matchup);
   const rawPrimaryTeam = matchupTeams.length === 2 ? matchupTeams[0] : situation.subject.team ?? matchupTeams[0] ?? undefined;
@@ -462,7 +479,9 @@ function situationToStoryCard(
   const storyType = publicSituationType(situation);
   const storyCopy = buildPublicSituationStory(situation);
   const fallbackHeadline = publicFallbackLabel(`${storyCopy.headline} ${situation.raw.signal_type}`, situation.league);
-  const headline = hasCleanPublicText(storyCopy.headline) ? storyCopy.headline : fallbackHeadline;
+  // The hero prints its board's own lead title (lib/homepageBoardLeads).
+  const leadBoardTitle = slot === "lead" && boardTitle && hasCleanPublicText(boardTitle) ? boardTitle : undefined;
+  const headline = leadBoardTitle ?? (hasCleanPublicText(storyCopy.headline) ? storyCopy.headline : fallbackHeadline);
   const shortHeadline = hasCleanPublicText(storyCopy.shortHeadline) ? storyCopy.shortHeadline : fallbackHeadline;
   const deck = hasCleanPublicText(storyCopy.deck) ? storyCopy.deck : "EdgeSetter is monitoring source support, timing, and sports context before elevating this item.";
   const shortDeck = hasCleanPublicText(storyCopy.shortDeck) ? storyCopy.shortDeck : "Source support and timing remain under watch.";
@@ -503,7 +522,7 @@ function situationToStoryCard(
     },
     situation,
     // The lead card renders only these slots (build spec: Slots + Facts).
-    ...(slot === "lead" ? { leadSlots: buildLeadCardSlots(situation, headline, gamesTable) } : {}),
+    ...(slot === "lead" ? { leadSlots: buildLeadCardSlots(situation, headline, gamesTable, Date.now(), { boardTitle: leadBoardTitle }) } : {}),
     imageAsset: resolveSportsImageAsset({
       league: situation.league,
       team: primaryTeam,
@@ -1146,57 +1165,21 @@ function LiveTicker({ items }: { items: string[] }) {
   );
 }
 
-// North Star lead selection: a fresh story outranks a stale one. LEAD_MAX_AGE_HOURS
-// and ageHoursFrom are imported from leadRanker (the canonical ranking authority).
-// The canonical selectHomepageLead in leadRanker works with CanonicalSituationRecord[].
-// This intelligence-pipeline version operates on IntelligenceSituation[] until
-// the homepage migrates fully to the canonical pipeline.
-//
-// Two rules come from leadRanker rather than from here:
-// - the pool: homepageLeadPool drops every story whose game is over, with the
-//   boards' own matching (dropStoriesNoLongerLive). Before it, a one-team NFL
-//   injury story could lead the homepage hours after its team's game went final.
-// - the age: homepageLeadAgeHours dates a line move from when its current line
-//   was first received, not from when the signal row was founded.
+/**
+ * The homepage lead: the best of the four league boards' leads
+ * (selectBoardLeadLinks → selectHomepageHero in lib/homepageBoardLeads), by
+ * freshness, game proximity and HOMEPAGE_LEAGUE_WEIGHT. A story under 6h wins
+ * outright; 24h or older never leads; an odds-only story never leads (the
+ * boards' evidence gate). The page itself calls the two steps directly so it
+ * keeps the board leads for the fallback links; this is the same pick.
+ */
 export function selectHomepageLead(
   situations: IntelligenceSituation[],
-  games: LiveGameSituation[] = [],
+  _games: LiveGameSituation[] = [],
   gamesTable: readonly GamesTableRow[] = [],
   now: number = Date.now(),
 ) {
-  // Evidence gate: a story whose only source is the odds feed never leads.
-  // See lib/leadEligibility.
-  const eligible = homepageLeadPool(situations.filter((situation) => liveSignalQualifiesToLead(situation.raw)), gamesTable, now)
-    .map((situation) => {
-      const rawScore = homepageStoryScore(situation, games);
-      const inSeason = leagueInSeason(situation.league, games);
-      // Offseason penalty: the league is in true offseason (no games within the
-      // in-season lookahead window), not merely "no game on tonight's slate" —
-      // a fresh in-season story on a quiet weekday must not be penalized like a
-      // story from a league that is genuinely out of season.
-      // injury_update signals (confidence-heavy, no urgency window) use a
-      // steeper multiplier than other offseason signal types.
-      const base = inSeason
-        ? rawScore
-        : isAvailabilitySituation(situation) && situation.raw.signal_type === "injury_update"
-          ? rawScore * 0.4
-          : rawScore * 0.7;
-      const ageHours = homepageLeadAgeHours(situation, now);
-      return { situation, rawScore, base, ageHours };
-    })
-    // Filter on the PRE-multiplier rawScore so a hard kill (-1000) can't be
-    // rescued by the offseason multiplier into a still-eligible -400/-700.
-    // Spec age window: 24 hours or older never leads.
-    .filter((entry) => entry.rawScore > -999 && entry.ageHours < HOMEPAGE_LEAD_MAX_AGE_HOURS);
-
-  if (eligible.length === 0) return null;
-
-  // Under 6 hours beats anything older; a 6–24h story leads only when nothing
-  // fresh is eligible, and the card shows it in the stale state.
-  const freshPool = eligible.filter((entry) => entry.ageHours < HOMEPAGE_LEAD_FRESH_HOURS);
-  const pool = freshPool.length > 0 ? freshPool : eligible;
-
-  return [...pool].sort((a, b) => b.base - a.base)[0]?.situation ?? null;
+  return selectHomepageHero(selectBoardLeadLinks(situations, gamesTable, now), gamesTable, now)?.situation ?? null;
 }
 
 function selectEditorialDevelopment(situations: IntelligenceSituation[], exclude?: IntelligenceSituation | null) {

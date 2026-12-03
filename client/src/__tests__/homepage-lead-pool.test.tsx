@@ -231,10 +231,18 @@ describe("homepage lead age window (spec: fresh under 6h, stale 6–24h, never 2
     expect(selectHomepageLead([old], [], upcoming, NOW)?.id).toBe(old.id);
   });
 
-  it("a fresh story beats a 6–24h story", () => {
+  it("a fresh story beats a 6–24h story from another board", () => {
+    const fresh = aged(2.5, { id: "fresh" });
+    const stale = aged(10, { id: "stale", score: 99, confidence: 95, league: "NBA", team: "DAL", player: "Kyrie Irving" });
+    expect(selectHomepageLead([stale, fresh], [], upcoming, NOW)?.id).toBe("fresh");
+  });
+
+  it("within one board the board's own pick leads (confidence first), even over a fresher story on that board", () => {
+    // The hero is a board lead (homepageBoardLeads). The NFL board ranks by
+    // confidence among its under-24h stories, so the 10h story is its lead.
     const fresh = aged(2.5, { id: "fresh" });
     const stale = aged(10, { id: "stale", score: 99, confidence: 95 });
-    expect(selectHomepageLead([stale, fresh], [], upcoming, NOW)?.id).toBe("fresh");
+    expect(selectHomepageLead([stale, fresh], [], upcoming, NOW)?.id).toBe("stale");
   });
 });
 
@@ -259,7 +267,7 @@ describe("homepage hero: one top story, never empty", () => {
   } as Partial<LiveSignal>);
 
   it("fresh beats stale, including a 3–6h story the old kill removed", () => {
-    const stale = adaptSignalToSituation(singleSource(10, { id: "stale", score: 99, confidence: 95, sources: [{ name: "ESPN NFL", type: "sports_api" }, { name: "Rotowire", type: "rss" }], source_count: 2 }));
+    const stale = adaptSignalToSituation(singleSource(10, { id: "stale", league: "NBA", team: "DAL", player: "Kyrie Irving", score: 99, confidence: 95, sources: [{ name: "ESPN NFL", type: "sports_api" }, { name: "Rotowire", type: "rss" }], source_count: 2 }));
     const widelyKnownFresh = adaptSignalToSituation(singleSource(4, { id: "fresh-4h" }));
     expect(widelyKnownFresh.timing.window).toBe("Widely Known");
     expect(selectHomepageLead([stale, widelyKnownFresh], [], upcoming, NOW)?.id).toBe("fresh-4h");
@@ -295,8 +303,8 @@ describe("homepage hero: one top story, never empty", () => {
 
       const nbaTile = screen.getByTestId("board-lead-NBA");
       expect(nbaTile.getAttribute("href")).toBe("/nba");
-      // Headline rule 1 applies: one unofficial report is hedged.
-      expect(nbaTile.textContent).toContain("Report: Kyrie Irving's availability is in question");
+      // The NBA board's own lead title, with no certainty word (rule 1 holds).
+      expect(nbaTile.textContent).toContain("Kyrie Irving knee injury puts DAL availability in focus");
       expect(nbaTile.textContent).toContain("30h ago");
       for (const league of ["NFL", "MLB", "CFB"]) {
         expect(screen.getByTestId(`board-lead-${league}`).textContent).toContain("No lead story on this board");

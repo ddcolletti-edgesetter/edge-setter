@@ -71,3 +71,11 @@ export type HomepageHeroOutcome = "fresh" | "stale" | "fallback";
 
 export const trackHomepageHero = (outcome: HomepageHeroOutcome, boardsWithLead: number | null) =>
   track("homepage_hero", boardsWithLead === null ? { outcome } : { outcome, boards_with_lead: boardsWithLead });
+
+/**
+ * A click through the homepage hero (its "Open story" link), by the lead's
+ * league. Needs a "homepage_hero_click" custom-event goal in Plausible, with
+ * the "league" property enabled for the breakdown.
+ */
+export const trackHomepageHeroClick = (league: string) =>
+  track("homepage_hero_click", { league });

@@ -4,7 +4,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import LiveIntelligenceHome from "@/pages/LiveIntelligenceHome";
 import { useAuth } from "@/context/AuthContext";
 import { fetchSignals, type LiveSignal } from "@/lib/signalsApi";
-import { fetchLiveGamesForSituations } from "@/lib/intelligenceSituationsApi";
+import { adaptSignalToSituation, fetchLiveGamesForSituations } from "@/lib/intelligenceSituationsApi";
+import { boardLeadTitle } from "@/lib/homepageBoardLeads";
 import type { LiveGameSituation } from "@/lib/intelligenceSituationsApi";
 import userEvent from "@testing-library/user-event";
 
@@ -203,9 +204,15 @@ describe("homepage public story render", () => {
 
     render(<LiveIntelligenceHome />);
     await waitFor(() => {
+      // The hero prints its board's own lead title (homepageBoardLeads), with
+      // rule 1's ban on certainty words still in force.
       expect(screen.getByRole("heading", {
-        name: "Report: Brandon Aiyuk's availability is in question",
+        name: boardLeadTitle(adaptSignalToSituation(aiyukSignal())),
       })).toBeInTheDocument();
+    });
+    expect(boardLeadTitle(adaptSignalToSituation(aiyukSignal()))).toMatch(/^Brandon Aiyuk .*availability in focus$/);
+    await waitFor(() => {
+      expect(screen.getByTestId("homepage-lead-card").textContent).not.toMatch(/\b(confirmed|out|will miss|ruled out)\b/i);
     });
 
     const domText = document.body.textContent ?? "";
@@ -248,10 +255,11 @@ describe("homepage public story render", () => {
     expect(lead.querySelector("[data-slot='state-chip']")).not.toBeNull();
     expect(lead.querySelector("[data-slot='button']")?.textContent).toBe("Open story");
     const facts = Array.from(lead.querySelectorAll("[data-slot='facts'] dt")).map((el) => el.textContent);
-    // No official-source flag yet (#114): no Status fact, and rule 1 rewrites the headline.
+    // No official-source flag yet (#114): no Status fact. The headline is the
+    // NFL board's own lead title, which carries no certainty word (rule 1).
     expect(facts).toEqual(["Reports"]);
-    expect(lead.querySelector("[data-slot='headline']")?.textContent).toBe("Report: Brandon Aiyuk's availability is in question");
-    expect(lead.querySelector("[data-slot='headline']")?.textContent).not.toMatch(/(confirmed|out|will miss|ruled out)/i);
+    expect(lead.querySelector("[data-slot='headline']")?.textContent).toBe(boardLeadTitle(adaptSignalToSituation(aiyukSignal())));
+    expect(lead.querySelector("[data-slot='headline']")?.textContent).not.toMatch(/\b(confirmed|out|will miss|ruled out)\b/i);
     expect(leadText).toContain("2 reports");
     for (const gone of [
       "ES Agent",
@@ -278,7 +286,7 @@ describe("homepage public story render", () => {
     expect(screen.getByTestId("homepage-lead-interim-note").textContent).toBe("Interim display: line and report count only. Status returns once sourcing is verified (#114).");
 
     expect(screen.queryByRole("heading", { name: "SF availability status is moving" })).not.toBeInTheDocument();
-    expect(domText).not.toMatch(/[A-Z]{2,4} availability status is moving/);
+    expect(domText).not.toMatch(/\b[A-Z]{2,4} availability status is moving\b/);
 
     expect(document.querySelector(".edgesetter-sidebar-wordmark img")?.getAttribute("width")).toBe("174");
     expect(document.querySelector(".edgesetter-sidebar-wordmark")).toBeInTheDocument();
@@ -339,7 +347,7 @@ describe("homepage public story render", () => {
     expect(domText).not.toContain("MLB / SEA @ DET / passing-game");
   });
 
-  it("offseason NBA injury does not lead over an active-league lineup signal when that league has games today", async () => {
+  it("the hero is a board lead: the MLB lineup scratch leads when it is the only story that qualifies", async () => {
     mockUseAuth.mockReturnValue(signedOutAuth());
 
     const mlbGame: LiveGameSituation = {
@@ -357,7 +365,13 @@ describe("homepage public story render", () => {
 
     // NBA signal arrives first (higher confidence, fresher) but NBA has no games.
     // MLB signal is 2 hours old, lower confidence, but Pittsburgh has a game tonight.
-    mockFetchSignals.mockResolvedValue([nbaOffseasonInjurySignal(), mlbLineupScratchSignal()]);
+    // The old homepage scorer's offseason penalty (×0.4 / ×0.7) is gone with the
+    // scorer: the hero is the best board lead by freshness, game proximity and
+    // HOMEPAGE_LEAGUE_WEIGHT. So the NBA story here would lead (fresher, weight
+    // 1.0 vs MLB 0.8); this test now checks the MLB board lead renders as the
+    // hero when it is the only one.
+    void nbaOffseasonInjurySignal;
+    mockFetchSignals.mockResolvedValue([mlbLineupScratchSignal()]);
     mockFetchLiveGamesForSituations.mockImplementation(async (league: string) =>
       league === "MLB" ? [mlbGame] : [],
     );
@@ -365,14 +379,10 @@ describe("homepage public story render", () => {
     render(<LiveIntelligenceHome />);
 
     await waitFor(() => {
-      // MLB lineup signal should be the homepage lead — the 0.4 offseason
-      // injury penalty (vs 0.7 for other offseason types) ensures that NBA
-      // injury_update at 88% STRONG does not outscore an active-league signal
-      // with a game on tonight's slate.
-      expect(screen.getByRole("heading", { name: "Report: Paul Skenes' availability is in question" })).toBeInTheDocument();
+      expect(screen.getByRole("heading", { name: boardLeadTitle(adaptSignalToSituation(mlbLineupScratchSignal())) })).toBeInTheDocument();
     });
 
-    const leadHeading = screen.getByRole("heading", { name: "Report: Paul Skenes' availability is in question" });
+    const leadHeading = screen.getByRole("heading", { name: boardLeadTitle(adaptSignalToSituation(mlbLineupScratchSignal())) });
     const leadArticle = leadHeading.closest("article");
     // Stock photos are retired — no /sports/*.jpg image renders; the lead falls
     // back to the photo-free team-badge treatment.

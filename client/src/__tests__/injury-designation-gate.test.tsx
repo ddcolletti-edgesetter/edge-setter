@@ -7,6 +7,7 @@ import { fetchSignals, type LiveSignal } from "@/lib/signalsApi";
 import { adaptSignalToSituation, fetchLiveGamesForSituations } from "@/lib/intelligenceSituationsApi";
 import { computeImpact } from "@/lib/signalImpact";
 import { badgeableInjuryDesignation as fromLib } from "@/lib/injuryDesignation";
+import { boardLeadTitle } from "@/lib/homepageBoardLeads";
 import { badgeableInjuryDesignation as fromBoard } from "@/components/board/boardAdapters";
 
 /**
@@ -127,7 +128,11 @@ describe("homepage", () => {
 
   it("a designation the gate passes still can't put a certainty word in the lead headline (rule 1, no official-source flag yet)", async () => {
     await render_(injury({ headline: "Rashee Rice knee update", injury_designation: "OUT" }));
-    await waitFor(() => expect(screen.getByRole("heading", { name: "Report: Rashee Rice's availability is in question" })).toBeInTheDocument());
+    // The hero prints its board's lead title; rule 1 still bars a certainty word.
+    const title = boardLeadTitle(adaptSignalToSituation(injury({ headline: "Rashee Rice knee update", injury_designation: "OUT" })));
+    expect(title).not.toMatch(/\b(confirmed|out|will miss|ruled out)\b/i);
+    await waitFor(() => expect(screen.getByRole("heading", { name: title })).toBeInTheDocument());
+    expect(screen.getByTestId("homepage-lead-card").textContent).not.toMatch(/\b(confirmed|out|will miss|ruled out)\b/i);
   });
 
   it("drops a designation the story's own prose contradicts", async () => {

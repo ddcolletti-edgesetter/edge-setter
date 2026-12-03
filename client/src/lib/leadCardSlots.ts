@@ -77,6 +77,16 @@ export function ruleOneHeadline(situation: IntelligenceSituation, headline: stri
   return team ? `Report: ${team} availability is in question` : "Report: availability is in question";
 }
 
+/**
+ * True when printing this headline as-is would break rule 1: a certainty word
+ * ("confirmed", "out", "will miss", "ruled out") without the official-source
+ * flag. A line move is exempt, as in ruleOneHeadline.
+ */
+export function headlineBreaksRuleOne(situation: IntelligenceSituation, headline: string): boolean {
+  if (situation.raw.signal_type === "line_move") return false;
+  return !officialSourceFlag(situation) && CERTAINTY_WORDS.test(headline);
+}
+
 function possessive(name: string): string {
   return /s$/i.test(name) ? `${name}'` : `${name}'s`;
 }
@@ -106,11 +116,18 @@ export type LeadCardSlots = {
   button: { label: "Open story"; href: string };
 };
 
+/**
+ * @param options.boardTitle The story's title as its league board prints it on
+ *   its own lead card (homepageBoardLeads.boardLeadTitle). The homepage hero is
+ *   a board lead, so it prints the board's words; headline rule 1 applies only
+ *   when no board title is given.
+ */
 export function buildLeadCardSlots(
   situation: IntelligenceSituation,
   headline: string,
   gamesTable: readonly GamesTableRow[],
   now: number = Date.now(),
+  options: { boardTitle?: string } = {},
 ): LeadCardSlots {
   const raw = situation.raw;
   const ageHours = homepageLeadAgeHours(situation, now);
@@ -128,7 +145,7 @@ export function buildLeadCardSlots(
       age: stale ? staleAgeLabel(ageHours) : ageLabel(ageHours),
     },
     matchup: matchupFor(situation, game),
-    headline: ruleOneHeadline(situation, headline),
+    headline: options.boardTitle || ruleOneHeadline(situation, headline),
     facts: factsFor(situation, game),
     button: { label: "Open story", href: `/${situation.league.toLowerCase()}` },
   };
@@ -145,6 +162,18 @@ function ageLabel(ageHours: number): string {
   if (minutes < 1) return "just now";
   if (minutes < 60) return `${minutes}m ago`;
   return `${Math.floor(minutes / 60)}h ago`;
+}
+
+/**
+ * When the story's game starts (ms), by the same placement the card's Matchup
+ * slot uses; null when no game is placed or its time does not parse.
+ */
+export function leadStoryGameStartMs(situation: IntelligenceSituation, gamesTable: readonly GamesTableRow[]): number | null {
+  const game = resolveGame(situation, gamesTable) as GameRow | null;
+  const value = game?.game_time ?? game?.gameDate;
+  if (!value) return null;
+  const ms = (value instanceof Date ? value : new Date(value)).getTime();
+  return Number.isFinite(ms) ? ms : null;
 }
 
 function resolveGame(situation: IntelligenceSituation, gamesTable: readonly GamesTableRow[]): StoryGameRow | null {
