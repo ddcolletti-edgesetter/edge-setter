@@ -58,3 +58,16 @@ export const trackCheckoutClick = (source: string) =>
 
 /** Fired when the Success page mounts with a session_id present */
 export const trackSuccessPageLoad = () => track("success_page_load");
+
+// ─── Homepage hero ──────────────────────────────────────────────────────────
+
+/**
+ * What the homepage hero showed once the first load answered: a fresh lead
+ * (<6h), a stale lead (6–24h), or the fallback list of board leads. One event
+ * per page view; the fallback share is how often no story qualified to lead.
+ * Needs a "homepage_hero" custom-event goal in Plausible to appear there.
+ */
+export type HomepageHeroOutcome = "fresh" | "stale" | "fallback";
+
+export const trackHomepageHero = (outcome: HomepageHeroOutcome, boardsWithLead: number | null) =>
+  track("homepage_hero", boardsWithLead === null ? { outcome } : { outcome, boards_with_lead: boardsWithLead });

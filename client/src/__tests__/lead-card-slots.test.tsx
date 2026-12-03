@@ -68,9 +68,12 @@ describe("Kicker", () => {
     for (const s of [one, two, espnOnly, official]) expect(slots(s).kicker.chip).not.toMatch(/Breaking|Urgent|Elevated|Watch|Quiet/);
   });
 
-  it("6 hours or more: the chip becomes 'N hours old' and replaces the age", () => {
+  it("6 hours or more: the chip is 'Reported' and the age becomes 'N hours old'", () => {
     const k = slots(signal({ signal_time: iso(-13), created_at: iso(-13) })).kicker;
-    expect(k).toMatchObject({ chip: "13 hours old", stale: true, age: null });
+    expect(k).toMatchObject({ chip: "Reported", stale: true, age: "13 hours old" });
+    // Even with an official structured designation: a stale story is not "Verified".
+    const official = signal({ signal_time: iso(-13), created_at: iso(-13), sources: [{ name: "ESPN NFL", type: "sports_api" }], source_count: 1, injury_designation_source: "api:espn:NFL:payload.designation" } as never);
+    expect(slots(official).kicker.chip).toBe("Reported");
     expect(slots(signal({ signal_time: iso(-6), created_at: iso(-6) })).kicker.stale).toBe(true);
   });
 });

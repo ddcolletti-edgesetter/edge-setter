@@ -23,6 +23,8 @@ import { buildLeadCardSlots, verifiedOfficialSourceFlag } from "@/lib/leadCardSl
 import { liveSignalDistinctSources, reportCountText, UNBACKED_VERIFIED_LABEL, verifiedWordIsBacked } from "@/lib/reportCount";
 import { gameOpeners, resolveMarketMove } from "@/lib/marketMove";
 import { liveSignalQualifiesToLead } from "@/lib/leadEligibility";
+import { selectBoardLeadLinks, type BoardLeadLink } from "@/lib/homepageBoardLeads";
+import { trackHomepageHero, type HomepageHeroOutcome } from "@/lib/analytics";
 
 /** "Verified" on the homepage: 2+ distinct sources, a non-ESPN official designation feed, or the Official state. */
 function homepageVerifiedIsBacked(situation: IntelligenceSituation): boolean {
@@ -37,10 +39,8 @@ const REFRESH_MS = 60_000;
 const BACKOFF_BASE_MS = 5_000;
 const BACKOFF_MAX_MS = 60_000;
 const LEAGUES = ["NBA", "MLB", "NFL", "CFB"] as const;
-// The no-lead box's league tiles. They used to carry fixed notes ("Awaiting
-// lineup confirmations", "Warmup reports pending") that were shown whatever
-// the league's real state, including the MLB offseason. The tile now says
-// only what the page knows: how many stories it is tracking for the league.
+// The no-lead box's league tiles, in this order. Each names its board's
+// current lead story (lib/homepageBoardLeads) and links to the board.
 const HERO_FALLBACK_TILES = [
   { league: "MLB" },
   { league: "NBA" },
@@ -184,6 +184,23 @@ export default function LiveIntelligenceHome() {
 
   const featured = selectHomepageLead(visibleSituations, games, gamesTable) ?? selectHomepageLead(publicSituations, games, gamesTable);
   const heroSituation = featured;
+  const boardLeads = useMemo(
+    () => (featured ? [] : selectBoardLeadLinks(publicSituations, gamesTable)),
+    [featured, publicSituations, gamesTable],
+  );
+  // How often the hero falls back to the board-lead links: one event per page
+  // view, once the first load has answered. Measured in Plausible, not shown.
+  const heroOutcome: HomepageHeroOutcome | null = loading
+    ? null
+    : !featured
+      ? "fallback"
+      : homepageLeadAgeHours(featured) < HOMEPAGE_LEAD_FRESH_HOURS ? "fresh" : "stale";
+  const heroOutcomeLoggedRef = useRef(false);
+  useEffect(() => {
+    if (!heroOutcome || heroOutcomeLoggedRef.current) return;
+    heroOutcomeLoggedRef.current = true;
+    trackHomepageHero(heroOutcome, heroOutcome === "fallback" ? boardLeads.filter((entry) => entry.lead).length : null);
+  }, [heroOutcome, boardLeads]);
   const backdropLeague: typeof LEAGUES[number] = activeLeague === "ALL"
     ? (featured && (LEAGUES as readonly string[]).includes(featured.league) ? featured.league as typeof LEAGUES[number] : "NFL")
     : activeLeague;
@@ -290,7 +307,7 @@ export default function LiveIntelligenceHome() {
               </div>
               {featured
                 ? <StoryCard story={homepageStories.lead} variant="lead" copyVariant="public" verificationStateEnabled={verificationStateEnabled} />
-                : <HomepageQuietLead loading={loading} situations={publicSituations} />
+                : <HomepageQuietLead loading={loading} boardLeads={boardLeads} />
               }
               <HomepageSupportStack stories={homepageStories} pressure={livePressure} loading={loading} />
               {hasAssignmentRail && (
@@ -770,39 +787,39 @@ function HomepageSidebar({ games, loading, signalFeed }: { games: LiveGameSituat
   );
 }
 
-function HomepageQuietLead({ loading, situations }: { loading: boolean; situations: IntelligenceSituation[] }) {
-  const leagueCounts = Object.fromEntries(
-    LEAGUES.map((league) => [league, situations.filter((s) => s.league === league).length]),
-  ) as Record<typeof LEAGUES[number], number>;
-
+/**
+ * The hero when no story qualifies to lead the homepage: each league board's
+ * current lead as a link (lib/homepageBoardLeads), never an empty box. While
+ * the first load is in flight it says so instead.
+ */
+function HomepageQuietLead({ loading, boardLeads }: { loading: boolean; boardLeads: BoardLeadLink[] }) {
   return (
-    <div className="homepage-quiet-lead">
+    <div className="homepage-quiet-lead" data-testid="homepage-board-leads">
       <div className="homepage-quiet-lead-hd">
         <ShieldCheck size={15} aria-hidden="true" />
-        <span>{loading ? "Checking coverage" : "ES Agents on watch — nothing verified yet"}</span>
+        <span>{loading ? "Checking coverage" : "Top story on each board"}</span>
       </div>
-      <div className="homepage-quiet-lead-grid">
-        {HERO_FALLBACK_TILES.map((tile) => {
-          const meta = leagueWorld[tile.league];
-          const count = leagueCounts[tile.league] ?? 0;
-          return (
-            <Link key={tile.league} href={meta.href} className="homepage-quiet-league-tile">
-              {meta.logo && <img src={meta.logo} alt="" aria-hidden="true" width={28} height={28} />}
-              <div>
-                <strong>{tile.league}</strong>
-                <span>{count > 0 ? `${count} ${count === 1 ? "story" : "stories"} tracked` : "No stories tracked"}</span>
-              </div>
-            </Link>
-          );
-        })}
-      </div>
-      <p className="homepage-quiet-lead-note">
-        {loading
-          ? "Scanning team news, lineups, injury reports, and source agreement."
-          // The old line ("lands here before wire pickup") claimed a wire lead
-          // nothing measures — the same false claim as the removed timing banner.
-          : "No story qualifies to lead right now. Each league board lists what is being tracked."}
-      </p>
+      {!loading && (
+        <div className="homepage-quiet-lead-grid">
+          {HERO_FALLBACK_TILES.map((tile) => {
+            const meta = leagueWorld[tile.league];
+            const link = boardLeads.find((entry) => entry.league === tile.league);
+            return (
+              <Link key={tile.league} href={meta.href} className="homepage-quiet-league-tile" data-testid={`board-lead-${tile.league}`}>
+                {meta.logo && <img src={meta.logo} alt="" aria-hidden="true" width={28} height={28} />}
+                <div>
+                  <strong>{tile.league}</strong>
+                  <span>{link?.lead ? link.lead.headline : "No lead story on this board"}</span>
+                  {link?.lead?.age && <span className="homepage-quiet-league-age">{link.lead.age}</span>}
+                </div>
+              </Link>
+            );
+          })}
+        </div>
+      )}
+      {loading && (
+        <p className="homepage-quiet-lead-note">Scanning team news, lineups, injury reports, and source agreement.</p>
+      )}
     </div>
   );
 }
@@ -1261,7 +1278,10 @@ const homepageStoryScore = (situation: IntelligenceSituation, games: LiveGameSit
   if (situation.raw.injury_designation?.toLowerCase().includes("il-") && !situation.marketReaction) return -1000;
   if (isRoutineRosterMove(text, situation)) return -1000;
   if (situation.raw.signal_type === "line_move" && !situation.subject.player && !situation.raw.injury_designation) return -1000;
-  if ((situation.timing.window === "Widely Known" || situation.timing.window === "Closing") && !hasHomepagePressure(text, situation)) return -1000;
+  // No hard kill for a 3–24h story: the -60/-80/-35 age penalties below rank
+  // it under anything fresher, and selectHomepageLead's fresh pool (<6h) wins
+  // outright when there is one. The kill this replaced emptied the hero while
+  // a 17h single-source injury sat eligible under the lead spec's 6–24h path.
 
   let score = situation.priority;
   if (situation.marketReaction) score += 28;
@@ -3704,6 +3724,12 @@ const liveIntelCss = `
 .homepage-quiet-league-tile:hover {
   border-color: rgba(245,184,65,0.28);
   background: rgba(8,14,22,0.72);
+}
+.homepage-quiet-league-age {
+  display: block;
+  margin-top: 2px;
+  color: #64748b;
+  font-size: 0.68rem;
 }
 .homepage-quiet-league-tile img {
   flex: 0 0 auto;

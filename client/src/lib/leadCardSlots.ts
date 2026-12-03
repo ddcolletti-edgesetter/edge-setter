@@ -23,7 +23,7 @@ import { badgeableInjuryDesignation, designationAttribution } from "./injuryDesi
 import { designationSourceBacksVerified, isOfficialInjuryDesignationSource } from "@shared/injury-designation-source";
 import { evidenceVerificationLabel, liveSignalDistinctSources } from "./reportCount";
 
-/** At or over this, the chip becomes "N hours old" in gray (spec: States → Stale). */
+/** At or over this, the card is in the stale state: gray "Reported" chip plus an "N hours old" age chip. */
 export const LEAD_STALE_AFTER_HOURS = HOMEPAGE_LEAD_FRESH_HOURS;
 
 /**
@@ -90,10 +90,14 @@ export type LeadCardFact = { label: "Status" | "Line" | "Total" | "Reports" | "B
 export type LeadCardSlots = {
   kicker: {
     league: string;
-    /** The evidence state (Verified / Reported, see evidenceVerificationLabel), or "N hours old" when stale. */
+    /**
+     * The evidence state (Verified / Reported, see evidenceVerificationLabel).
+     * Always "Reported" when stale: a 6–24h story leads only when nothing
+     * fresher is eligible, and its status may have moved since.
+     */
     chip: string;
     stale: boolean;
-    /** Shown only when not stale; the stale chip replaces it. */
+    /** "12m ago" when fresh; "N hours old" when stale (rendered as a gray chip). */
     age: string | null;
   };
   matchup: { teams: LeadCardTeam[]; time: string | null } | null;
@@ -119,9 +123,9 @@ export function buildLeadCardSlots(
       // The evidence state, not the board's escalation tier: a one-report NFL
       // injury led the homepage under "Breaking" (prod, 2026-12-02). Same
       // derivation as the board lead's Verification state (#151 item 3).
-      chip: stale ? staleChip(ageHours) : evidenceVerificationLabel(liveSignalDistinctSources(raw), verifiedOfficialSourceFlag(situation)),
+      chip: stale ? "Reported" : evidenceVerificationLabel(liveSignalDistinctSources(raw), verifiedOfficialSourceFlag(situation)),
       stale,
-      age: stale ? null : ageLabel(ageHours),
+      age: stale ? staleAgeLabel(ageHours) : ageLabel(ageHours),
     },
     matchup: matchupFor(situation, game),
     headline: ruleOneHeadline(situation, headline),
@@ -130,7 +134,7 @@ export function buildLeadCardSlots(
   };
 }
 
-function staleChip(ageHours: number): string {
+function staleAgeLabel(ageHours: number): string {
   if (!Number.isFinite(ageHours)) return "Age unknown";
   const h = Math.floor(ageHours);
   return `${h} ${h === 1 ? "hour" : "hours"} old`;

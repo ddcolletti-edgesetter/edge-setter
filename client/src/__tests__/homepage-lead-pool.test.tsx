@@ -168,15 +168,16 @@ describe("homepage lead age: line moves", () => {
   });
 });
 
+const renderHome = async (signals: LiveSignal[], table: GamesTableRow[]) => {
+  vi.mocked(useAuth).mockReturnValue({ email: null, user: null, isPro: false, authLoading: false, login: vi.fn(), logout: vi.fn() } as never);
+  vi.mocked(fetchSignals).mockResolvedValue(signals);
+  vi.mocked(fetchGamesTable).mockImplementation(async (league) => table.filter((row) => row.league === league));
+  vi.mocked(fetchLiveGamesForSituations).mockResolvedValue([]);
+  render(<LiveIntelligenceHome />);
+  await waitFor(() => expect(fetchLiveGamesForSituations).toHaveBeenCalled());
+};
+
 describe("homepage render", () => {
-  const renderHome = async (signals: LiveSignal[], table: GamesTableRow[]) => {
-    vi.mocked(useAuth).mockReturnValue({ email: null, user: null, isPro: false, authLoading: false, login: vi.fn(), logout: vi.fn() } as never);
-    vi.mocked(fetchSignals).mockResolvedValue(signals);
-    vi.mocked(fetchGamesTable).mockImplementation(async (league) => table.filter((row) => row.league === league));
-    vi.mocked(fetchLiveGamesForSituations).mockResolvedValue([]);
-    render(<LiveIntelligenceHome />);
-    await waitFor(() => expect(fetchLiveGamesForSituations).toHaveBeenCalled());
-  };
 
   it("does not lead with the HOU story once HOU–IND is final", async () => {
     // Plus a line move (never leads: no player, no designation) so the
@@ -190,8 +191,12 @@ describe("homepage render", () => {
     await waitFor(() => expect(screen.getByText("Coverage status")).toBeInTheDocument());
     expect(screen.queryByText("Lead story")).toBeNull();
     expect(screen.queryByTestId("homepage-lead-interim-note")).toBeNull();
-    // The no-lead state makes no wire-beating claim (cut with the timing banner).
-    await waitFor(() => expect(document.body.textContent).toContain("No story qualifies to lead right now."));
+    // The no-lead state is the board-lead list, never an empty box. Here no
+    // board has a lead either: HOU's game is final and the move is odds-only.
+    await waitFor(() => expect(screen.getByText("Top story on each board")).toBeInTheDocument());
+    for (const league of ["NFL", "NBA", "MLB", "CFB"]) {
+      expect(screen.getByTestId(`board-lead-${league}`).textContent).toContain("No lead story on this board");
+    }
     expect(document.body.textContent).not.toMatch(/before wire pickup|lands here before/);
     // No claim of beating the public anywhere on the page, lead or no lead.
     expect(document.body.textContent).not.toMatch(/before public (consensus|confirmation)/);
@@ -200,8 +205,6 @@ describe("homepage render", () => {
       expect(document.body.textContent).not.toContain(fixed);
     }
     expect(document.body.textContent).toMatch(/\d+ (story has|stories have) a line move attached/);
-    expect(document.body.textContent).toMatch(/\d+ (story|stories) tracked/);
-    expect(document.body.textContent).toContain("No stories tracked");
   });
 
   it("leads with it while the game is upcoming, with the interim line under the lead", async () => {
@@ -222,17 +225,87 @@ describe("homepage lead age window (spec: fresh under 6h, stale 6–24h, never 2
     expect(selectHomepageLead([aged(27)], [], upcoming, NOW)).toBeNull();
   });
 
-  it("a story just under 24 hours can still lead when nothing fresher is eligible", () => {
+  it("a story just under 24 hours leads when nothing fresher is eligible", () => {
+    // The scorer's "Closing" window (12–24h) used to return -1000 here.
     const old = aged(23.5);
-    const lead = selectHomepageLead([old], [], upcoming, NOW);
-    // Either it leads (stale state on the card) or the scorer kills it on its
-    // own; it must never be dropped for age.
-    expect(lead === null || lead.id === old.id).toBe(true);
+    expect(selectHomepageLead([old], [], upcoming, NOW)?.id).toBe(old.id);
   });
 
   it("a fresh story beats a 6–24h story", () => {
     const fresh = aged(2.5, { id: "fresh" });
     const stale = aged(10, { id: "stale", score: 99, confidence: 95 });
     expect(selectHomepageLead([stale, fresh], [], upcoming, NOW)?.id).toBe("fresh");
+  });
+});
+
+/**
+ * One overall top story in the hero (2026-12-03 brief): no -1000 kill for a
+ * 3–24h story, the smaller age penalties stay, a 6–24h lead shows "Reported"
+ * with an age chip, and an empty hero falls back to each board's lead.
+ */
+describe("homepage hero: one top story, never empty", () => {
+  const upcoming = [game({ id: "hou-ind", status: "scheduled", game_time: iso(40), home_score: null, away_score: null })];
+  // One non-odds source, no "pressure" words (no star/QB/playoff/market move):
+  // exactly the story the timing-window kill used to remove.
+  const singleSource = (hours: number, over: Partial<LiveSignal> = {}) => signal({
+    headline: "Nico Collins (hamstring) — Questionable",
+    body: "Nico Collins is questionable with a hamstring injury.",
+    sources: [{ name: "Rotowire", type: "rss" }],
+    source_count: 1,
+    verdict: "developing",
+    injury_designation: "Questionable",
+    signal_time: iso(-hours), created_at: iso(-hours), updated_at: iso(-hours),
+    ...over,
+  } as Partial<LiveSignal>);
+
+  it("fresh beats stale, including a 3–6h story the old kill removed", () => {
+    const stale = adaptSignalToSituation(singleSource(10, { id: "stale", score: 99, confidence: 95, sources: [{ name: "ESPN NFL", type: "sports_api" }, { name: "Rotowire", type: "rss" }], source_count: 2 }));
+    const widelyKnownFresh = adaptSignalToSituation(singleSource(4, { id: "fresh-4h" }));
+    expect(widelyKnownFresh.timing.window).toBe("Widely Known");
+    expect(selectHomepageLead([stale, widelyKnownFresh], [], upcoming, NOW)?.id).toBe("fresh-4h");
+  });
+
+  it("a 17h single-source injury leads when nothing fresher exists, as Reported with an age chip", async () => {
+    const seventeen = singleSource(17, { id: "q-17h" });
+    expect(adaptSignalToSituation(seventeen).timing.window).toBe("Closing");
+    expect(selectHomepageLead([adaptSignalToSituation(seventeen)], [], upcoming, NOW)?.id).toBe("q-17h");
+
+    await renderHome([seventeen], upcoming);
+    await waitFor(() => expect(screen.getByText("Lead story")).toBeInTheDocument());
+    const card = screen.getByTestId("homepage-lead-card");
+    expect(card.querySelector("[data-slot='state-chip']")?.textContent).toBe("Reported");
+    expect(card.querySelector("[data-slot='age']")?.textContent).toBe("17 hours old");
+  });
+
+  it("with nothing to lead, the hero lists each board's lead as links and logs the fallback", async () => {
+    const plausible = vi.fn();
+    window.plausible = plausible as never;
+    // HOU's game is final, so it leads nothing. The NBA story is 30h old: too
+    // old for the homepage (24h), still inside the board's 48h lead cap.
+    const nba = signal({
+      id: "nba-30h", league: "NBA", team: "DAL", player: "Kyrie Irving",
+      headline: "Kyrie Irving (knee) — Questionable", injury_designation: "Questionable",
+      sources: [{ name: "Rotowire", type: "rss" }], source_count: 1,
+      signal_time: iso(-30), created_at: iso(-30), updated_at: iso(-30),
+    } as Partial<LiveSignal>);
+    try {
+      await renderHome([signal(), nba], [game({ id: "hou-ind", status: "final" })]);
+      await waitFor(() => expect(screen.getByText("Top story on each board")).toBeInTheDocument());
+      expect(screen.queryByText("Lead story")).toBeNull();
+
+      const nbaTile = screen.getByTestId("board-lead-NBA");
+      expect(nbaTile.getAttribute("href")).toBe("/nba");
+      // Headline rule 1 applies: one unofficial report is hedged.
+      expect(nbaTile.textContent).toContain("Report: Kyrie Irving's availability is in question");
+      expect(nbaTile.textContent).toContain("30h ago");
+      for (const league of ["NFL", "MLB", "CFB"]) {
+        expect(screen.getByTestId(`board-lead-${league}`).textContent).toContain("No lead story on this board");
+      }
+
+      await waitFor(() => expect(plausible).toHaveBeenCalledWith("homepage_hero", { props: { outcome: "fallback", boards_with_lead: 1 } }));
+      expect(plausible.mock.calls.filter(([event]) => event === "homepage_hero")).toHaveLength(1);
+    } finally {
+      delete window.plausible;
+    }
   });
 });

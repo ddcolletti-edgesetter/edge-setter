@@ -115,7 +115,17 @@ export function StoryCard({ story, variant = "feature", className, copyVariant =
               {slots.kicker.chip}
             </span>
           )}
-          {slots?.kicker.age && <span className="font-semibold normal-case tracking-normal text-[#94a3b8]">{slots.kicker.age}</span>}
+          {slots?.kicker.age && (
+            <span
+              className={cn(
+                "font-semibold normal-case tracking-normal text-[#94a3b8]",
+                slots.kicker.stale && "rounded-full border border-[#94a3b8]/40 px-2 py-0.5",
+              )}
+              data-slot="age"
+            >
+              {slots.kicker.age}
+            </span>
+          )}
         </div>
 
         {slots?.matchup && (
