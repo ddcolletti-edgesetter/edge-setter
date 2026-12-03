@@ -34,7 +34,9 @@
  * now also written to SITUATIONS_SNAPSHOT_DIR (default: the persistent
  * PIPELINE_DATA_DIR/DATA_DIR disk), at most once per SNAPSHOT_WRITE_INTERVAL per
  * shape, and a cold miss reads it back if it is younger than
- * SITUATIONS_SNAPSHOT_MAX_AGE_MS (6h). The board applies its own age cut to what
+ * SITUATIONS_SNAPSHOT_MAX_AGE_MS (30 min). Only the WARMUP_SHAPES get a file
+ * (the directory holds at most that many), empty builds are not saved, and no
+ * write happens before the boot warm-up window opens. The board applies its own age cut to what
  * it prints (withinBoardAge), so a snapshot from before a restart is served on
  * the same terms as a stale in-memory copy. SITUATIONS_SNAPSHOT=0 turns it off.
  *
@@ -150,8 +152,18 @@ const MAX_QUEUED_BUILDS = 4;
 /** Consecutive worker failures after which the worker is given up on. */
 const MAX_WORKER_FAILURES = 3;
 
-/** How old a disk snapshot may be and still be served on a cold miss. */
-const snapshotMaxAgeMs = () => envInt("SITUATIONS_SNAPSHOT_MAX_AGE_MS", 6 * 3_600_000, 0, 7 * 24 * 3_600_000);
+/**
+ * How old a disk snapshot may be and still be served on a cold miss.
+ *
+ * 30 minutes. Writes are throttled to one per shape per 5 minutes, and a Render
+ * deploy keeps the old instance serving (and writing) until the new one is
+ * healthy, so a deploy restart finds a snapshot a few minutes old. The boards
+ * that read this pass `poll: false`: whatever the first answer is stays on
+ * screen until a reload. 30 minutes is plenty for a deploy and bounds how old
+ * that answer can be. An instance that was down for longer gets a cold build
+ * (and a 503 + retry if the build misses the wait), not an hours-old board.
+ */
+const snapshotMaxAgeMs = () => envInt("SITUATIONS_SNAPSHOT_MAX_AGE_MS", 30 * 60_000, 0, 7 * 24 * 3_600_000);
 /**
  * At most one snapshot write per shape per interval. A build lands every ~45s
  * per shape under traffic; the snapshot only has to survive a restart, so
@@ -231,9 +243,66 @@ export function resolveSituationsSnapshotDir(): string | null {
   return base ? path.join(base, "situations-snapshots") : null;
 }
 
+/**
+ * The only shapes that get a snapshot: WARMUP_SHAPES, the shapes the client
+ * actually sends (four boards, homepage, story page).
+ *
+ * The cache key is built from the request's free-text fields (league, sport,
+ * situationType, lifecycle_state) and its numeric `limit` (any value 0–250,
+ * fractions included), so the set of keys a caller can produce is unbounded.
+ * Memory is capped by MAX_CACHE_ENTRIES; disk was not, and a disk filling up is
+ * how the September incident started. An allowlist caps the directory at
+ * WARMUP_SHAPES.length files whatever the query string says. Any other shape is
+ * still built and cached in memory as before; it just has no snapshot, so after
+ * a restart it is a cold build like it always was.
+ *
+ * Lazy because WARMUP_SHAPES is declared further down the module.
+ */
+let snapshotKeys: Set<string> | null = null;
+function isSnapshotShape(key: string): boolean {
+  snapshotKeys ??= new Set(WARMUP_SHAPES.map(situationsCacheKey));
+  return snapshotKeys.has(key);
+}
+
 function snapshotFile(dir: string, key: string): string {
   // The key is JSON of short query fields; hex keeps it a safe file name.
   return path.join(dir, `${Buffer.from(key).toString("hex").slice(0, 200)}.json`);
+}
+
+/**
+ * Writes are held until the boot warm-up window opens (scheduleSituationsWarmup):
+ * the boot ingestion cycle has settled and the floor after listen has passed.
+ * A build before that is served normally, but it does not replace the snapshot
+ * the previous process left: boot is when the DB is most likely to be mid-cycle
+ * or, as on 2026-06-26, freshly reseeded, and an empty or partial build saved
+ * then would be what the NEXT restart serves. Until the window opens, the
+ * previous process's snapshot is the better copy.
+ */
+let snapshotWritesOpen = false;
+
+/** Open snapshot writes. Called by the warm-up scheduler; exported for tests. */
+export function openSituationsSnapshotWrites(): void {
+  if (snapshotWritesOpen) return;
+  snapshotWritesOpen = true;
+  const dir = resolveSituationsSnapshotDir();
+  if (dir) void sweepSnapshotDir(dir);
+}
+
+/**
+ * Delete anything in the snapshot dir that is not a current shape's file: files
+ * of shapes since dropped from WARMUP_SHAPES, and `.tmp` files a crash left
+ * between write and rename. Keeps the directory at its fixed size across
+ * releases, not just within one process.
+ */
+async function sweepSnapshotDir(dir: string): Promise<void> {
+  try {
+    const keep = new Set(WARMUP_SHAPES.map((s) => path.basename(snapshotFile(dir, situationsCacheKey(s)))));
+    for (const name of await fs.promises.readdir(dir)) {
+      if (!keep.has(name)) await fs.promises.unlink(path.join(dir, name)).catch(() => undefined);
+    }
+  } catch (e: any) {
+    if (e?.code !== "ENOENT") console.warn(`[situations-cache] snapshot sweep failed: ${e?.message ?? e}`);
+  }
 }
 
 /** When each shape was last written, so writes are throttled per shape. */
@@ -249,6 +318,13 @@ const snapshotRead = new Map<string, Promise<CacheEntry | null>>();
  * the build that produced it.
  */
 function writeSnapshot(key: string, entry: CacheEntry): void {
+  if (!snapshotWritesOpen || !isSnapshotShape(key)) return;
+  // An empty build is not saved. Serving [] from disk adds nothing over a cold
+  // build, and an empty build is exactly what a reseeded or half-migrated DB
+  // produces; saving it would overwrite the last good copy. If the league
+  // really has gone quiet, the older non-empty snapshot simply ages out
+  // (SITUATIONS_SNAPSHOT_MAX_AGE_MS) because nothing rewrites it.
+  if (entry.payload.situations.length === 0) return;
   const dir = resolveSituationsSnapshotDir();
   if (!dir) return;
   const last = snapshotWrittenAt.get(key) ?? 0;
@@ -277,6 +353,7 @@ function writeSnapshot(key: string, entry: CacheEntry): void {
  * truth and a miss should not cost a disk read per request.
  */
 function readSnapshot(key: string, now: number): Promise<CacheEntry | null> {
+  if (!isSnapshotShape(key)) return Promise.resolve(null);
   const dir = resolveSituationsSnapshotDir();
   if (!dir) return Promise.resolve(null);
   const reading = snapshotRead.get(key);
@@ -829,14 +906,20 @@ export function scheduleSituationsWarmup(
   // snapshot?" can be answered from the log (X-Situations-Cache: snapshot).
   const snapshotDir = resolveSituationsSnapshotDir();
   console.log(`[situations-cache] disk snapshot: ${snapshotDir ?? "off (set PIPELINE_DATA_DIR, DATA_DIR or SITUATIONS_SNAPSHOT_DIR)"}`);
+  const listenedAt = Date.now();
+  // Snapshot writes open with the warm-up window, whether or not a warm-up runs
+  // (see snapshotWritesOpen). Opened before the warm-up builds, so they save.
+  const windowOpen = awaitWarmupWindow(after, listenedAt).then((w) => {
+    openSituationsSnapshotWrites();
+    return w;
+  });
   if (process.env.SITUATIONS_WARMUP === "0") return Promise.resolve();
   if (!situationsWorkerAvailable()) {
     console.log("[situations-cache] warm-up skipped: no worker, and warming in-thread would block the loop");
     return Promise.resolve();
   }
-  const listenedAt = Date.now();
   return (async () => {
-    const window = await awaitWarmupWindow(after, listenedAt);
+    const window = await windowOpen;
     console.log(
       `[situations-cache] warm-up starting ${window.waitedMs}ms after listen ` +
       `(ingestion-initial: ${window.gate}, floor ${warmupFloorMs()}ms, cap ${warmupMaxWaitMs()}ms, ` +
@@ -862,6 +945,7 @@ export function resetSituationsCache(): void {
   inFlight.clear();
   snapshotWrittenAt.clear();
   snapshotRead.clear();
+  snapshotWritesOpen = false; // a new process starts with writes held
 }
 
 /** Stop the worker and forget it. Safe to call when there is none. */
