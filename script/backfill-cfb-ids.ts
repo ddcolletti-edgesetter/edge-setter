@@ -10,11 +10,13 @@
  *   - Collisions, duplicates and situation-pinned games are SKIPPED and listed,
  *     never merged.
  *   - --apply first runs VACUUM INTO --backup (default
- *     /var/data/backups/pre-cfb-backfill-20261203.db) and refuses to go on if
- *     the backup fails, already exists, is under the database's live data size,
- *     fails quick_check, or holds a different games count. Then ONE immediate
- *     transaction re-plans under the write lock and applies every change; any
- *     error rolls all of it back. The restore command is printed at the end.
+ *     /var/data/backups/pre-cfb-backfill-<UTC stamp>.db) and refuses to go on
+ *     if the backup fails, already exists, is under the database's live data
+ *     size, fails quick_check, or holds a different games count. The per-table
+ *     counts run next, outside the lock. Then ONE immediate transaction
+ *     re-plans under the write lock (refusing if the plan changed since the
+ *     count) and applies every change; any error rolls all of it back. The
+ *     restore command is printed at the end.
  *
  * Usage (on the box that holds pipeline.db, from the repo root):
  *   npx tsx script/backfill-cfb-ids.ts                       # dry run
@@ -26,7 +28,7 @@
 import fs from "fs";
 import path from "path";
 import {
-  DEFAULT_BACKUP_PATH,
+  defaultBackupPath,
   formatCfbIdReport,
   handMapFromSource,
   runCfbIdBackfill,
@@ -58,7 +60,7 @@ try {
     storageDbPath,
     handMap: handMapFromSource(fs.readFileSync(handMapSource, "utf8")),
     apply,
-    backupPath: valueOf("--backup") ?? DEFAULT_BACKUP_PATH,
+    backupPath: valueOf("--backup") ?? defaultBackupPath(),
   });
   console.log(args.includes("--json") ? JSON.stringify(result, null, 2) : formatCfbIdReport(result));
   if (!apply) console.log("\n(dry run: nothing written)");

@@ -305,22 +305,81 @@ export function readCfbIdInputs(db: Database.Database): { rows: CfbGameRow[]; ex
 export interface CfbIdApplyCounts { [table: string]: number }
 
 /**
+ * The moves as a TEMP table, one row per move keyed by old id, for the tables
+ * updated in ONE joined pass (MOVE_JOIN_SQL). Dropped by applyCfbIdMoves.
+ */
+const MOVES_TABLE_DDL = `
+  DROP TABLE IF EXISTS temp.cfb_id_moves;
+  CREATE TEMP TABLE cfb_id_moves (
+    old_id TEXT PRIMARY KEY, new_id TEXT NOT NULL,
+    oa TEXT NOT NULL, oh TEXT NOT NULL, na TEXT NOT NULL, nh TEXT NOT NULL,
+    old_matchup TEXT NOT NULL, new_matchup TEXT NOT NULL
+  ) WITHOUT ROWID;`;
+
+/**
+ * Tables with no index leading with the moved column: raw_events.game_id is
+ * indexed only by partial indexes (event_type = 'line_move' / 'lineup_confirm')
+ * and situation_game_resolution.resolved_game_id not at all. One UPDATE per
+ * move was one full scan per move, inside the write lock (618 moves on prod
+ * on 2026-12-03). Each is ONE scan of the table here, each row looking its move
+ * up by the TEMP table's primary key. The other moved tables are updated per
+ * move by an index on game_id (games PK, idx_odds_snapshots_game_time,
+ * idx_live_signals_game_outcome, idx_outcomes_game).
+ */
+export const MOVE_JOIN_SQL = {
+  raw_events: `
+    UPDATE raw_events AS r SET
+      game_id = m.new_id,
+      team = CASE r.team WHEN m.oh THEN m.nh WHEN m.oa THEN m.na ELSE r.team END,
+      payload = CASE WHEN json_valid(r.payload) AND json_extract(r.payload, '$.matchup') = m.old_matchup
+                     THEN json_set(r.payload, '$.matchup', m.new_matchup) ELSE r.payload END
+    FROM temp.cfb_id_moves AS m
+    WHERE r.game_id = m.old_id`,
+  situation_game_resolution: `
+    UPDATE situation_game_resolution AS r SET resolved_game_id = m.new_id
+    FROM temp.cfb_id_moves AS m
+    WHERE r.resolved_game_id = m.old_id`,
+} as const;
+
+/**
  * Applies every move. The caller owns the transaction: run it inside
- * db.transaction(), so any error rolls every table back together.
+ * db.transaction(), so any error rolls every table back together (the TEMP
+ * table's creation included).
  */
 export function applyCfbIdMoves(db: Database.Database, moves: readonly CfbIdMove[]): CfbIdApplyCounts {
   const counts: CfbIdApplyCounts = {
     games: 0, odds_snapshots: 0, raw_events: 0, live_signals: 0, live_signals_headline: 0, outcomes: 0, situation_game_resolution: 0,
   };
   const has = (table: string) => tableExists(db, table);
+  db.exec(MOVES_TABLE_DDL);
+  try {
+    const load = db.prepare(`INSERT INTO temp.cfb_id_moves (old_id, new_id, oa, oh, na, nh, old_matchup, new_matchup)
+      VALUES (@oldId, @newId, @oa, @oh, @na, @nh, @oldMatchup, @newMatchup)`);
+    for (const move of moves) load.run(moveParams(move));
+    applyPerMove(db, moves, counts, has);
+    if (has("raw_events")) counts.raw_events = db.prepare(MOVE_JOIN_SQL.raw_events).run().changes;
+    if (has("situation_game_resolution")) {
+      counts.situation_game_resolution = db.prepare(MOVE_JOIN_SQL.situation_game_resolution).run().changes;
+    }
+  } finally {
+    db.exec("DROP TABLE IF EXISTS temp.cfb_id_moves");
+  }
+  return counts;
+}
+
+function moveParams(move: CfbIdMove) {
+  return {
+    oldId: move.oldId, newId: move.newId,
+    oa: move.old.away, oh: move.old.home, na: move.next.away, nh: move.next.home,
+    oldMatchup: `${move.old.away} @ ${move.old.home}`, newMatchup: `${move.next.away} @ ${move.next.home}`,
+  };
+}
+
+/** The tables with an index on the moved id: one indexed UPDATE per move. */
+function applyPerMove(db: Database.Database, moves: readonly CfbIdMove[], counts: CfbIdApplyCounts, has: (table: string) => boolean): void {
   const swap = (column: string) => `CASE ${column} WHEN @oh THEN @nh WHEN @oa THEN @na ELSE ${column} END`;
   const games = db.prepare(`UPDATE games SET id = @newId, away_team = @na, home_team = @nh, spread_team = ${swap("spread_team")} WHERE id = @oldId`);
   const snapshots = has("odds_snapshots") ? db.prepare(`UPDATE odds_snapshots SET game_id = @newId, spread_team = ${swap("spread_team")} WHERE game_id = @oldId`) : null;
-  const rawEvents = has("raw_events") ? db.prepare(`
-    UPDATE raw_events SET game_id = @newId, team = ${swap("team")},
-      payload = CASE WHEN json_valid(payload) AND json_extract(payload, '$.matchup') = @oldMatchup
-                     THEN json_set(payload, '$.matchup', @newMatchup) ELSE payload END
-    WHERE game_id = @oldId`) : null;
   const signals = has("live_signals") ? db.prepare(`
     UPDATE live_signals SET game_id = @newId, team = ${swap("team")},
       matchup = CASE matchup WHEN @oldMatchup THEN @newMatchup ELSE matchup END
@@ -328,29 +387,20 @@ export function applyCfbIdMoves(db: Database.Database, moves: readonly CfbIdMove
   const headlines = has("live_signals") ? db.prepare("SELECT id, headline FROM live_signals WHERE game_id = ?") : null;
   const setHeadline = has("live_signals") ? db.prepare("UPDATE live_signals SET headline = ? WHERE id = ?") : null;
   const outcomes = has("outcomes") ? db.prepare("UPDATE outcomes SET game_id = @newId WHERE game_id = @oldId") : null;
-  const resolution = has("situation_game_resolution")
-    ? db.prepare("UPDATE situation_game_resolution SET resolved_game_id = @newId WHERE resolved_game_id = @oldId") : null;
 
   for (const move of moves) {
-    const p = {
-      oldId: move.oldId, newId: move.newId,
-      oa: move.old.away, oh: move.old.home, na: move.next.away, nh: move.next.home,
-      oldMatchup: `${move.old.away} @ ${move.old.home}`, newMatchup: `${move.next.away} @ ${move.next.home}`,
-    };
+    const p = moveParams(move);
     const moved = games.run(p).changes;
     if (moved !== 1) throw new Error(`games ${move.oldId}: expected 1 row, updated ${moved}`);
     counts.games += moved;
     counts.odds_snapshots += snapshots?.run(p).changes ?? 0;
-    counts.raw_events += rawEvents?.run(p).changes ?? 0;
     counts.live_signals += signals?.run(p).changes ?? 0;
     for (const row of (headlines?.all(move.newId) ?? []) as { id: string; headline: string | null }[]) {
       const next = renamedHeadline(row.headline, move);
       if (next !== null) { setHeadline!.run(next, row.id); counts.live_signals_headline++; }
     }
     counts.outcomes += outcomes?.run(p).changes ?? 0;
-    counts.situation_game_resolution += resolution?.run(p).changes ?? 0;
   }
-  return counts;
 }
 
 /**
@@ -424,7 +474,15 @@ export function takeVacuumBackup(db: Database.Database, target: string, mainFile
 
 /* ─── One run ────────────────────────────────────────────────────────────── */
 
-export const DEFAULT_BACKUP_PATH = "/var/data/backups/pre-cfb-backfill-20261203.db";
+/**
+ * /var/data/backups/pre-cfb-backfill-<UTC stamp>.db, e.g.
+ * pre-cfb-backfill-20261205T201530Z.db: a second run never collides with the
+ * first one's backup (takeVacuumBackup refuses an existing target).
+ */
+export function defaultBackupPath(now: Date = new Date()): string {
+  const stamp = now.toISOString().replace(/\.\d{3}Z$/, "Z").replace(/[-:]/g, "");
+  return `/var/data/backups/pre-cfb-backfill-${stamp}.db`;
+}
 
 export interface CfbIdRunOptions {
   readonly dbPath: string;
@@ -432,8 +490,18 @@ export interface CfbIdRunOptions {
   readonly handMap: Readonly<Record<string, string>>;
   readonly apply?: boolean;
   readonly backupPath?: string;
+  /** Tests only: runs after the per-table count, before the write lock is taken. */
+  readonly beforeWriteLock?: (db: Database.Database) => void;
   /** Tests only: runs inside the transaction after every update, before commit. */
   readonly beforeCommit?: (db: Database.Database) => void;
+}
+
+/** What a plan moves and skips, for comparing the counted plan to the applied one. */
+function planKey(plan: CfbIdPlan): string {
+  return JSON.stringify({
+    moves: plan.moves.map((m) => [m.oldId, m.newId]),
+    skipped: plan.skipped.map((s) => [s.oldId, s.newId, s.reasons]),
+  });
 }
 
 export interface CfbIdRunResult {
@@ -469,16 +537,24 @@ export function runCfbIdBackfill(options: CfbIdRunOptions): CfbIdRunResult {
       return { mode: "dry-run", plan, columns: countCfbIdColumns(plan, db, storage), backup: null, applied: null, restoreCommand: null };
     }
 
-    const backupPath = options.backupPath ?? DEFAULT_BACKUP_PATH;
+    const backupPath = options.backupPath ?? defaultBackupPath();
     // Throws (and nothing is written) when the backup is missing, short or bad.
     const backup = takeVacuumBackup(db, backupPath, options.dbPath);
+    // The per-table counts are full scans of the largest tables (raw_events,
+    // situation_events) and only inform the report, so they run BEFORE the
+    // write lock, against a plan made then. They are as of that moment.
+    const counted = planNow();
+    const columns = countCfbIdColumns(counted, db, storage);
+    options.beforeWriteLock?.(db);
     let plan: CfbIdPlan | null = null;
-    let columns: CfbIdColumnCount[] = [];
     let applied: CfbIdApplyCounts | null = null;
     // One write transaction for every table; any throw rolls all of it back.
     db.transaction(() => {
       plan = planNow(); // re-planned under the write lock
-      columns = countCfbIdColumns(plan, db, storage);
+      // The report would describe a different plan than the one applied.
+      if (planKey(plan) !== planKey(counted)) {
+        throw new Error("the plan changed between the per-table count and the write lock (CFB games were written meanwhile); nothing applied, run again with a new --backup");
+      }
       applied = applyCfbIdMoves(db, plan.moves);
       options.beforeCommit?.(db);
     }).immediate();

@@ -4,7 +4,9 @@ import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync }
 import { tmpdir } from "os";
 import { join, resolve } from "path";
 import {
+  defaultBackupPath,
   handMapFromSource,
+  MOVE_JOIN_SQL,
   planCfbIdBackfill,
   readCfbIdInputs,
   renamedHeadline,
@@ -250,6 +252,26 @@ describe("--apply", () => {
     expect(snapshot(db)).toEqual(before);
   });
 
+  it("counts before the write lock, and refuses (writing nothing) if the plan changed since", () => {
+    const { db, backup } = freshCopy();
+    const before = snapshot(db);
+    expect(() => runCfbIdBackfill({
+      dbPath: db, handMap: HAND, apply: true, backupPath: backup,
+      // Another writer adds a legacy-coded game between the count and the lock.
+      beforeWriteLock: (open) => {
+        open.prepare(`INSERT INTO games (id, league, home_team, away_team, home_team_name, away_team_name, game_time, created_at, updated_at)
+          VALUES ('CFB_2026_09_19_FLA_DUK', 'CFB', 'DUK', 'FLA', 'James Madison Dukes', 'Liberty Flames', '2026-09-19T23:00:00Z', 't', 't')`).run();
+      },
+    })).toThrow(/plan changed between the per-table count and the write lock/);
+    const after = snapshot(db);
+    expect({ ...after, games: after.games.filter((g) => (g as { id: string }).id !== "CFB_2026_09_19_FLA_DUK") }).toEqual(before);
+  });
+
+  it("the default backup name carries the run's UTC time, not a fixed date", () => {
+    expect(defaultBackupPath(new Date("2026-12-05T20:15:30.123Z"))).toBe("/var/data/backups/pre-cfb-backfill-20261205T201530Z.db");
+    expect(defaultBackupPath(new Date("2027-01-02T03:04:05Z"))).toBe("/var/data/backups/pre-cfb-backfill-20270102T030405Z.db");
+  });
+
   it("refuses to run, writing nothing, when the backup cannot be taken", () => {
     const { db, backup } = freshCopy();
     const before = snapshot(db);
@@ -274,4 +296,105 @@ describe("inputs", () => {
       open.close();
     }
   });
+});
+
+/* ─── At prod scale: one pass over raw_events, not one per move ─────────── */
+
+describe("--apply at prod scale", () => {
+  // Prod on 2026-12-03: 618 moves. raw_events has only PARTIAL indexes
+  // leading with game_id, so a per-move UPDATE was a full scan per move.
+  const MOVES = 618;
+  const FILLER = 200_000;
+  // prod's raw_events indexes (store.ts), so the planner sees what prod's sees.
+  const PROD_RAW_EVENT_INDEXES = `
+    CREATE INDEX idx_raw_events_processed ON raw_events(processed);
+    CREATE INDEX idx_raw_events_league ON raw_events(league);
+    CREATE INDEX idx_raw_events_source_received ON raw_events(source_id, received_at);
+    CREATE INDEX idx_raw_events_league_received ON raw_events(league, received_at);
+    CREATE INDEX idx_raw_events_source_player ON raw_events(source_id, player);
+    CREATE INDEX idx_raw_events_league_processed_received ON raw_events(league, processed, received_at);
+    CREATE INDEX idx_raw_events_lineup_confirm_combo ON raw_events(game_id, team, player) WHERE event_type='lineup_confirm';
+    CREATE INDEX idx_raw_events_line_move_game ON raw_events(game_id, received_at) WHERE event_type='line_move';
+    CREATE INDEX idx_odds_snapshots_game_time ON odds_snapshots(game_id, snapshot_at DESC);
+    CREATE INDEX idx_outcomes_game ON outcomes(game_id, signal_id);
+    CREATE INDEX idx_live_signals_game_outcome ON live_signals(game_id);
+  `;
+  let big: string;
+
+  /** 618 Liberty @ James Madison games on distinct dates: every one moves FLA_DUK -> LIB_JMU. */
+  const gameId = (i: number) => {
+    const d = new Date(Date.UTC(2019, 0, 1) + i * 86_400_000).toISOString().slice(0, 10).replace(/-/g, "_");
+    return `CFB_${d}_FLA_DUK`;
+  };
+
+  beforeAll(() => {
+    big = join(dir, "prod-scale.db");
+    const db = new Database(big);
+    db.pragma("journal_mode = WAL");
+    db.exec(DDL + PROD_RAW_EVENT_INDEXES);
+    const t = "2026-09-01T00:00:00Z";
+    const game = db.prepare(`INSERT INTO games (id, league, home_team, away_team, home_team_name, away_team_name, game_time, spread_team, created_at, updated_at)
+      VALUES (?, 'CFB', 'DUK', 'FLA', 'James Madison Dukes', 'Liberty Flames', ?, 'DUK', ?, ?)`);
+    const raw = db.prepare(`INSERT INTO raw_events (id, source_id, source_type, league, game_id, team, event_type, payload, created_at, received_at)
+      VALUES (?, ?, 'odds', ?, ?, ?, ?, ?, ?, ?)`);
+    const res = db.prepare("INSERT INTO situation_game_resolution (situation_id, resolved_game_id) VALUES (?, ?)");
+    db.transaction(() => {
+      for (let i = 0; i < MOVES; i++) {
+        const id = gameId(i);
+        game.run(id, t, t, t);
+        raw.run(`raw-${id}`, "the-odds-api", "CFB", id, "DUK", "line_move", JSON.stringify({ matchup: "FLA @ DUK", open_line: -3.5, current_line: -6 }), t, t);
+        res.run(`sit-res-${id}`, id);
+      }
+      const leagues = ["NFL", "NBA", "MLB", "NHL", "CFB"];
+      const types = ["line_move", "injury_report", "lineup_confirm", "news"];
+      for (let i = 0; i < FILLER; i++) {
+        const league = leagues[i % leagues.length];
+        raw.run(`filler-${i}`, i % 3 ? "espn" : "the-odds-api", league, i % 4 ? `${league}_2026_11_${String(1 + (i % 28)).padStart(2, "0")}_A${i % 97}_H${i % 89}` : null,
+          `T${i % 50}`, types[i % types.length], JSON.stringify({ matchup: `A${i % 97} @ H${i % 89}`, note: "x".repeat(200), i }), t, t);
+      }
+      for (let i = 0; i < 5_000; i++) res.run(`filler-res-${i}`, `NFL_2026_11_01_A${i}_H${i}`);
+    })();
+    // Compacted so the backup's size guard passes. Uncompacted, these inserts
+    // leave half-full b-tree pages, VACUUM INTO repacks them, and the correct
+    // copy comes out under (page_count - freelist_count) * page_size: the guard
+    // refuses it (111562752 < 115929088 bytes here). That guard is a separate
+    // open question; this test measures the apply.
+    db.exec("VACUUM");
+    db.pragma("wal_checkpoint(TRUNCATE)");
+    db.close();
+  }, 120_000);
+
+  it("plans raw_events and situation_game_resolution as one scan each, the move found by primary key", () => {
+    const db = new Database(join(dir, "plan.db"));
+    try {
+      db.exec(DDL + PROD_RAW_EVENT_INDEXES);
+      db.exec("CREATE TEMP TABLE cfb_id_moves (old_id TEXT PRIMARY KEY, new_id TEXT NOT NULL, oa TEXT NOT NULL, oh TEXT NOT NULL, na TEXT NOT NULL, nh TEXT NOT NULL, old_matchup TEXT NOT NULL, new_matchup TEXT NOT NULL) WITHOUT ROWID");
+      for (const sql of Object.values(MOVE_JOIN_SQL)) {
+        const plan = (db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all() as { detail: string }[]).map((r) => r.detail);
+        expect(plan).toEqual(["SCAN r", "SEARCH m USING PRIMARY KEY (old_id=?)"]);
+      }
+    } finally {
+      db.close();
+    }
+  });
+
+  it(`applies ${MOVES} moves over ${FILLER} filler raw_events rows`, () => {
+    const copy = join(dir, "prod-scale-run.db");
+    copyFileSync(big, copy);
+    const started = performance.now();
+    const result = runCfbIdBackfill({ dbPath: copy, handMap: HAND, apply: true, backupPath: join(dir, "backups", "prod-scale.db") });
+    const ms = performance.now() - started;
+    console.log(`[cfb-id-backfill test] apply: ${MOVES} moves, ${FILLER + MOVES} raw_events rows, ${ms.toFixed(0)}ms (backup + count + transaction)`);
+    expect(result.plan.moves).toHaveLength(MOVES);
+    expect(result.applied).toMatchObject({ games: MOVES, raw_events: MOVES, situation_game_resolution: MOVES, odds_snapshots: 0, outcomes: 0 });
+    expect(one(copy, "SELECT COUNT(*) n FROM raw_events WHERE game_id GLOB 'CFB_*_LIB_JMU'")).toEqual({ n: MOVES });
+    expect(one(copy, "SELECT COUNT(*) n FROM raw_events WHERE game_id GLOB '*_FLA_DUK'")).toEqual({ n: 0 });
+    expect(one(copy, `SELECT team, json_extract(payload, '$.matchup') matchup FROM raw_events WHERE id = 'raw-${gameId(0)}'`)).toEqual({ team: "JMU", matchup: "LIB @ JMU" });
+    expect(one(copy, "SELECT COUNT(*) n FROM situation_game_resolution WHERE resolved_game_id GLOB '*_LIB_JMU'")).toEqual({ n: MOVES });
+    // Filler untouched.
+    expect(one(copy, "SELECT COUNT(*) n FROM raw_events WHERE id LIKE 'filler-%' AND game_id LIKE 'CFB%LIB%'")).toEqual({ n: 0 });
+    expect(one(copy, "SELECT payload FROM raw_events WHERE id = 'filler-7'")).toEqual({
+      payload: JSON.stringify({ matchup: "A7 @ H7", note: "x".repeat(200), i: 7 }),
+    });
+  }, 120_000);
 });
