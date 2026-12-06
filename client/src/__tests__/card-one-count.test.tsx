@@ -14,7 +14,7 @@
  * check every printed count on the card reads 1 / "Single report".
  */
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import React from "react";
 import { cleanup, render } from "@testing-library/react";
 
@@ -32,6 +32,15 @@ import { buildBoardTickerItems } from "@/components/LiveTicker";
 afterEach(cleanup);
 
 const T0 = "2026-12-02T15:00:00.000Z";
+
+// The fixtures are dated around T0, and the board reads ages off the wall
+// clock (the signal rail drops rows older than 48h). Pin "now" to an hour
+// after T0, before the module-level fixtures below are built, so the file
+// does not go red once T0 ages out. Only Date is faked: React's timers run.
+vi.useFakeTimers({ toFake: ["Date"] });
+vi.setSystemTime(new Date(Date.parse(T0) + 3_600_000));
+afterAll(() => vi.useRealTimers());
+
 const hoursAgo = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString();
 
 /**
