@@ -52,7 +52,7 @@
  */
 
 import Database from "better-sqlite3";
-import { existsSync, mkdirSync, statSync } from "fs";
+import { closeSync, existsSync, mkdirSync, openSync, statSync, unlinkSync } from "fs";
 import { dirname } from "path";
 import { legacyTeamCode, teamCode, ODDS_API_CFB_NAME_ALIASES } from "./odds-team-codes";
 import { cfbTeamFor } from "./cfb-game-tokens";
@@ -458,32 +458,59 @@ export interface BackupResult {
 export const BACKUP_CHECKED_TABLES = ["games", "odds_snapshots", "raw_events", "live_signals", "outcomes", "situation_game_resolution"] as const;
 
 export interface BackupHooks {
-  /** Tests only: runs after VACUUM INTO, before the after-counts and the copy checks. */
+  /** Tests only: runs after VACUUM INTO, before the after-counts and the copy checks (a throw here is a failed check). */
   readonly afterVacuumInto?: (db: Database.Database, target: string) => void;
 }
 
 /**
  * VACUUM INTO `target`, then refuse (throw) unless the copy is complete:
- *   - the target must not exist (VACUUM INTO also refuses);
+ *   - the target must not exist: it is claimed with an exclusive create (an
+ *     empty file, which VACUUM INTO accepts), so a file that appears between
+ *     the check and the copy is refused too, never written over;
  *   - the copy must pass quick_check;
- *   - games: the copy holds exactly the live count (taken after the copy);
- *   - every table apply updates (BACKUP_CHECKED_TABLES): the copy's row count
- *     lies between the live counts taken just before and just after VACUUM
- *     INTO. The service keeps writing (raw_events above all) while the copy is
- *     taken, so the copy's snapshot can sit anywhere in that range; outside
- *     it, rows are missing or extra. Either order is accepted, for a table
- *     shrinking meanwhile (a retention sweep).
+ *   - every table apply updates (BACKUP_CHECKED_TABLES, games included): the
+ *     copy's row count lies between the live counts taken just before and
+ *     just after VACUUM INTO. The service keeps writing (raw_events above
+ *     all, games when a feed adds one) while the copy is taken, so the copy's
+ *     snapshot can sit anywhere in that range; outside it, rows are missing
+ *     or extra. Either order is accepted, for a table shrinking meanwhile (a
+ *     retention sweep).
+ * Any failure once the target is claimed (VACUUM INTO itself, or a check)
+ * deletes the file this call created, so a refused copy is never left where
+ * it could be restored from. A file that existed before the call is never
+ * touched.
  * The file sizes are returned and printed, never compared: see liveBytes.
  */
 export function takeVacuumBackup(db: Database.Database, target: string, mainFile: string, hooks: BackupHooks = {}): BackupResult {
   if (existsSync(target)) throw new Error(`backup ${target} already exists; refusing to overwrite it`);
   mkdirSync(dirname(target), { recursive: true });
+  try {
+    closeSync(openSync(target, "wx"));
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "EEXIST") throw new Error(`backup ${target} already exists; refusing to overwrite it`);
+    throw err;
+  }
+  try {
+    return copyAndCheck(db, target, mainFile, hooks);
+  } catch (err) {
+    let removed: string;
+    try {
+      unlinkSync(target);
+      removed = `deleted the refused backup ${target}`;
+    } catch (unlinkErr) {
+      removed = `could NOT delete the refused backup ${target} (${(unlinkErr as Error).message}); delete it by hand, never restore from it`;
+    }
+    throw new Error(`${(err as Error).message}; ${removed}`);
+  }
+}
+
+/** takeVacuumBackup's copy and checks, into a target it has already claimed. */
+function copyAndCheck(db: Database.Database, target: string, mainFile: string, hooks: BackupHooks): BackupResult {
   const tableNames = BACKUP_CHECKED_TABLES.filter((table) => tableExists(db, table));
   const countAll = (on: Database.Database) =>
     Object.fromEntries(tableNames.map((table) => [table, on.prepare(`SELECT COUNT(*) FROM ${table}`).pluck().get() as number]));
   const before = countAll(db);
   db.prepare("VACUUM INTO ?").run(target);
-  if (!existsSync(target)) throw new Error(`VACUUM INTO did not create ${target}`);
   hooks.afterVacuumInto?.(db, target);
   const after = countAll(db);
   const bytes = statSync(target).size;
@@ -501,7 +528,6 @@ export function takeVacuumBackup(db: Database.Database, target: string, mainFile
     for (const table of tableNames) {
       tables[table] = { before: before[table], copy: copied[table], after: after[table] };
     }
-    if (copied.games !== after.games) throw new Error(`backup holds ${copied.games} games rows, the database ${after.games}`);
     for (const table of tableNames) {
       const low = Math.min(before[table], after[table]);
       const high = Math.max(before[table], after[table]);
