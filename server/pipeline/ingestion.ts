@@ -303,16 +303,16 @@ export async function runIngestionCycle(opts: { includeFastTier?: boolean } = {}
       ? await trackJob("ingest:x-tier1", () => ingestXTier1().catch((e: Error) => {
           xTier1Error = e.message;
           console.error("[ingestion] X tier1 error:", e.message);
-          return { created: 0, skipped: 0, noise: 0, rate_limited: false };
+          return { created: 0, skipped: 0, noise: 0, rate_limited: false, usage_capped: false };
         }))
-      : { created: 0, skipped: 0, noise: 0, rate_limited: false };
+      : { created: 0, skipped: 0, noise: 0, rate_limited: false, usage_capped: false };
 
     if (includeFastTier) {
       logIngestion(
         "XTier1",
         runId,
         "x.com",
-        `X Tier1: ${x_tier1.created} created / ${x_tier1.skipped} skipped / ${x_tier1.noise} noise${x_tier1.rate_limited ? " [RATE LIMITED]" : ""}`,
+        `X Tier1: ${x_tier1.created} created / ${x_tier1.skipped} skipped / ${x_tier1.noise} noise${x_tier1.rate_limited ? " [RATE LIMITED]" : ""}${x_tier1.usage_capped ? " [USAGE CAP 402]" : ""}`,
         xTier1Error,
       );
     }
@@ -321,20 +321,22 @@ export async function runIngestionCycle(opts: { includeFastTier?: boolean } = {}
     const hourET = (new Date().getUTCHours() - 5 + 24) % 24;
     const isTier2Window = hourET >= 8 && hourET < 24;
 
-    let x_tier2: { created: number; skipped: number; noise: number; rate_limited: boolean } | null = null;
-    if (isTier2Window && !x_tier1.rate_limited) {
+    let x_tier2: { created: number; skipped: number; noise: number; rate_limited: boolean; usage_capped: boolean } | null = null;
+    // Tier2 has its own budget pool, so tier1 spending its share no longer
+    // blocks it. A 402 on tier1 does: the account is out of credits.
+    if (isTier2Window && !x_tier1.usage_capped) {
       let xTier2Error: string | undefined;
       x_tier2 = await trackJob("ingest:x-tier2", () => ingestXTier2().catch((e: Error) => {
         xTier2Error = e.message;
         console.error("[ingestion] X tier2 error:", e.message);
-        return { created: 0, skipped: 0, noise: 0, rate_limited: false };
+        return { created: 0, skipped: 0, noise: 0, rate_limited: false, usage_capped: false };
       }));
 
       logIngestion(
         "XTier2",
         runId,
         "x.com",
-        `X Tier2: ${x_tier2.created} created / ${x_tier2.skipped} skipped / ${x_tier2.noise} noise${x_tier2.rate_limited ? " [RATE LIMITED]" : ""}`,
+        `X Tier2: ${x_tier2.created} created / ${x_tier2.skipped} skipped / ${x_tier2.noise} noise${x_tier2.rate_limited ? " [RATE LIMITED]" : ""}${x_tier2.usage_capped ? " [USAGE CAP 402]" : ""}`,
         xTier2Error,
       );
     }
@@ -514,7 +516,7 @@ export async function runFastIngestionCycle(): Promise<{
       ingestXTier1().catch((e: Error) => {
         xTier1Error = e.message;
         console.error("[ingestion] X tier1 error:", e.message);
-        return { created: 0, skipped: 0, noise: 0, rate_limited: false };
+        return { created: 0, skipped: 0, noise: 0, rate_limited: false, usage_capped: false };
       }),
       ingestCFBSchoolSIDFeeds().catch((e: Error) => {
         cfbSIDError = e.message;
@@ -527,7 +529,7 @@ export async function runFastIngestionCycle(): Promise<{
       "FastTier",
       runId,
       "x.com+cfb-school-sources",
-      `X Tier1: ${x_tier1.created} created / ${x_tier1.skipped} skipped${x_tier1.rate_limited ? " [RATE LIMITED]" : ""} · SID feeds: ${cfb_sid.created} created / ${cfb_sid.skipped} skipped across ${POWER4_SOURCES.length} schools`,
+      `X Tier1: ${x_tier1.created} created / ${x_tier1.skipped} skipped${x_tier1.rate_limited ? " [RATE LIMITED]" : ""}${x_tier1.usage_capped ? " [USAGE CAP 402]" : ""} · SID feeds: ${cfb_sid.created} created / ${cfb_sid.skipped} skipped across ${POWER4_SOURCES.length} schools`,
       [xTier1Error, cfbSIDError].filter(Boolean).join("; ") || undefined,
     );
 

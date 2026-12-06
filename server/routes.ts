@@ -1,4 +1,5 @@
 import type { Express } from "express";
+import { getXApiStatus } from "./pipeline/adapters/x-twitter";
 import { Server } from "http";
 import { storage, getStorageDb, getAlertPreferences, upsertAlertPreferences, getActiveAlertUsers, getPushSubscriptions, upsertPushSubscription, deletePushSubscription, getAllPipelineHealth, getAllBackfillProgress } from "./storage";
 import { getLeaderboard } from "./leaderboard-cache";
@@ -1897,6 +1898,11 @@ export function registerRoutes(httpServer: Server, app: Express) {
     // Pipeline health (edge_setter.db)
     const pipeline_health = getAllPipelineHealth();
 
+    // X API: 402 usage-cap state, request budget, posts read today + cost estimate.
+    // In-memory state of this process (see x-twitter.ts getXApiStatus).
+    let x_api: ReturnType<typeof getXApiStatus> | { error: string };
+    try { x_api = getXApiStatus(); } catch (e: any) { x_api = { error: e?.message ?? String(e) }; }
+
     // Signal volume by league — last 24h (pipeline.db)
     let signal_volume: Array<{ league: string; count: number }> = [];
     let alerts_today = 0;
@@ -1977,6 +1983,7 @@ export function registerRoutes(httpServer: Server, app: Express) {
 
     return res.json({
       pipeline_health,
+      x_api,
       signal_volume,
       subscribers,
       alerts_today,

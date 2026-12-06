@@ -12,22 +12,30 @@
  *   - No real-time filtered stream (Pro only)
  *
  * Strategy:
- *   - Tier 1 nationals polled every 15 min (matches ingestion cycle)
- *   - Tier 2 beats polled every 30 min (separate scheduler call)
- *   - Uses user timeline endpoint — pulls last 10 tweets per account
- *   - Deduplicates by tweet ID stored in seen set
+ *   - Tier 1 nationals: fast cycle, every 5 min in active hours (ingestion.ts)
+ *   - Tier 2 beats: standard cycle, every 15 min inside the tier2 window
+ *   - CFB school SID accounts (cfb-school-sid.ts) fetch through fetchRecentTweets
+ *   - search/recent with since_id per handle (persisted in x_since_ids), so each
+ *     call returns only posts newer than the last one seen — usually none
+ *   - Request budget comes from the x-rate-limit-* headers and is split into
+ *     tier1 / tier2 / sid pools (x-rate-budget.ts); each tier rotates its
+ *     starting account so a short budget still reaches every account
+ *   - HTTP 402 (credits depleted) stops the cycle and pauses all X polling
+ *   - Dedupe by tweet id, seeded at boot from stored x_* raw_events
  *   - Cross-references: if same player/event seen from 2+ sources → confidence bump
- *
- * Rate limit budget (Basic, 500k/month):
- *   - 12 tier1 accounts × 10 tweets × 96 cycles/day = 11,520/day
- *   - 60 tier2 accounts × 10 tweets × 48 cycles/day = 28,800/day
- *   - Total: ~40,320/day × 30 = ~1.2M/month
- *   - OVER BUDGET on tier2 at full frequency
- *   - Solution: tier2 polls only during active hours (8am-midnight ET = 16hrs)
- *     60 × 10 × 32 cycles = 19,200/day → safe
+ *   - Cost: posts read per UTC day × X_POST_READ_UNIT_USD, logged after each run
  */
 
-import { insertRawEvent, getRawEvents } from "../store";
+import {
+  insertRawEvent,
+  getRawEvents,
+  loadXSinceIds,
+  saveXSinceId,
+  deleteXSinceId,
+  loadStoredXTweetIds,
+  addXUsage,
+  getXUsage,
+} from "../store";
 import { createHash } from "crypto";
 import {
   ALL_NFL_SOURCES,
@@ -35,32 +43,119 @@ import {
   getSourceByHandle,
   type XSourceAccount,
 } from "./x-source-manifest";
+import { XRateBudget, type XPool, type XRateBudgetSnapshot } from "./x-rate-budget";
 
 const BEARER_TOKEN = process.env.TWITTER_BEARER_TOKEN;
 const X_API_BASE   = "https://api.twitter.com/2";
 
-// ─── Rate limit state ─────────────────────────────────────────────────────────
+function envNumber(name: string, fallback: number): number {
+  const n = Number(process.env[name]);
+  return Number.isFinite(n) && n > 0 ? n : fallback;
+}
 
-let _rateLimitResetAt: number = 0;
-let _requestsThisWindow: number = 0;
-const MAX_REQUESTS_PER_WINDOW = 15; // Basic tier: 15 requests per 15-min window
+// ─── Request budget ───────────────────────────────────────────────────────────
+// One X endpoint (search/recent), one per-app window, three pools. See
+// x-rate-budget.ts for why. Tier1 has the largest share and never loses it to
+// tier2 or the SID batch.
 
-function isRateLimited(): boolean {
-  if (Date.now() > _rateLimitResetAt) {
-    _requestsThisWindow = 0;
-    _rateLimitResetAt = Date.now() + 15 * 60 * 1000;
+const WINDOW_MS = 15 * 60 * 1000;
+export const X_POOL_CADENCE_MS: Record<XPool, number> = {
+  tier1: 5 * 60 * 1000,   // fast cycle
+  sid:   5 * 60 * 1000,   // fast cycle
+  tier2: 15 * 60 * 1000,  // standard cycle
+};
+
+const _budget = new XRateBudget({
+  shares: { tier1: 0.6, tier2: 0.25, sid: 0.15 },
+  // Used only until the first response carries x-rate-limit-limit.
+  fallbackLimit: envNumber("X_RATE_LIMIT_FALLBACK", 15),
+  windowMs: WINDOW_MS,
+});
+
+/** Budget check for the CFB school SID X polling, which fetches through this
+ *  module but has its own pool. */
+export function xSearchRateLimited(pool: XPool = "sid"): boolean {
+  return !BEARER_TOKEN || isXUsageCapped() || !_budget.canSpend(pool);
+}
+
+function rateHeaders(res: Response) {
+  return {
+    limit:     res.headers.get("x-rate-limit-limit"),
+    remaining: res.headers.get("x-rate-limit-remaining"),
+    reset:     res.headers.get("x-rate-limit-reset"),
+  };
+}
+
+// ─── Usage cap (HTTP 402) ─────────────────────────────────────────────────────
+// A 402 means the account is out of credits. Every request after it fails the
+// same way, so the cycle stops at the first one and nothing else goes out until
+// the retry time. Then one request probes; if it succeeds the cap clears.
+// Logged at error level at most once an hour, and visible on
+// GET /api/admin/ops-dashboard as x_api.usage_cap.
+
+const USAGE_CAP_RETRY_MS = envNumber("X_USAGE_CAP_RETRY_MIN", 15) * 60 * 1000;
+const USAGE_CAP_LOG_EVERY_MS = 60 * 60 * 1000;
+
+export interface XUsageCapState {
+  active: boolean;
+  first_seen_at: string | null;  // start of the current outage
+  last_seen_at: string | null;   // most recent 402
+  retry_at: string | null;       // next probe allowed at
+  hits: number;                  // 402s in the current outage
+  detail: string | null;         // body snippet from the last 402
+}
+
+const _usageCap = {
+  active: false,
+  firstSeenAt: 0,
+  lastSeenAt: 0,
+  retryAt: 0,
+  hits: 0,
+  lastLoggedAt: 0,
+  detail: null as string | null,
+};
+
+function isXUsageCapped(now = Date.now()): boolean {
+  return _usageCap.active && now < _usageCap.retryAt;
+}
+
+function noteUsageCap(username: string, body: string): void {
+  const now = Date.now();
+  if (!_usageCap.active) { _usageCap.firstSeenAt = now; _usageCap.hits = 0; }
+  _usageCap.active = true;
+  _usageCap.lastSeenAt = now;
+  _usageCap.retryAt = now + USAGE_CAP_RETRY_MS;
+  _usageCap.hits++;
+  _usageCap.detail = body.slice(0, 200);
+  if (now - _usageCap.lastLoggedAt >= USAGE_CAP_LOG_EVERY_MS) {
+    _usageCap.lastLoggedAt = now;
+    console.error(
+      `[x-twitter] USAGE_CAP (402): X API credits depleted — all X polling paused, next probe ${new Date(_usageCap.retryAt).toISOString()}. ` +
+      `Outage since ${new Date(_usageCap.firstSeenAt).toISOString()}, ${_usageCap.hits} hit(s). ` +
+      `Last account: ${username}. Body: ${_usageCap.detail}`,
+    );
   }
-  return _requestsThisWindow >= MAX_REQUESTS_PER_WINDOW;
 }
 
-/** Shared-budget check for other adapters (e.g. CFB school SID X polling)
- *  that fetch through this module's rate-limit window. */
-export function xSearchRateLimited(): boolean {
-  return !BEARER_TOKEN || isRateLimited();
+function clearUsageCap(): void {
+  if (!_usageCap.active) return;
+  console.log(`[x-twitter] USAGE_CAP cleared — X API answered 200 after an outage since ${new Date(_usageCap.firstSeenAt).toISOString()}`);
+  _usageCap.active = false;
+  _usageCap.hits = 0;
+  _usageCap.detail = null;
+  _usageCap.lastLoggedAt = 0;
 }
 
-function recordRequest() {
-  _requestsThisWindow++;
+export function getXUsageCapState(): XUsageCapState {
+  const iso = (t: number) => (t ? new Date(t).toISOString() : null);
+  return {
+    active: _usageCap.active,
+    first_seen_at: _usageCap.active ? iso(_usageCap.firstSeenAt) : null,
+    last_seen_at: iso(_usageCap.lastSeenAt),
+    retry_at: _usageCap.active ? iso(_usageCap.retryAt) : null,
+    hits: _usageCap.hits,
+    detail: _usageCap.detail,
+  };
 }
 
 // ─── Fetch-outcome metrics ──────────────────────────────────────────────────────
@@ -70,9 +165,10 @@ export interface XFetchStats {
   ok: number;             // 200 with >=1 tweet
   empty: number;          // 200 with zero tweets
   no_token: number;       // TWITTER_BEARER_TOKEN unset
-  rate_limited: number;   // 429
+  rate_limited: number;   // 429, or skipped because the pool/endpoint budget is spent
   auth_error: number;     // 401 / 403 — token rejected / forbidden
   usage_cap: number;      // 402 — credits depleted / billing
+  usage_cap_skipped: number; // not sent because a 402 is still in effect
   http_error: number;     // other non-2xx
   network_error: number;  // fetch threw
   last_error?: string;    // most recent classified failure + body snippet
@@ -80,7 +176,7 @@ export interface XFetchStats {
 
 const _fetchStats: XFetchStats = {
   ok: 0, empty: 0, no_token: 0, rate_limited: 0,
-  auth_error: 0, usage_cap: 0, http_error: 0, network_error: 0,
+  auth_error: 0, usage_cap: 0, usage_cap_skipped: 0, http_error: 0, network_error: 0,
 };
 
 export function getXFetchStats(): XFetchStats { return { ..._fetchStats }; }
@@ -95,6 +191,138 @@ function classifyXStatus(status: number, body: string): string {
   return `HTTP_${status}`;
 }
 
+// ─── Persistent state: since_id per handle + stored tweet ids ─────────────────
+// Loaded from pipeline.db on the first fetch of the process.
+
+const _seenTweetIds = new Set<string>();
+let _sinceIds = new Map<string, string>();
+let _stateLoaded = false;
+
+/** How far back stored tweet_ids are loaded for restart dedupe. search/recent
+ *  only reaches back 7 days, so older tweets cannot come back anyway. */
+const SEEN_LOOKBACK_MS = 8 * 24 * 60 * 60 * 1000;
+/** search/recent rejects a since_id outside its 7-day window. Drop ours a bit
+ *  before that. */
+const SINCE_ID_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000 - 4 * 60 * 60 * 1000;
+const TWITTER_EPOCH_MS = 1288834974657;
+
+/** Creation time encoded in a tweet id (snowflake), or null if it isn't one. */
+export function tweetIdTimeMs(id: string): number | null {
+  if (!/^\d{1,20}$/.test(id)) return null;
+  try {
+    return Number(BigInt(id) >> BigInt(22)) + TWITTER_EPOCH_MS;
+  } catch { return null; }
+}
+
+function idGreater(a: string, b: string): boolean {
+  try { return BigInt(a) > BigInt(b); } catch { return a > b; }
+}
+
+function ensureXStateLoaded(): void {
+  if (_stateLoaded) return;
+  _stateLoaded = true;
+  try {
+    _sinceIds = loadXSinceIds();
+    const ids = loadStoredXTweetIds(new Date(Date.now() - SEEN_LOOKBACK_MS).toISOString());
+    for (const id of ids) _seenTweetIds.add(id);
+    console.log(`[x-twitter] state loaded: ${_sinceIds.size} since_id(s), ${ids.size} stored tweet id(s) for dedupe`);
+  } catch (err: any) {
+    console.warn(`[x-twitter] could not load since_id / tweet-id state: ${err.message}`);
+  }
+}
+
+function sinceIdFor(handleKey: string): string | null {
+  const id = _sinceIds.get(handleKey);
+  if (!id) return null;
+  const t = tweetIdTimeMs(id);
+  if (t !== null && Date.now() - t > SINCE_ID_MAX_AGE_MS) {
+    _sinceIds.delete(handleKey);
+    try { deleteXSinceId(handleKey); } catch { /* best effort */ }
+    return null;
+  }
+  return id;
+}
+
+function advanceSinceId(handleKey: string, newestId: string): void {
+  const cur = _sinceIds.get(handleKey);
+  if (cur && !idGreater(newestId, cur)) return;
+  _sinceIds.set(handleKey, newestId);
+  try { saveXSinceId(handleKey, newestId); } catch (err: any) {
+    console.warn(`[x-twitter] could not persist since_id for ${handleKey}: ${err.message}`);
+  }
+}
+
+// ─── Usage + cost estimate ────────────────────────────────────────────────────
+// X bills reads per post returned. With since_id, an empty response returns no
+// posts. Unit price is configurable; check it against the X developer console.
+
+export const X_POST_READ_UNIT_USD = envNumber("X_POST_READ_UNIT_USD", 0.005);
+
+const _usage = { day: "", posts: 0, requests: 0 };
+
+function utcDay(t = Date.now()): string {
+  return new Date(t).toISOString().slice(0, 10);
+}
+
+function syncUsageDay(): void {
+  const day = utcDay();
+  if (_usage.day === day) return;
+  if (_usage.day) logXCostEstimate("day closed");
+  _usage.day = day;
+  try {
+    const row = getXUsage(day);
+    _usage.posts = row.posts_read;
+    _usage.requests = row.requests;
+  } catch { _usage.posts = 0; _usage.requests = 0; }
+}
+
+function recordUsage(posts: number): void {
+  syncUsageDay();
+  _usage.posts += posts;
+  _usage.requests += 1;
+  try { addXUsage(_usage.day, posts, 1); } catch { /* the log line still has the in-memory count */ }
+}
+
+export function getXUsageToday(): { day: string; posts_read: number; requests: number; unit_price_usd: number; est_cost_usd: number } {
+  syncUsageDay();
+  return {
+    day: _usage.day,
+    posts_read: _usage.posts,
+    requests: _usage.requests,
+    unit_price_usd: X_POST_READ_UNIT_USD,
+    est_cost_usd: Math.round(_usage.posts * X_POST_READ_UNIT_USD * 100) / 100,
+  };
+}
+
+export function logXCostEstimate(note = ""): void {
+  const u = _usage.day ? { day: _usage.day, posts: _usage.posts, requests: _usage.requests } : null;
+  if (!u) return;
+  const cost = (u.posts * X_POST_READ_UNIT_USD).toFixed(3);
+  console.log(
+    `[x-twitter] cost estimate ${u.day} UTC${note ? ` (${note})` : ""}: ${u.posts} posts read × $${X_POST_READ_UNIT_USD} = $${cost} ` +
+    `(${u.requests} requests)`,
+  );
+}
+
+export interface XApiStatus {
+  usage_cap: XUsageCapState;
+  budget: XRateBudgetSnapshot;
+  usage_today: ReturnType<typeof getXUsageToday>;
+  fetch_stats: XFetchStats;
+  token_present: boolean;
+}
+
+/** For GET /api/admin/ops-dashboard (field x_api). */
+export function getXApiStatus(): XApiStatus {
+  return {
+    usage_cap: getXUsageCapState(),
+    budget: _budget.snapshot(),
+    usage_today: getXUsageToday(),
+    fetch_stats: getXFetchStats(),
+    token_present: !!BEARER_TOKEN,
+  };
+}
+
 // ─── X API fetch ──────────────────────────────────────────────────────────────
 
 export interface XTweet {
@@ -105,66 +333,82 @@ export interface XTweet {
   author_username?: string;
 }
 
-interface XUserLookupResponse {
-  data?: { id: string; username: string; name: string };
-  errors?: Array<{ message: string }>;
-}
-
 interface XTimelineResponse {
   data?: XTweet[];
-  meta?: { newest_id: string; oldest_id: string; result_count: number };
+  meta?: { newest_id?: string; oldest_id?: string; result_count: number };
   errors?: Array<{ message: string }>;
 }
-
-// Cache username → user_id lookups to avoid repeated API calls
-
 
 export async function fetchRecentTweets(
   username: string,
-  maxResults = 10,
+  opts: { pool?: XPool; maxResults?: number } = {},
 ): Promise<XTweet[]> {
+  const pool = opts.pool ?? "sid";
   if (!BEARER_TOKEN) { _fetchStats.no_token++; return []; }
-  if (isRateLimited()) { _fetchStats.rate_limited++; return []; }
+  if (isXUsageCapped()) { _fetchStats.usage_cap_skipped++; return []; }
+  if (!_budget.canSpend(pool)) { _fetchStats.rate_limited++; return []; }
+
+  ensureXStateLoaded();
+  const handleKey = username.replace(/^@/, "").toLowerCase();
+  const sinceId = sinceIdFor(handleKey);
 
   try {
     const params = new URLSearchParams({
       query: `from:${username} -is:retweet -is:reply`,
-      max_results: String(Math.min(maxResults, 10)),
+      // search/recent's minimum is 10.
+      max_results: String(Math.max(10, Math.min(opts.maxResults ?? 10, 100))),
       "tweet.fields": "created_at,author_id",
     });
+    if (sinceId) params.set("since_id", sinceId);
 
     const res = await fetch(
       `${X_API_BASE}/tweets/search/recent?${params}`,
       { headers: { Authorization: `Bearer ${BEARER_TOKEN}` } }
     );
-    recordRequest();
+    _budget.record(pool);
 
     if (res.status === 429) {
-      const reset = res.headers.get("x-rate-limit-reset");
-      if (reset) _rateLimitResetAt = parseInt(reset) * 1000;
+      _budget.observe429(rateHeaders(res));
       _fetchStats.rate_limited++;
-      console.warn(`[x-twitter] Rate limited (429) fetching tweets for ${username}`);
+      recordUsage(0);
+      console.warn(`[x-twitter] Rate limited (429) fetching tweets for ${username} — endpoint paused until ${_budget.snapshot().reset_at}`);
       return [];
     }
+    _budget.observeHeaders(rateHeaders(res));
 
     if (!res.ok) {
       // Read the body: X returns a JSON problem doc whose title/detail explains
-      // WHY (e.g. {"detail":"credits depleted"}). Dropping it — as before — made
-      // a billing/token outage indistinguishable from a transient blip.
+      // WHY (e.g. {"detail":"credits depleted"}).
       let body = "";
       try { body = await res.text(); } catch { /* ignore */ }
+      recordUsage(0);
       const reason = classifyXStatus(res.status, body);
-      if (res.status === 401 || res.status === 403) _fetchStats.auth_error++;
-      else if (res.status === 402 || /credits.?depleted|usage.?cap/i.test(body)) _fetchStats.usage_cap++;
-      else _fetchStats.http_error++;
       _fetchStats.last_error = `${reason} :: ${body.slice(0, 200)}`;
+      if (res.status === 402 || /credits.?depleted|usage.?cap/i.test(body)) {
+        _fetchStats.usage_cap++;
+        noteUsageCap(username, body);  // logs at error level, hourly
+        return [];
+      }
+      if (res.status === 401 || res.status === 403) _fetchStats.auth_error++;
+      else _fetchStats.http_error++;
+      if (res.status === 400 && sinceId && /since_id/i.test(body)) {
+        // X refused our since_id (e.g. too old). Forget it; next poll starts fresh.
+        _sinceIds.delete(handleKey);
+        try { deleteXSinceId(handleKey); } catch { /* best effort */ }
+      }
       console.warn(`[x-twitter] ${reason} for ${username} — ${body.slice(0, 200)}`);
       return [];
     }
 
+    clearUsageCap();
     const data = await res.json() as XTimelineResponse;
     const tweets = (data.data ?? []).map(t => ({ ...t, author_username: username }));
+    recordUsage(tweets.length);
     if (tweets.length === 0) _fetchStats.empty++; else _fetchStats.ok++;
+
+    const newest = data.meta?.newest_id
+      ?? tweets.reduce<string | null>((m, t) => (m === null || idGreater(t.id, m) ? t.id : m), null);
+    if (newest) advanceSinceId(handleKey, newest);
     return tweets;
   } catch (err: any) {
     _fetchStats.network_error++;
@@ -334,9 +578,8 @@ function extractTeam(text: string, source: XSourceAccount): string | null {
 
 // ─── Dedup ────────────────────────────────────────────────────────────────────
 
-const _seenTweetIds = new Set<string>();
-// Persist since_id per account to avoid re-fetching old tweets
-const _sinceIds = new Map<string, string>();
+// _seenTweetIds (above) holds every tweet id this process has handled, seeded at
+// first fetch with the tweet_ids already stored for x_* sources.
 
 function tweetHash(tweetId: string): string {
   return createHash("sha1").update(tweetId).digest("hex").substring(0, 16);
@@ -383,8 +626,9 @@ async function pollAccount(
   source: XSourceAccount,
   recentEvents: any[],
   seenHashes: Set<string>,
+  pool: XPool,
 ): Promise<{ created: number; skipped: number; noise: number }> {
-  const tweets = await fetchRecentTweets(source.handle);
+  const tweets = await fetchRecentTweets(source.handle, { pool });
   if (tweets.length === 0) return { created: 0, skipped: 0, noise: 0 };
 
   let created = 0;
@@ -477,26 +721,59 @@ async function pollAccount(
 
 // ─── Main exports ─────────────────────────────────────────────────────────────
 
-/**
- * Poll tier 1 national insiders — called every 15 min (main ingestion cycle).
- * These break league-wide news first. Budget: ~11,520 reads/day.
- */
-export async function ingestXTier1(
-  league?: "NFL" | "CFB"
-): Promise<{ created: number; skipped: number; noise: number; rate_limited: boolean }> {
-  console.log('[x-twitter] token present:', !!process.env.TWITTER_BEARER_TOKEN, 'length:', process.env.TWITTER_BEARER_TOKEN?.length ?? 0);
+export interface XIngestResult {
+  created: number;
+  skipped: number;
+  noise: number;
+  /** Stopped because the pool's share or the endpoint's window ran out. */
+  rate_limited: boolean;
+  /** Stopped because X answered 402 (credits depleted). */
+  usage_capped: boolean;
+  polled: number;
+  accounts: number;
+}
+
+// Where each pool's next run starts. Advances by the number of accounts actually
+// polled, so a run cut short by the budget picks up where it stopped.
+const _cursor: Record<"tier1" | "tier2", number> = { tier1: 0, tier2: 0 };
+
+function sourcesFor(tier: "tier1" | "tier2", league?: "NFL" | "CFB"): XSourceAccount[] {
+  const sources = [
+    ...ALL_NFL_SOURCES.filter((s: XSourceAccount) => s.tier === tier),
+    ...ALL_CFB_SOURCES.filter((s: XSourceAccount) => s.tier === tier),
+  ].filter((s: XSourceAccount) => !league || s.league === league || s.league === "BOTH");
+  // Dedupe — some sources appear in both lists
+  return [...new Map(sources.map((s: XSourceAccount) => [s.handle, s])).values()];
+}
+
+const EMPTY_RESULT = (accounts: number): XIngestResult =>
+  ({ created: 0, skipped: 0, noise: 0, rate_limited: false, usage_capped: false, polled: 0, accounts });
+
+async function runPool(
+  pool: "tier1" | "tier2",
+  label: string,
+  league: "NFL" | "CFB" | undefined,
+  delayMs: number,
+): Promise<XIngestResult> {
   if (!BEARER_TOKEN) {
     console.warn("[x-twitter] TWITTER_BEARER_TOKEN not set — skipping");
-    return { created: 0, skipped: 0, noise: 0, rate_limited: false };
+    return EMPTY_RESULT(0);
+  }
+  const unique = sourcesFor(pool, league);
+  const result = EMPTY_RESULT(unique.length);
+  if (unique.length === 0) return result;
+
+  if (isXUsageCapped()) {
+    result.usage_capped = true;
+    console.warn(`[x-twitter] ${label}: skipped — X usage cap (402) in effect until ${getXUsageCapState().retry_at}`);
+    return result;
   }
 
-  const sources = [
-    ...ALL_NFL_SOURCES.filter((s: XSourceAccount) => s.tier === "tier1"),
-    ...ALL_CFB_SOURCES.filter((s: XSourceAccount) => s.tier === "tier1"),
-  ].filter((s: XSourceAccount) => !league || s.league === league || s.league === "BOTH");
-
-  // Dedupe — some sources appear in both lists
-  const unique = [...new Map(sources.map((s: XSourceAccount) => [s.handle, s])).values()];
+  let cap = Math.min(unique.length, _budget.runCap(pool, X_POOL_CADENCE_MS[pool]));
+  // Until a response has carried x-rate-limit-limit (first run after boot), the
+  // cap above is based on the fallback limit. Recompute it after the first request.
+  let capFromFallback = _budget.snapshot().limit_source === "fallback";
+  const start = _cursor[pool] % unique.length;
 
   const recentEvents = getRawEvents({ processed: false, limit: 1000 });
   const seenHashes = new Set<string>(
@@ -505,76 +782,69 @@ export async function ingestXTier1(
       .filter((h): h is string => !!h)
   );
 
-  let totalCreated = 0;
-  let totalSkipped = 0;
-  let totalNoise = 0;
-
-  for (const source of unique) {
-    if (isRateLimited()) {
-      console.warn(`[x-twitter] Rate limit hit after ${totalCreated} created — stopping tier1 poll`);
-      return { created: totalCreated, skipped: totalSkipped, noise: totalNoise, rate_limited: true };
+  for (let i = 0; i < cap; i++) {
+    if (isXUsageCapped()) { result.usage_capped = true; break; }
+    if (!_budget.canSpend(pool)) { result.rate_limited = true; break; }
+    const source = unique[(start + i) % unique.length];
+    const r = await pollAccount(source, recentEvents, seenHashes, pool);
+    result.polled++;
+    result.created += r.created;
+    result.skipped += r.skipped;
+    result.noise   += r.noise;
+    if (capFromFallback && _budget.snapshot().limit_source === "header") {
+      capFromFallback = false;
+      cap = Math.min(unique.length, _budget.runCap(pool, X_POOL_CADENCE_MS[pool], result.polled));
     }
-
-    const result = await pollAccount(source, recentEvents, seenHashes);
-    totalCreated += result.created;
-    totalSkipped += result.skipped;
-    totalNoise   += result.noise;
-
-    // Small delay between accounts to be a good API citizen
-    await new Promise(r => setTimeout(r, 250));
+    // A 402 on this account: stop the cycle here.
+    if (isXUsageCapped()) { result.usage_capped = true; break; }
+    if (delayMs > 0) await new Promise(res => setTimeout(res, delayMs));
   }
+  if (cap === 0) result.rate_limited = true;
+  _cursor[pool] = (start + result.polled) % unique.length;
 
-  console.log(`[x-twitter] Tier1: ${totalCreated} created, ${totalSkipped} skipped, ${totalNoise} noise filtered`);
-  console.log(`[x-twitter] Tier1 fetch stats: ${JSON.stringify(getXFetchStats())}`);
-  return { created: totalCreated, skipped: totalSkipped, noise: totalNoise, rate_limited: false };
+  const b = _budget.snapshot();
+  console.log(
+    `[x-twitter] ${label}: polled ${result.polled}/${unique.length} accounts from #${start + 1} (run cap ${cap}) — ` +
+    `${result.created} created, ${result.skipped} skipped, ${result.noise} noise filtered` +
+    `${result.usage_capped ? " [USAGE CAP 402 — cycle stopped]" : ""}${result.rate_limited ? " [BUDGET SPENT]" : ""} · ` +
+    `pool ${b.pools[pool].used}/${b.pools[pool].allowance} of window limit ${b.limit} (${b.limit_source}), endpoint remaining ${b.endpoint_remaining ?? "?"}`,
+  );
+  console.log(`[x-twitter] ${label} fetch stats: ${JSON.stringify(getXFetchStats())}`);
+  logXCostEstimate();
+  return result;
 }
 
 /**
- * Poll tier 2 beat writers — called every 30 min during active hours only.
- * Team-specific injuries, depth chart, practice reports.
- * Budget: ~19,200 reads/day during active hours.
+ * Poll tier 1 national insiders — fast cycle, every 5 min in active hours.
+ * Own budget pool; rotates its starting account so every account gets polled.
  */
-export async function ingestXTier2(
-  league?: "NFL" | "CFB"
-): Promise<{ created: number; skipped: number; noise: number; rate_limited: boolean }> {
-  if (!BEARER_TOKEN) {
-    console.warn("[x-twitter] TWITTER_BEARER_TOKEN not set — skipping");
-    return { created: 0, skipped: 0, noise: 0, rate_limited: false };
+export async function ingestXTier1(league?: "NFL" | "CFB"): Promise<XIngestResult> {
+  return runPool("tier1", "Tier1", league, 250);
+}
+
+/**
+ * Poll tier 2 beat writers — standard cycle, every 15 min during the tier2 window.
+ * Own budget pool; rotates its starting account.
+ */
+export async function ingestXTier2(league?: "NFL" | "CFB"): Promise<XIngestResult> {
+  return runPool("tier2", "Tier2", league, 300);
+}
+
+/** Test hook: reset module state between cases. */
+export function __resetXStateForTests(): void {
+  _seenTweetIds.clear();
+  _sinceIds = new Map();
+  _stateLoaded = false;
+  _cursor.tier1 = 0;
+  _cursor.tier2 = 0;
+  _usage.day = ""; _usage.posts = 0; _usage.requests = 0;
+  Object.assign(_usageCap, { active: false, firstSeenAt: 0, lastSeenAt: 0, retryAt: 0, hits: 0, lastLoggedAt: 0, detail: null });
+  for (const k of Object.keys(_fetchStats) as (keyof XFetchStats)[]) {
+    if (k === "last_error") delete _fetchStats.last_error; else (_fetchStats as any)[k] = 0;
   }
-
-  const sources = [
-    ...ALL_NFL_SOURCES.filter((s: XSourceAccount) => s.tier === "tier2"),
-    ...ALL_CFB_SOURCES.filter((s: XSourceAccount) => s.tier === "tier2"),
-  ].filter((s: XSourceAccount) => !league || s.league === league || s.league === "BOTH");
-
-  const unique = [...new Map(sources.map((s: XSourceAccount) => [s.handle, s])).values()];
-
-  const recentEvents = getRawEvents({ processed: false, limit: 1000 });
-  const seenHashes = new Set<string>(
-    recentEvents
-      .map(e => (e.payload as any)?.dedup_hash)
-      .filter((h): h is string => !!h)
-  );
-
-  let totalCreated = 0;
-  let totalSkipped = 0;
-  let totalNoise = 0;
-
-  for (const source of unique) {
-    if (isRateLimited()) {
-      console.warn(`[x-twitter] Rate limit hit after ${totalCreated} created — stopping tier2 poll`);
-      return { created: totalCreated, skipped: totalSkipped, noise: totalNoise, rate_limited: true };
-    }
-
-    const result = await pollAccount(source, recentEvents, seenHashes);
-    totalCreated += result.created;
-    totalSkipped += result.skipped;
-    totalNoise   += result.noise;
-
-    await new Promise(r => setTimeout(r, 300));
-  }
-
-  console.log(`[x-twitter] Tier2: ${totalCreated} created, ${totalSkipped} skipped, ${totalNoise} noise filtered`);
-  console.log(`[x-twitter] Tier2 fetch stats: ${JSON.stringify(getXFetchStats())}`);
-  return { created: totalCreated, skipped: totalSkipped, noise: totalNoise, rate_limited: false };
+  (_budget as any).headerLimit = null;
+  (_budget as any).endpointRemaining = null;
+  (_budget as any).resetAt = 0;
+  (_budget as any).resetFromHeader = false;
+  (_budget as any).used = { tier1: 0, tier2: 0, sid: 0 };
 }

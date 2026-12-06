@@ -644,6 +644,23 @@ CREATE INDEX IF NOT EXISTS idx_signal_state_history_signal
       updated_at TEXT NOT NULL
     );
 
+    -- X API since_id per polled handle (see x-twitter.ts). Persisted so a Render
+    -- restart asks X only for posts newer than the last one seen, instead of
+    -- re-reading (and paying for) the last 10 posts of every account.
+    CREATE TABLE IF NOT EXISTS x_since_ids (
+      handle     TEXT PRIMARY KEY,   -- lowercased, no @
+      since_id   TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    -- X API reads per UTC day, for the cost-estimate log line. Survives restarts
+    -- so "posts read today" means the whole day, not since the last boot.
+    CREATE TABLE IF NOT EXISTS x_usage_daily (
+      day        TEXT PRIMARY KEY,   -- YYYY-MM-DD, UTC
+      posts_read INTEGER NOT NULL DEFAULT 0,
+      requests   INTEGER NOT NULL DEFAULT 0
+    );
+
   `);
 
   // Migrate existing DBs that predate home_score/away_score columns on games
@@ -1067,6 +1084,56 @@ export function setPipelineMeta(
       value      = excluded.value,
       updated_at = excluded.updated_at
   `).run(key, value, new Date().toISOString());
+}
+
+/* ─── X API state (x-twitter.ts) ──────────────────────────────────────────── */
+
+export function loadXSinceIds(db: Database.Database = getPipelineDb()): Map<string, string> {
+  const rows = db.prepare(`SELECT handle, since_id FROM x_since_ids`).all() as { handle: string; since_id: string }[];
+  return new Map(rows.map(r => [r.handle, r.since_id]));
+}
+
+export function saveXSinceId(handle: string, sinceId: string, db: Database.Database = getPipelineDb()): void {
+  db.prepare(`
+    INSERT INTO x_since_ids (handle, since_id, updated_at) VALUES (?, ?, ?)
+    ON CONFLICT(handle) DO UPDATE SET since_id = excluded.since_id, updated_at = excluded.updated_at
+  `).run(handle, sinceId, new Date().toISOString());
+}
+
+export function deleteXSinceId(handle: string, db: Database.Database = getPipelineDb()): void {
+  db.prepare(`DELETE FROM x_since_ids WHERE handle = ?`).run(handle);
+}
+
+/**
+ * tweet_ids already stored by the X adapter (source_id x_*) since `sinceIso`.
+ * Loaded once per process so a restart does not re-insert tweets it already has.
+ * The range on source_id ('x_' up to, not including, 'x' + U+0060, the next
+ * code point after '_') keeps this on idx_raw_events_source_received instead of a full scan.
+ */
+export function loadStoredXTweetIds(sinceIso: string, db: Database.Database = getPipelineDb()): Set<string> {
+  const rows = db.prepare(`
+    SELECT json_extract(payload, '$.tweet_id') AS tweet_id
+    FROM raw_events
+    WHERE source_id >= 'x_' AND source_id < ? AND received_at >= ?
+  `).all("x" + String.fromCharCode(0x60), sinceIso) as { tweet_id: string | number | null }[];
+  const out = new Set<string>();
+  for (const r of rows) if (r.tweet_id != null) out.add(String(r.tweet_id));
+  return out;
+}
+
+export function addXUsage(day: string, postsRead: number, requests: number, db: Database.Database = getPipelineDb()): void {
+  db.prepare(`
+    INSERT INTO x_usage_daily (day, posts_read, requests) VALUES (?, ?, ?)
+    ON CONFLICT(day) DO UPDATE SET
+      posts_read = posts_read + excluded.posts_read,
+      requests   = requests   + excluded.requests
+  `).run(day, postsRead, requests);
+}
+
+export function getXUsage(day: string, db: Database.Database = getPipelineDb()): { posts_read: number; requests: number } {
+  const row = db.prepare(`SELECT posts_read, requests FROM x_usage_daily WHERE day = ?`).get(day) as
+    { posts_read: number; requests: number } | undefined;
+  return row ?? { posts_read: 0, requests: 0 };
 }
 
 /* ─── T1 signal detection logging ─────────────────────────────────────────── * Records the moment EdgeSetter first detects a named-player signal. * This is T1 — the backtesting clock starts here. * Only fires for new signals (not updates) with a non-null player and a * recognized signal_type. Additive only — does not touch live_signals. */

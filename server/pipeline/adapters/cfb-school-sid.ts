@@ -321,7 +321,7 @@ async function pollSchoolFeed(school: SchoolSource): Promise<{ created: number; 
 
 async function pollSchoolTwitter(school: SchoolSource): Promise<{ created: number; skipped: number }> {
   const handle = school.sidTwitter.replace(/^@/, "");
-  const tweets = await fetchRecentTweets(handle);
+  const tweets = await fetchRecentTweets(handle, { pool: "sid" });
   let created = 0;
   let skipped = 0;
 
@@ -353,8 +353,8 @@ async function pollSchoolTwitter(school: SchoolSource): Promise<{ created: numbe
 }
 
 // Round-robin cursor: which slice of the manifest gets its X account polled
-// this cycle. The X Basic tier shares a 15-req/15-min window with tier1/tier2
-// nationals, so SID accounts take a small fixed batch per cycle.
+// this cycle. SID accounts have their own X budget pool (x-rate-budget.ts),
+// separate from tier1/tier2, and take a small fixed batch per cycle.
 const SID_X_BATCH_SIZE = 4;
 let _xCursor = 0;
 
@@ -402,7 +402,7 @@ export async function ingestCFBSchoolSIDFeeds(): Promise<{ created: number; skip
 
   // SID X accounts: sequential within the shared rate window, stop when capped
   for (const school of nextTwitterBatch()) {
-    if (xSearchRateLimited()) break;
+    if (xSearchRateLimited("sid")) break;
     try {
       const result = await pollSchoolTwitter(school);
       totalCreated += result.created;
