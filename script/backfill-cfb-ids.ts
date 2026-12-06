@@ -11,8 +11,10 @@
  *     never merged.
  *   - --apply first runs VACUUM INTO --backup (default
  *     /var/data/backups/pre-cfb-backfill-<UTC stamp>.db) and refuses to go on
- *     if the backup fails, already exists, is under the database's live data
- *     size, fails quick_check, or holds a different games count. The per-table
+ *     if the backup fails, already exists, fails quick_check, holds a
+ *     different games count, or holds a row count outside the live counts
+ *     taken just before and just after the copy for any table apply updates
+ *     (sizes are printed, not compared). The per-table
  *     counts run next, outside the lock. Then ONE immediate transaction
  *     re-plans under the write lock (refusing if the plan changed since the
  *     count) and applies every change; any error rolls all of it back. The

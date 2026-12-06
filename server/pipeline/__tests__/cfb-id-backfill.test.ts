@@ -11,6 +11,7 @@ import {
   readCfbIdInputs,
   renamedHeadline,
   runCfbIdBackfill,
+  takeVacuumBackup,
 } from "../cfb-id-backfill";
 
 /**
@@ -216,8 +217,12 @@ describe("--apply", () => {
     const { db, backup } = freshCopy();
     const result = runCfbIdBackfill({ dbPath: db, handMap: HAND, apply: true, backupPath: backup });
     expect(existsSync(backup)).toBe(true);
-    expect(result.backup!.bytes).toBeGreaterThanOrEqual(result.backup!.liveBytes);
     expect(statSync(backup).size).toBe(result.backup!.bytes);
+    // Every table apply updates is counted live before, in the copy, live after.
+    const same = (n: number) => ({ before: n, copy: n, after: n });
+    expect(result.backup!.tables).toEqual({
+      games: same(9), odds_snapshots: same(9), raw_events: same(9), live_signals: same(18), outcomes: same(9), situation_game_resolution: same(9),
+    });
     // The backup is the pre-backfill state.
     expect(one(backup, "SELECT id FROM games WHERE id = 'CFB_2026_09_05_FLA_DUK'")).toEqual({ id: "CFB_2026_09_05_FLA_DUK" });
     expect(result.restoreCommand).toContain(`cp '${backup}' '${db}'`);
@@ -280,6 +285,60 @@ describe("--apply", () => {
       .toThrow(/already exists/);
     expect(snapshot(db)).toEqual(before);
     expect(existsSync(backup)).toBe(false);
+  });
+});
+
+describe("backup row-count bracket", () => {
+  const rawInsert = `INSERT INTO raw_events (id, source_id, source_type, league, game_id, team, event_type, payload, created_at, received_at)
+    VALUES (?, 'espn', 'news', 'NFL', NULL, 'KC', 'news', '{}', 't', 't')`;
+  /** takeVacuumBackup on a fresh copy, with `hook` run right after VACUUM INTO. */
+  const backupWith = (hook: (live: Database.Database, target: string) => void) => {
+    const { db, backup } = freshCopy();
+    const live = new Database(db);
+    try {
+      return takeVacuumBackup(live, backup, db, { afterVacuumInto: hook });
+    } finally {
+      live.close();
+    }
+  };
+  /** Edits the copy: a stand-in for a copy that lost or gained rows. */
+  const editCopy = (target: string, sql: string) => {
+    const copy = new Database(target);
+    try { copy.prepare(sql).run(); } finally { copy.close(); }
+  };
+
+  it("accepts a copy taken while the service wrote: copy = before, live after = before + 1", () => {
+    const result = backupWith((live) => { live.prepare(rawInsert).run("written-during-copy"); });
+    expect(result.tables.raw_events).toEqual({ before: 9, copy: 9, after: 10 });
+  });
+
+  it("accepts a table shrinking meanwhile: live after = before - 1", () => {
+    const result = backupWith((live) => { live.prepare("DELETE FROM odds_snapshots WHERE id = 'snap-NFL_2026_11_29_KC_DEN'").run(); });
+    expect(result.tables.odds_snapshots).toEqual({ before: 9, copy: 9, after: 8 });
+  });
+
+  it("refuses a copy holding fewer rows than both live counts", () => {
+    expect(() => backupWith((_live, target) => editCopy(target, "DELETE FROM raw_events WHERE id = 'raw-CFB_2026_09_05_FLA_DUK'")))
+      .toThrow("backup holds 8 raw_events rows, outside the database's 9 before and 9 after the copy");
+  });
+
+  it("refuses a copy holding more rows than both live counts", () => {
+    expect(() => backupWith((_live, target) => editCopy(target, "INSERT INTO situation_game_resolution (situation_id, resolved_game_id) VALUES ('extra', 'x')")))
+      .toThrow("backup holds 10 situation_game_resolution rows, outside the database's 9 before and 9 after the copy");
+  });
+
+  it("checks every table apply updates (live_signals, outcomes too)", () => {
+    expect(() => backupWith((_live, target) => editCopy(target, "DELETE FROM live_signals WHERE id = 'open-CFB_2026_09_05_FLA_DUK'")))
+      .toThrow("backup holds 17 live_signals rows, outside the database's 18 before and 18 after the copy");
+    expect(() => backupWith((_live, target) => editCopy(target, "DELETE FROM outcomes WHERE id = 'out-CFB_2026_09_05_FLA_DUK'")))
+      .toThrow("backup holds 8 outcomes rows, outside the database's 9 before and 9 after the copy");
+  });
+
+  it("games stays exact: a games row written after the copy is refused, not bracketed", () => {
+    expect(() => backupWith((live) => {
+      live.prepare(`INSERT INTO games (id, league, home_team, away_team, game_time, created_at, updated_at)
+        VALUES ('NFL_2026_12_06_A_B', 'NFL', 'B', 'A', '2026-12-06T18:00:00Z', 't', 't')`).run();
+    })).toThrow("backup holds 9 games rows, the database 10");
   });
 });
 
@@ -354,12 +413,6 @@ describe("--apply at prod scale", () => {
       }
       for (let i = 0; i < 5_000; i++) res.run(`filler-res-${i}`, `NFL_2026_11_01_A${i}_H${i}`);
     })();
-    // Compacted so the backup's size guard passes. Uncompacted, these inserts
-    // leave half-full b-tree pages, VACUUM INTO repacks them, and the correct
-    // copy comes out under (page_count - freelist_count) * page_size: the guard
-    // refuses it (111562752 < 115929088 bytes here). That guard is a separate
-    // open question; this test measures the apply.
-    db.exec("VACUUM");
     db.pragma("wal_checkpoint(TRUNCATE)");
     db.close();
   }, 120_000);
@@ -385,6 +438,11 @@ describe("--apply at prod scale", () => {
     const result = runCfbIdBackfill({ dbPath: copy, handMap: HAND, apply: true, backupPath: join(dir, "backups", "prod-scale.db") });
     const ms = performance.now() - started;
     console.log(`[cfb-id-backfill test] apply: ${MOVES} moves, ${FILLER + MOVES} raw_events rows, ${ms.toFixed(0)}ms (backup + count + transaction)`);
+    // Uncompacted fixture: the inserts leave half-full b-tree pages and VACUUM
+    // INTO repacks them, so the complete copy is SMALLER than the live pages.
+    // The old size floor refused exactly this; the row-count bracket accepts it.
+    expect(result.backup!.bytes).toBeLessThan(result.backup!.liveBytes);
+    expect(result.backup!.tables.raw_events).toEqual({ before: FILLER + MOVES, copy: FILLER + MOVES, after: FILLER + MOVES });
     expect(result.plan.moves).toHaveLength(MOVES);
     expect(result.applied).toMatchObject({ games: MOVES, raw_events: MOVES, situation_game_resolution: MOVES, odds_snapshots: 0, outcomes: 0 });
     expect(one(copy, "SELECT COUNT(*) n FROM raw_events WHERE game_id GLOB 'CFB_*_LIB_JMU'")).toEqual({ n: MOVES });

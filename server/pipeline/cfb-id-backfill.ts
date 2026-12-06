@@ -431,45 +431,88 @@ export function handMapFromSource(source: string): Record<string, string> {
 
 /* ─── Backup ─────────────────────────────────────────────────────────────── */
 
+export interface BackupTableCount {
+  /** Live rows just before VACUUM INTO. */
+  readonly before: number;
+  /** Rows in the copy. */
+  readonly copy: number;
+  /** Live rows just after VACUUM INTO. */
+  readonly after: number;
+}
+
 export interface BackupResult {
   readonly path: string;
   readonly bytes: number;
   readonly dbFileBytes: number;
-  /** (page_count - freelist_count) * page_size: the data VACUUM INTO must carry. */
+  /**
+   * (page_count - freelist_count) * page_size. Printed, NOT a floor: VACUUM
+   * INTO also repacks half-full b-tree pages, so a complete copy of a
+   * fragmented database is smaller than this.
+   */
   readonly liveBytes: number;
+  /** Every table apply updates that exists in the database. */
+  readonly tables: Readonly<Record<string, BackupTableCount>>;
+}
+
+/** The tables applyCfbIdMoves updates: the backup must hold all of their rows. */
+export const BACKUP_CHECKED_TABLES = ["games", "odds_snapshots", "raw_events", "live_signals", "outcomes", "situation_game_resolution"] as const;
+
+export interface BackupHooks {
+  /** Tests only: runs after VACUUM INTO, before the after-counts and the copy checks. */
+  readonly afterVacuumInto?: (db: Database.Database, target: string) => void;
 }
 
 /**
  * VACUUM INTO `target`, then refuse (throw) unless the copy is complete:
  *   - the target must not exist (VACUUM INTO also refuses);
- *   - the copy must be at least the database's live data size. VACUUM drops
- *     free pages, so a correct copy can be smaller than the database FILE;
- *     both numbers are returned and printed;
- *   - the copy must pass quick_check and hold as many games rows.
+ *   - the copy must pass quick_check;
+ *   - games: the copy holds exactly the live count (taken after the copy);
+ *   - every table apply updates (BACKUP_CHECKED_TABLES): the copy's row count
+ *     lies between the live counts taken just before and just after VACUUM
+ *     INTO. The service keeps writing (raw_events above all) while the copy is
+ *     taken, so the copy's snapshot can sit anywhere in that range; outside
+ *     it, rows are missing or extra. Either order is accepted, for a table
+ *     shrinking meanwhile (a retention sweep).
+ * The file sizes are returned and printed, never compared: see liveBytes.
  */
-export function takeVacuumBackup(db: Database.Database, target: string, mainFile: string): BackupResult {
+export function takeVacuumBackup(db: Database.Database, target: string, mainFile: string, hooks: BackupHooks = {}): BackupResult {
   if (existsSync(target)) throw new Error(`backup ${target} already exists; refusing to overwrite it`);
   mkdirSync(dirname(target), { recursive: true });
+  const tableNames = BACKUP_CHECKED_TABLES.filter((table) => tableExists(db, table));
+  const countAll = (on: Database.Database) =>
+    Object.fromEntries(tableNames.map((table) => [table, on.prepare(`SELECT COUNT(*) FROM ${table}`).pluck().get() as number]));
+  const before = countAll(db);
   db.prepare("VACUUM INTO ?").run(target);
   if (!existsSync(target)) throw new Error(`VACUUM INTO did not create ${target}`);
+  hooks.afterVacuumInto?.(db, target);
+  const after = countAll(db);
   const bytes = statSync(target).size;
   const pageSize = db.pragma("page_size", { simple: true }) as number;
   const pages = db.pragma("page_count", { simple: true }) as number;
   const free = db.pragma("freelist_count", { simple: true }) as number;
   const liveBytes = (pages - free) * pageSize;
   const dbFileBytes = statSync(mainFile).size;
-  if (bytes < liveBytes) throw new Error(`backup is ${bytes} bytes, under the database's ${liveBytes} bytes of live data`);
   const copy = new Database(target, { readonly: true, fileMustExist: true });
+  const tables: Record<string, BackupTableCount> = {};
   try {
     const check = copy.pragma("quick_check", { simple: true });
     if (check !== "ok") throw new Error(`backup quick_check: ${String(check)}`);
-    const a = db.prepare("SELECT COUNT(*) FROM games").pluck().get();
-    const b = copy.prepare("SELECT COUNT(*) FROM games").pluck().get();
-    if (a !== b) throw new Error(`backup holds ${String(b)} games rows, the database ${String(a)}`);
+    const copied = countAll(copy);
+    for (const table of tableNames) {
+      tables[table] = { before: before[table], copy: copied[table], after: after[table] };
+    }
+    if (copied.games !== after.games) throw new Error(`backup holds ${copied.games} games rows, the database ${after.games}`);
+    for (const table of tableNames) {
+      const low = Math.min(before[table], after[table]);
+      const high = Math.max(before[table], after[table]);
+      if (copied[table] < low || copied[table] > high) {
+        throw new Error(`backup holds ${copied[table]} ${table} rows, outside the database's ${before[table]} before and ${after[table]} after the copy`);
+      }
+    }
   } finally {
     copy.close();
   }
-  return { path: target, bytes, dbFileBytes, liveBytes };
+  return { path: target, bytes, dbFileBytes, liveBytes, tables };
 }
 
 /* ─── One run ────────────────────────────────────────────────────────────── */
@@ -595,6 +638,7 @@ export function formatCfbIdReport(result: CfbIdRunResult): string {
   if (result.backup) {
     lines.push("");
     lines.push(`backup: ${result.backup.path} ${result.backup.bytes} bytes (db file ${result.backup.dbFileBytes} bytes, live data ${result.backup.liveBytes} bytes)`);
+    lines.push(`backup rows (live before / copy / live after): ${Object.entries(result.backup.tables).map(([t, c]) => `${t} ${c.before}/${c.copy}/${c.after}`).join("  ")}`);
   }
   if (result.applied) {
     lines.push("");
