@@ -10,6 +10,7 @@ import {
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/context/AuthContext";
 import { billingPortalUnavailableMessage, openBillingPortal } from "@/lib/billingPortal";
+import { proCheckoutEnabled } from "@/lib/proCheckout";
 const EDGESETTER_EMBLEM_SRC = "/brand/edgesetter-emblem.png";
 const EDGESETTER_LOGO_SRC = "/brand/edgesetter-logo.png";
 const PUBLIC_QUIET_STATE = "No clean high-impact stories right now.";
@@ -253,7 +254,8 @@ function Sidebar({
     // Radar reads as "intelligence scanning" for the sources board rather than a
     // generic database cylinder.
     { label: "Sources", path: "/sources", icon: <Radar size={16} />, active: location.startsWith("/sources") },
-    { label: "Pro", path: "/pro", icon: <CreditCard size={16} />, active: location.startsWith("/pro") },
+    // Pro purchase entry: hidden while PRO_CHECKOUT_ENABLED is off.
+    ...(proCheckoutEnabled() ? [{ label: "Pro", path: "/pro", icon: <CreditCard size={16} />, active: location.startsWith("/pro") }] : []),
   ];
   const sidebarNav = [...leaguesNav, ...intelligenceNav];
 
@@ -751,7 +753,7 @@ function Sidebar({
         {[
           { label: "My Edge", path: "/my-edge", icon: <Star size={15} /> },
           { label: "Alerts", path: "/alerts", icon: <Bell size={15} /> },
-          { label: "Pro", path: "/pro", icon: <CreditCard size={15} /> },
+          ...(proCheckoutEnabled() ? [{ label: "Pro", path: "/pro", icon: <CreditCard size={15} /> }] : []),
         ].map((item) => (
           <Link key={item.path} href={item.path}>
             <div
@@ -797,7 +799,7 @@ function Sidebar({
           >
             SIGN IN
           </button>
-          <ProUpgradeButton />
+          {proCheckoutEnabled() && <ProUpgradeButton />}
         </div>
       )}
       {!collapsed && isPro && (
@@ -1082,8 +1084,9 @@ function TopTabBar({
         </button>
       )}
 
-      {/* PRO button - icon-only on mobile */}
-      <button
+      {/* PRO button - icon-only on mobile. Signed-out "GET PRO" is a purchase
+          CTA and hides while PRO_CHECKOUT_ENABLED is off; the Pro account menu stays. */}
+      {(isPro || proCheckoutEnabled()) && <button
         data-testid={isPro ? "topbar-account-menu" : "topbar-pro-button"}
         onClick={isPro ? () => setAccountOpen((open) => !open) : handleUpgrade}
         disabled={proLoading}
@@ -1113,7 +1116,7 @@ function TopTabBar({
         <Zap size={12} />
         {/* FIX: hide text on mobile - icon-only PRO button */}
         {!isMobile && (isPro ? "ACCOUNT" : (proLoading ? "LOADING..." : "GET PRO"))}
-      </button>
+      </button>}
 
       {isPro && !isMobile && accountOpen && (
         <div

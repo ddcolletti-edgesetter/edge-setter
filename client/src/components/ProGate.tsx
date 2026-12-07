@@ -13,6 +13,7 @@ import { Link } from "wouter";
 import { Lock, Zap, X, CheckCircle2, TrendingUp, AlertCircle, BarChart2, LogIn, LogOut, User, ChevronDown } from "lucide-react";
 import { useSignalGate, type ModalTrigger } from "../context/SignalGate";
 import { useAuth } from "../context/AuthContext";
+import { proCheckoutEnabled } from "../lib/proCheckout";
 
 /* ── Design tokens ── */
 const T = {
@@ -308,8 +309,10 @@ export function ProModal() {
               </button>
             </div>
           ) : (
-            /* ── Subscribe CTA ── */
+            /* ── Subscribe CTA ── (price + purchase link hidden while
+               PRO_CHECKOUT_ENABLED is off; subscriber activation stays) */
             <div>
+              {proCheckoutEnabled() && <>
               <div style={{ display: "flex", alignItems: "baseline", gap: 6, marginBottom: 14 }}>
                 <span style={{
                   fontFamily: "'Barlow Condensed', 'Arial Narrow', Arial, sans-serif",
@@ -344,6 +347,7 @@ export function ProModal() {
               }}>
                 NBA · MLB · NFL · CFB — all sports in one subscription
               </div>
+              </>}
 
               <div style={{ textAlign: "center", marginTop: 14 }}>
                 <button
@@ -500,6 +504,7 @@ interface ProNavButtonProps {
 
 export function ProNavButton({ sport = "generic" }: ProNavButtonProps) {
   const { isPro, openModal } = useSignalGate();
+  if (!isPro && !proCheckoutEnabled()) return null;
 
   if (isPro) {
     return (
@@ -552,6 +557,8 @@ interface ProBoardBannerProps {
 export function ProBoardBanner({ freeCount, totalCount, sport = "generic", darkMode = true }: ProBoardBannerProps) {
   const { isPro, openModal } = useSignalGate();
   if (isPro || totalCount <= freeCount) return null;
+  // "Unlock Pro" is a purchase CTA: hidden while PRO_CHECKOUT_ENABLED is off.
+  if (!proCheckoutEnabled()) return null;
 
   const gated = totalCount - freeCount;
 

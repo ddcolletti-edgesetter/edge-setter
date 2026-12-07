@@ -13,6 +13,9 @@ export default defineConfig({
   },
   root: path.resolve(import.meta.dirname, "client"),
   base: "/",
+  // PRO_CHECKOUT_ENABLED is shared with the server under one name (see
+  // shared/pro-checkout-flag.ts), so it is exposed alongside the VITE_ vars.
+  envPrefix: ["VITE_", "PRO_CHECKOUT_ENABLED"],
   build: {
     outDir: path.resolve(import.meta.dirname, "dist/public"),
     emptyOutDir: true,

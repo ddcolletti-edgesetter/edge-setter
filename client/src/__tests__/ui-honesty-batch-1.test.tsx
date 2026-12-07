@@ -19,6 +19,15 @@ import { SignalDetailDrawer, type SignalDetailLike } from "@/components/SignalDe
 import { useAuth } from "@/context/AuthContext";
 import { useCanonicalSituation } from "@/lib/situationsApi";
 
+// These tests pin today's Pro CTAs, which is PRO_CHECKOUT_ENABLED=true behavior.
+// Flag-off coverage lives in pro-checkout-flag.test.tsx.
+beforeEach(() => {
+  vi.stubEnv("PRO_CHECKOUT_ENABLED", "true");
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
+
 vi.mock("@/context/AuthContext", () => ({
   useAuth: vi.fn(),
 }));

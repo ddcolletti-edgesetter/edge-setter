@@ -5,6 +5,7 @@
 import { useEffect } from "react";
 import { useSignalGate } from "@/context/SignalGate";
 import { Link } from "wouter";
+import { proCheckoutEnabled } from "@/lib/proCheckout";
 import { X, Zap, BarChart2, CheckCircle2, BookOpen, Filter } from "lucide-react";
 import { trackPaywallModalOpen } from "@/lib/analytics";
 
@@ -37,7 +38,8 @@ export default function ProGateModal() {
     if (modalOpen) trackPaywallModalOpen();
   }, [modalOpen]);
 
-  if (!modalOpen) return null;
+  // The modal is a purchase pitch end to end: never shown while checkout is off.
+  if (!modalOpen || !proCheckoutEnabled()) return null;
 
   return (
     <>

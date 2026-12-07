@@ -15,6 +15,7 @@ import { Moon, ChevronRight, CheckCircle2, X, Menu, Activity } from "lucide-reac
 import DataBadge from "../components/DataBadge";
 import { trackLandingVisit } from "@/lib/analytics";
 import { publicConfidenceLabel } from "@/lib/storyLanguage";
+import { proCheckoutEnabled } from "@/lib/proCheckout";
 
 interface Props { theme: Theme; toggleTheme: () => void; }
 
@@ -844,7 +845,7 @@ export default function LandingPage({ theme, toggleTheme }: Props) {
                     { label: "Signal Board", href: "/dashboard" },
                     { label: "Draft Board", href: "/draft" },
                     { label: "Sources", href: "/leaderboard" },
-                    { label: "Go Pro — $19/mo", href: "/pro" },
+                    ...(proCheckoutEnabled() ? [{ label: "Go Pro — $19/mo", href: "/pro" }] : []),
                   ].map(item => (
                     <Link key={item.href} href={item.href}>
                       <div
@@ -877,7 +878,7 @@ export default function LandingPage({ theme, toggleTheme }: Props) {
             </div>
 
             {/* CTA — desktop only; mobile users access Go Pro via hamburger menu */}
-            <button
+            {proCheckoutEnabled() && <button
               onClick={() => navigate("/pro")}
               className="hidden md:block"
               style={{
@@ -894,7 +895,7 @@ export default function LandingPage({ theme, toggleTheme }: Props) {
               onMouseLeave={e => { (e.currentTarget as HTMLButtonElement).style.background = T.gold; }}
             >
               Go Pro · $19
-            </button>
+            </button>}
           </div>
         </div>
       </header>
@@ -995,13 +996,13 @@ export default function LandingPage({ theme, toggleTheme }: Props) {
               Open Signal Board
               <ChevronRight size={14} />
             </button>
-            <button
+            {proCheckoutEnabled() && <button
               onClick={() => navigate("/pro")}
               className="btn-secondary"
               style={{ cursor: "pointer" }}
             >
               Go Pro · $19/mo
-            </button>
+            </button>}
           </div>
 
           {/* Trust indicators */}
@@ -1015,7 +1016,7 @@ export default function LandingPage({ theme, toggleTheme }: Props) {
             {[
               { val: "Live",   label: "Draft Week Feed" },
               { val: "72h",    label: "Critical Window" },
-              { val: "$19",    label: "Per Month Pro" },
+              ...(proCheckoutEnabled() ? [{ val: "$19",    label: "Per Month Pro" }] : []),
             ].map(stat => (
               <div key={stat.label} style={{ display: "flex", flexDirection: "column", gap: 3 }}>
                 <div style={{
@@ -1368,8 +1369,8 @@ export default function LandingPage({ theme, toggleTheme }: Props) {
             </div>
           </div>
 
-          {/* Pro tier */}
-          <div style={{
+          {/* Pro tier (pricing card: hidden while checkout is off) */}
+          {proCheckoutEnabled() && <div style={{
             background: T.surface1,
             border: `1px solid rgba(245,184,65,0.40)`,
             borderRadius: 4,
@@ -1428,15 +1429,15 @@ export default function LandingPage({ theme, toggleTheme }: Props) {
                 </div>
               ))}
             </div>
-            <button
+            {proCheckoutEnabled() && <button
               onClick={() => navigate("/pro")}
               className="btn-primary"
               style={{ width: "100%" }}
             >
               Get Pro Access
               <ChevronRight size={14} />
-            </button>
-          </div>
+            </button>}
+          </div>}
         </div>
       </section>
 
@@ -1590,7 +1591,7 @@ export default function LandingPage({ theme, toggleTheme }: Props) {
               {
                 heading: "Account",
                 links: [
-                  { label: "Go Pro", href: "/pro" },
+                  ...(proCheckoutEnabled() ? [{ label: "Go Pro", href: "/pro" }] : []),
                   { label: "Alerts", href: "/alerts" },
                 ],
               },

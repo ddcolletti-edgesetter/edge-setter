@@ -10,6 +10,7 @@ import DataBadge from "../components/DataBadge";
 import { type Theme } from "../App";
 import { type SignalFeedItem } from "@shared/schema";
 import { RefreshCw, SlidersHorizontal, Clock, Lock } from "lucide-react";
+import { proCheckoutEnabled } from "@/lib/proCheckout";
 
 /** Number of signals shown free before the paywall gate. */
 const FREE_SIGNAL_LIMIT = 3;
@@ -314,7 +315,7 @@ export default function Dashboard({ theme, toggleTheme }: Props) {
                     </p>
                   </div>
 
-                  <Link href="/pro">
+                  {proCheckoutEnabled() && <Link href="/pro">
                     <div
                       data-testid="paywall-upgrade-cta"
                       style={{
@@ -334,7 +335,7 @@ export default function Dashboard({ theme, toggleTheme }: Props) {
                     >
                       Go Pro · $19/mo
                     </div>
-                  </Link>
+                  </Link>}
 
                   <p style={{ fontSize: 12, color: "#64748B", margin: 0 }}>
                     {feed.length - FREE_SIGNAL_LIMIT} more signal{feed.length - FREE_SIGNAL_LIMIT !== 1 ? "s" : ""} in this feed

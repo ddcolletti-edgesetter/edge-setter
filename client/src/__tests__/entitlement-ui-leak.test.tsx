@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import ToolsHub from "@/pages/ToolsHub";
 import SignalsPage from "@/pages/SignalsPage";
@@ -7,6 +7,15 @@ import MLBBoard from "@/pages/MLBBoard";
 import { useAuth } from "@/context/AuthContext";
 import { useSignalGate } from "@/context/SignalGate";
 import { openBillingPortal } from "@/lib/billingPortal";
+
+// These tests pin today's Pro CTAs, which is PRO_CHECKOUT_ENABLED=true behavior.
+// Flag-off coverage lives in pro-checkout-flag.test.tsx.
+beforeEach(() => {
+  vi.stubEnv("PRO_CHECKOUT_ENABLED", "true");
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
 
 const mockUseAuth = vi.mocked(useAuth);
 const mockUseSignalGate = vi.mocked(useSignalGate);

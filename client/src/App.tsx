@@ -12,7 +12,7 @@ import DraftBoard from "./pages/DraftBoard";
 import AlertsPage from "./pages/AlertsPage";
 import AgentLogs from "./pages/AgentLogs";
 import SignalsPage from "./pages/SignalsPage";
-import ProPage from "./pages/ProPage";
+import { ProRoute } from "./pages/ProPage";
 import LoginPage from "./pages/LoginPage";
 import SuccessPage from "./pages/SuccessPage";
 import SignalAdmin from "./pages/SignalAdmin";
@@ -85,7 +85,7 @@ function App() {
           <Route path="/billing" component={Billing} />
           <Route path="/alerts" component={AlertSettingsPage} />
           <Route path="/login" component={LoginPage} />
-          <Route path="/pro" component={ProPage} />
+          <Route path="/pro" component={ProRoute} />
           <Route path="/success" component={SuccessPage} />
 
           {/* ── Legacy v2 compatibility — keep deep links, send bare /v2 home ── */}

@@ -7,6 +7,15 @@ import LoginPage from "@/pages/LoginPage";
 import { useAuth } from "@/context/AuthContext";
 import { apiRequest } from "@/lib/queryClient";
 
+// These tests pin today's Pro CTAs, which is PRO_CHECKOUT_ENABLED=true behavior.
+// Flag-off coverage lives in pro-checkout-flag.test.tsx.
+beforeEach(() => {
+  vi.stubEnv("PRO_CHECKOUT_ENABLED", "true");
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
+
 vi.mock("@/context/AuthContext", () => ({
   useAuth: vi.fn(),
 }));
