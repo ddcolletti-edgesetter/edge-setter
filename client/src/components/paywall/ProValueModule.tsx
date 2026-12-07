@@ -4,6 +4,7 @@
  * Placed above the waitlist widget in the sidebar.
  */
 import { Link } from "wouter";
+import { proCheckoutEnabled } from "@/lib/proCheckout";
 import { useSignalGate, FREE_LIMIT } from "@/context/SignalGate";
 import { Zap, BarChart2, Filter, BookOpen, CheckCircle2 } from "lucide-react";
 
@@ -29,6 +30,8 @@ const ITEMS = [
 
 export default function ProValueModule() {
   const { freeCount, isGated, isPro } = useSignalGate();
+  // The whole module is a purchase pitch for visitors: hidden while checkout is off.
+  if (!isPro && !proCheckoutEnabled()) return null;
   const remaining = Math.max(0, FREE_LIMIT - freeCount);
 
   return (

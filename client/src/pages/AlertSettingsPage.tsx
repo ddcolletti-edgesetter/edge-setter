@@ -9,6 +9,7 @@ import { useAuth } from "../context/AuthContext";
 import { Link } from "wouter";
 import V2Shell from "../components/V2Shell";
 import { T } from "../components/v2/SportVisuals";
+import { proCheckoutEnabled } from "@/lib/proCheckout";
 
 const LEAGUES      = ["NBA", "MLB", "NFL", "CFB"] as const;
 const SIGNAL_TYPES = [
@@ -456,13 +457,13 @@ function AlertsProGate() {
           Alert preferences are saved with Pro. Email and push delivery are currently paused.
         </p>
         <div style={{ display: "flex", flexWrap: "wrap", gap: 12, alignItems: "center" }}>
-          <Link href="/pro" style={{
+          {proCheckoutEnabled() && <Link href="/pro" style={{
             display: "inline-block", padding: "11px 20px", borderRadius: 3,
             background: T.gold, color: T.bg, textDecoration: "none",
             fontSize: 12, fontWeight: 800, letterSpacing: "0.16em", textTransform: "uppercase",
           }}>
             Get Pro
-          </Link>
+          </Link>}
           <Link href="/" style={{
             display: "inline-block", padding: "11px 20px", borderRadius: 3,
             background: "transparent", color: T.textMuted, textDecoration: "none",

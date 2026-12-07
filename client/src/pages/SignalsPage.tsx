@@ -19,6 +19,7 @@ import { SportsStoryVisual, TeamLogoLockup, leagueToSport } from "@/components/S
 import { toTeamAbbr } from "@/components/v2/SportVisuals";
 import V2Shell from "@/components/V2Shell";
 import { trackSignalsVisit, trackCheckoutClick } from "@/lib/analytics";
+import { proCheckoutEnabled } from "@/lib/proCheckout";
 
 const T = {
   bg:        "#050505",
@@ -329,7 +330,7 @@ function SignalCard({ signal, featured, onOpenDetails }: { signal: Signal; featu
         >
           View detail <ChevronRight size={10} />
         </button>
-        {featured && !isPro && (
+        {featured && !isPro && proCheckoutEnabled() && (
           <Link href="/pro">
             <div style={{
               fontFamily: "'Barlow Condensed', 'Arial Narrow', Arial, sans-serif",
@@ -499,7 +500,7 @@ function SignalsPageInner() {
                 </button>
               </span>
             )}
-            <Link href={isPro ? "/billing" : "/pro"}>
+            {(isPro || proCheckoutEnabled()) && <Link href={isPro ? "/billing" : "/pro"}>
               <button
                 data-testid="button-topbar-go-pro"
                 style={{
@@ -518,7 +519,7 @@ function SignalsPageInner() {
               >
                 {isPro ? "Account Active" : "Go Pro · $19/mo"}
               </button>
-            </Link>
+            </Link>}
           </div>
         </div>
       </div>
@@ -563,11 +564,11 @@ function SignalsPageInner() {
               ) : (
                 <>
                   You can fully read the {FREE_LIMIT} most recent signals.{" "}
-                  <Link href="/pro">
+                  {proCheckoutEnabled() && <Link href="/pro">
                     <span style={{ color: T.gold, cursor: "pointer", textDecoration: "underline", textDecorationColor: "rgba(245,184,65,0.40)" }}>
                       Pro unlocks full signal detail, source context, and action windows.
                     </span>
-                  </Link>
+                  </Link>}
                 </>
               )}
             </span>

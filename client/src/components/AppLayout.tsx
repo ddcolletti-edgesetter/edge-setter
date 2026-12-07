@@ -11,6 +11,7 @@ import { NavLoginButton } from "./ProGate";
 import { useAuth } from "@/context/AuthContext";
 import { useToast } from "@/hooks/use-toast";
 import { billingPortalUnavailableMessage, openBillingPortal } from "@/lib/billingPortal";
+import { proCheckoutEnabled } from "@/lib/proCheckout";
 
 /* ── Public nav (shown to all users) ── */
 const publicNavItems = [
@@ -386,7 +387,7 @@ export default function AppLayout({ children, theme, toggleTheme, opsMode = fals
                 >
                   {portalLoading ? "OPENING..." : "ACCOUNT"}
                 </button>
-              ) : (
+              ) : proCheckoutEnabled() && (
                 <Link href="/pro">
                   <button
                     data-testid="button-upgrade-pro"

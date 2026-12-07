@@ -8,6 +8,7 @@ import { SportsStoryVisual, leagueToSport } from "@/components/SportsMedia";
 import { useAuth } from "@/context/AuthContext";
 import { useToast } from "@/hooks/use-toast";
 import { billingPortalUnavailableMessage, openBillingPortal } from "@/lib/billingPortal";
+import { proCheckoutEnabled } from "@/lib/proCheckout";
 
 /* ── Sport badge config ── */
 const SPORT_ACCENT: Record<string, string> = {
@@ -698,7 +699,7 @@ export default function ToolsHub() {
               ? "Your Pro plan includes these workflows. Some tools may remain in watch mode while coverage, replay trails, and outcome tracking come online."
               : "This desk only shows workflows that support current sports intelligence decisions. Limited tools remain marked as limited or watchlist until their signal coverage, replay trail, and outcome tracking are reliable enough for production use."}
           </div>
-          <Link href={isPro ? "/tools" : "/pro"}>
+          {(isPro || proCheckoutEnabled()) && <Link href={isPro ? "/tools" : "/pro"}>
             <button
               data-testid="tools-manage-billing"
               type="button"
@@ -719,7 +720,7 @@ export default function ToolsHub() {
             }}>
               {isPro ? "Account" : "Get Pro Access · $19/mo"} <ArrowRight size={11} />
             </button>
-          </Link>
+          </Link>}
         </div>
       </div>
     </V2Shell>

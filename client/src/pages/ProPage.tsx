@@ -5,7 +5,8 @@
  * No brochure walls. One clear offer. One CTA.
  */
 import { useState, useEffect } from "react";
-import { Link } from "wouter";
+import { Link, useLocation } from "wouter";
+import { proCheckoutEnabled } from "@/lib/proCheckout";
 import { apiRequest } from "@/lib/queryClient";
 import { trackProVisit, trackCheckoutClick } from "@/lib/analytics";
 import { isProUser } from "@shared/pro-utils";
@@ -272,6 +273,19 @@ function ProManagementPanel({ email }: { email: string }) {
 }
 
 /* ── Main page ─────────────────────────────────────────────────── */
+/**
+ * The /pro route. While PRO_CHECKOUT_ENABLED is off (the default) it sends
+ * visitors home instead of rendering the purchase page; on, it is ProPage.
+ */
+export function ProRoute() {
+  const enabled = proCheckoutEnabled();
+  const [, setLocation] = useLocation();
+  useEffect(() => {
+    if (!enabled) setLocation("/", { replace: true });
+  }, [enabled, setLocation]);
+  return enabled ? <ProPage /> : null;
+}
+
 export default function ProPage() {
   const { email: authEmail, login } = useAuth();
   const [email, setEmail] = useState("");

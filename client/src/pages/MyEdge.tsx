@@ -9,6 +9,7 @@ import { StoryCard, type StoryCardData } from "@/components/StoryCard";
 import { WhatToWatchNext } from "@/components/AgentCalibration";
 import { TeamLogo, T as _T } from "../components/v2/SportVisuals";
 import { useAuth } from "@/context/AuthContext";
+import { proAccountHref, proCheckoutEnabled } from "@/lib/proCheckout";
 
 // Override legacy accent with site-wide clean gold
 const T = { ..._T, gold: "#F5B841", goldBright: "#F5B841", goldDim: "rgba(245,184,65,0.15)" };
@@ -318,7 +319,7 @@ export default function MyEdge() {
                     Sign In
                   </button>
                 </Link>
-                <Link href="/pro">
+                {proCheckoutEnabled() && <Link href="/pro">
                   <button style={{
                     background: T.gold, color: T.bg, border: "none", borderRadius: 3,
                     fontFamily: "'Barlow Condensed', 'Arial Narrow', Arial, sans-serif",
@@ -327,7 +328,7 @@ export default function MyEdge() {
                   }}>
                     Get Pro
                   </button>
-                </Link>
+                </Link>}
               </div>
             )}
           </div>
@@ -352,7 +353,7 @@ export default function MyEdge() {
             <Link href="/alerts">
               <button style={{ padding: "11px 14px", minHeight: 48, border: "1px solid rgba(245,184,65,0.28)", background: "rgba(245,184,65,0.10)", color: T.gold, borderRadius: 4, fontFamily: "'Barlow Condensed', 'Arial Narrow', Arial, sans-serif", fontSize: 12, fontWeight: 800, letterSpacing: "0.14em", textTransform: "uppercase", cursor: "pointer" }}>Manage Alerts</button>
             </Link>
-            <Link href="/pro">
+            <Link href={proAccountHref()}>
               <button style={{ padding: "11px 14px", minHeight: 48, border: "1px solid rgba(24,212,123,0.28)", background: "rgba(24,212,123,0.10)", color: T.green, borderRadius: 4, fontFamily: "'Barlow Condensed', 'Arial Narrow', Arial, sans-serif", fontSize: 12, fontWeight: 800, letterSpacing: "0.14em", textTransform: "uppercase", cursor: "pointer" }}>Account</button>
             </Link>
           </section>
@@ -494,7 +495,8 @@ export default function MyEdge() {
               { label: "NBA Board",          desc: "Developing stories and followed-team context.", href: "/nba",      color: T.gold,      dotColor: T.gold },
               { label: "MLB Board",          desc: "Active pitcher, lineup, and weather context.", href: "/mlb",   color: "#00B7FF",   dotColor: "#00B7FF" },
               { label: "Alerts",             desc: "Saved preference profile and thresholds.", href: "/alerts", color: T.gold, dotColor: T.green },
-              { label: "Pro",                desc: "Subscriber access and account details.",    href: "/pro",        color: T.textMuted, dotColor: T.textFaint },
+              // Purchase entry for visitors (hidden while checkout is off); account entry for subscribers.
+              ...(isPro || proCheckoutEnabled() ? [{ label: "Pro", desc: "Subscriber access and account details.", href: isPro ? proAccountHref() : "/pro", color: T.textMuted, dotColor: T.textFaint }] : []),
             ].map(item => (
               <Link key={item.label} href={item.href}>
                 <div
@@ -523,8 +525,8 @@ export default function MyEdge() {
           </div>
         </section>
 
-        {/* ── Pro CTA ── */}
-        <div style={{
+        {/* ── Pro CTA ── (a purchase pitch for visitors: hidden while checkout is off) */}
+        {(isPro || proCheckoutEnabled()) && <div style={{
           padding: "24px 24px",
           background: isPro ? "linear-gradient(135deg, rgba(24,212,123,0.07) 0%, transparent 70%)" : "linear-gradient(135deg, rgba(245,184,65,0.07) 0%, transparent 70%)",
           border: `1px solid ${isPro ? "rgba(24,212,123,0.28)" : "rgba(245,184,65,0.3)"}`,
@@ -551,7 +553,7 @@ export default function MyEdge() {
               ? "You have Pro access. Alerts and saved sports focus are available now; deeper watched-story history and followed-player routing remain roadmap items below."
               : "Pro subscribers get saved preferences, watched-story setup, daily brief routing, and story history as each layer ships."}
           </div>
-          <Link href="/pro">
+          <Link href={isPro ? proAccountHref() : "/pro"}>
             <button style={{
               background: isPro ? "rgba(24,212,123,0.12)" : T.gold, color: isPro ? T.green : T.bg, border: isPro ? "1px solid rgba(24,212,123,0.32)" : "none", borderRadius: 3,
               fontFamily: "'Barlow Condensed', 'Arial Narrow', Arial, sans-serif",
@@ -561,7 +563,7 @@ export default function MyEdge() {
               {isPro ? "Account" : "Go Pro - $19/mo"} <ArrowRight size={12} />
             </button>
           </Link>
-        </div>
+        </div>}
       </div>
     </V2Shell>
   );

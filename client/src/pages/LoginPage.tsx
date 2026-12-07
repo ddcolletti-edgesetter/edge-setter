@@ -2,6 +2,7 @@ import { FormEvent, useEffect, useState } from "react";
 import { Link, useLocation } from "wouter";
 import { useAuth } from "@/context/AuthContext";
 import { CheckCircle2 } from "lucide-react";
+import { proCheckoutEnabled } from "@/lib/proCheckout";
 
 const C = {
   bg: "#050505",
@@ -160,10 +161,14 @@ export default function LoginPage() {
             </p>
           )}
 
-          <div style={{ height: 1, background: "rgba(248,250,252,0.08)", margin: "24px 0 18px" }} />
-          <p style={{ color: C.textFaint, fontSize: 14, lineHeight: 1.5, margin: 0 }}>
-            Not subscribed yet? <Link href="/pro"><span style={{ color: C.gold, cursor: "pointer", fontWeight: 700 }}>Get Pro</span></Link>.
-          </p>
+          {proCheckoutEnabled() && (
+            <>
+              <div style={{ height: 1, background: "rgba(248,250,252,0.08)", margin: "24px 0 18px" }} />
+              <p style={{ color: C.textFaint, fontSize: 14, lineHeight: 1.5, margin: 0 }}>
+                Not subscribed yet? <Link href="/pro"><span style={{ color: C.gold, cursor: "pointer", fontWeight: 700 }}>Get Pro</span></Link>.
+              </p>
+            </>
+          )}
         </section>
       </main>
     </div>

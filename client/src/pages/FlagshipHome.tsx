@@ -20,6 +20,7 @@ import { Zap, ArrowRight, Shield, BarChart3, ChevronRight, ChevronDown } from "l
 import { SignalDetailDrawer } from "../components/SignalDetailDrawer";
 import { canonicalConfidenceSummary, canonicalEvidenceSummary, fetchCanonicalSituations, type CanonicalSituation } from "../lib/situationsApi";
 import { canonicalSituationToDrawerSignal } from "../lib/situationAdapters";
+import { proCheckoutEnabled } from "@/lib/proCheckout";
 
 // Local token override — warm LFL values
 const T = {
@@ -465,9 +466,9 @@ export default function FlagshipHome() {
               <button className="cta-primary" onClick={() => navigate("/nba")} style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 8, padding: isMobile ? "9px 8px" : "11px 24px", borderRadius: 2, background: `linear-gradient(135deg, ${T.gold} 0%, #F5B841 50%, ${T.gold} 100%)`, border: "none", color: T.bg, fontFamily: "'Bebas Neue', sans-serif", fontSize: isMobile ? 13 : 17, letterSpacing: isMobile ? "1px" : "2.5px", cursor: "pointer", transition: "filter 0.15s, transform 0.15s", minHeight: isMobile ? 38 : undefined, minWidth: 0, whiteSpace: "normal" }}>
                 <Zap size={14} /> View Live Signals
               </button>
-              <button className="cta-btn" onClick={() => navigate("/pro")} style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 8, padding: isMobile ? "9px 8px" : "11px 22px", borderRadius: 2, background: "rgba(0,183,255,0.1)", border: "1px solid rgba(0,183,255,0.3)", color: T.cyan, fontFamily: "'Bebas Neue', sans-serif", fontSize: isMobile ? 12 : 17, letterSpacing: isMobile ? "0.6px" : "2.5px", cursor: "pointer", transition: "filter 0.15s, transform 0.15s", minHeight: isMobile ? 38 : undefined, minWidth: 0, whiteSpace: "normal", lineHeight: 1.05 }}>
+              {proCheckoutEnabled() && <button className="cta-btn" onClick={() => navigate("/pro")} style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 8, padding: isMobile ? "9px 8px" : "11px 22px", borderRadius: 2, background: "rgba(0,183,255,0.1)", border: "1px solid rgba(0,183,255,0.3)", color: T.cyan, fontFamily: "'Bebas Neue', sans-serif", fontSize: isMobile ? 12 : 17, letterSpacing: isMobile ? "0.6px" : "2.5px", cursor: "pointer", transition: "filter 0.15s, transform 0.15s", minHeight: isMobile ? 38 : undefined, minWidth: 0, whiteSpace: "normal", lineHeight: 1.05 }}>
                 {isMobile ? "Pro Access" : "View Pro Access"}
-              </button>
+              </button>}
             </div>
 
             <div style={{ display: "flex", gap: isMobile ? 6 : 8, flexWrap: "wrap", marginBottom: isMobile ? 8 : 12 }}>
@@ -794,21 +795,21 @@ export default function FlagshipHome() {
               ))}
             </div>
           </div>
-          <div style={{ textAlign: "center", flexShrink: 0 }}>
+          {proCheckoutEnabled() && <div style={{ textAlign: "center", flexShrink: 0 }}>
             <div style={{ fontFamily: "'Bebas Neue', sans-serif", fontSize: isMobile ? 42 : 58, color: T.gold, lineHeight: 1, marginBottom: 2 }}>$19</div>
             <div style={{ fontFamily: "'Barlow Condensed', sans-serif", fontSize: 10, fontWeight: 700, letterSpacing: "0.2em", textTransform: "uppercase", color: T.textFaint, marginBottom: 18 }}>per month</div>
             <button onClick={() => navigate("/pro")} style={{ display: "block", width: "100%", padding: isMobile ? "10px 22px" : "13px 36px", borderRadius: 2, background: `linear-gradient(135deg, ${T.gold} 0%, #F5B841 50%, ${T.gold} 100%)`, border: "none", color: T.bg, fontFamily: "'Bebas Neue', sans-serif", fontSize: isMobile ? 14 : 16, letterSpacing: isMobile ? "2px" : "3px", cursor: "pointer" }}>
               VIEW PRO ACCESS
             </button>
-          </div>
+          </div>}
         </div>
       </section>
 
       {/* Footer */}
       <footer style={{ padding: isMobile ? "14px 20px" : "18px 40px", maxWidth: 1300, margin: "0 auto", display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: isMobile ? 8 : 0, position: "relative", zIndex: 2 }}>
-        <div style={{ fontFamily: "'Barlow Condensed', sans-serif", fontSize: 11, color: T.textFaint, letterSpacing: "0.12em" }}>© 2026 Edge Setter · Intelligence Verified</div>
+        <div style={{ fontFamily: "'Barlow Condensed', sans-serif", fontSize: 11, color: T.textFaint, letterSpacing: "0.12em" }}>© 2026 Edge Setter</div>
         <div style={{ display: "flex", gap: 18 }}>
-          {[{ label: "NBA", href: "/nba" }, { label: "MLB", href: "/mlb" }, { label: "Accuracy", href: "/accuracy" }, { label: "Pro", href: "/pro" }].map(link => (
+          {[{ label: "NBA", href: "/nba" }, { label: "MLB", href: "/mlb" }, { label: "Accuracy", href: "/accuracy" }, ...(proCheckoutEnabled() ? [{ label: "Pro", href: "/pro" }] : [])].map(link => (
             <button key={link.label} onClick={() => navigate(link.href)} style={{ background: "none", border: "none", fontFamily: "'Barlow Condensed', sans-serif", fontSize: 11, color: T.textFaint, letterSpacing: "0.12em", textTransform: "uppercase", cursor: "pointer" }}>{link.label}</button>
           ))}
         </div>

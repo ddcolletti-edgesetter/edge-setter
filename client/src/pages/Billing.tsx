@@ -5,6 +5,7 @@ import { useAuth } from "@/context/AuthContext";
 import { billingPortalUnavailableMessage, openBillingPortal } from "@/lib/billingPortal";
 import { useState } from "react";
 import { useLocation } from "wouter";
+import { proCheckoutEnabled } from "@/lib/proCheckout";
 
 function formatDate(d: Date | string | null | undefined) {
   if (!d) return "—";
@@ -41,8 +42,8 @@ export default function Billing() {
   const planStatusDescription = isPro
     ? "You have full access to all intelligence boards, real-time signals, and the complete archive."
     : isCanceledOrInactive
-      ? "Your Pro access is not active. Resubscribe to restore subscriber features."
-      : "Upgrade to Pro to unlock all boards, real-time alerts, and the full signal archive.";
+      ? (proCheckoutEnabled() ? "Your Pro access is not active. Resubscribe to restore subscriber features." : "Your Pro access is not active.")
+      : (proCheckoutEnabled() ? "Upgrade to Pro to unlock all boards, real-time alerts, and the full signal archive." : "You are on the free plan.");
   const detailsPlanName = isPro || isCanceledOrInactive ? "EdgeSetter Pro" : "Free";
   const detailsAmount = subDetails
     ? `${formatAmount(subDetails.amount, subDetails.currency)} / ${subDetails.interval}`
@@ -130,7 +131,7 @@ export default function Billing() {
                     {planStatusDescription}
                   </p>
                 </div>
-                {!isPro && (
+                {!isPro && proCheckoutEnabled() && (
                   <button
                     onClick={() => checkoutMutation.mutate({ origin: window.location.origin })}
                     disabled={checkoutMutation.isPending}

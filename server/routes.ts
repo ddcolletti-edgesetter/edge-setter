@@ -17,13 +17,14 @@ import { getStripe, STRIPE_PRO_PRICE_ID, STRIPE_WEBHOOK_SECRET } from "./stripe"
 import { sendWaitlistConfirmation, sendProWelcome, sendBillingRetryEmail } from "./email";
 import express from "express";
 import { isProUser } from "@shared/pro-utils";
+import { parseProCheckoutEnabled } from "@shared/pro-checkout-flag";
 import {
   getPipelineDb, archiveOldLiveSignals, applyReadTimeUrgency,
   MVP_SIGNALS_ALL_SQL, MVP_SIGNALS_BY_LEAGUE_SQL,
 } from "./pipeline/store";
 import type { LiveSignal } from "./pipeline/types";
 import { createHash, createHmac, timingSafeEqual } from "crypto";
-import type { Request, Response } from "express";
+import type { NextFunction, Request, Response } from "express";
 import type Stripe from "stripe";
 
 export function getAutoSeedOwnerEmail(): string | null {
@@ -155,6 +156,17 @@ export function authorizeBillingPortalAccess(
   }
 
   return { ok: true, email: verifiedEmail, user: { ...user, stripe_customer_id: user.stripe_customer_id } };
+}
+
+/**
+ * Refuses Pro checkout with 404 while PRO_CHECKOUT_ENABLED is off (the default),
+ * before any Stripe call. Read per request. See shared/pro-checkout-flag.ts.
+ */
+export function requireProCheckoutEnabled(_req: Request, res: Response, next: NextFunction) {
+  if (!parseProCheckoutEnabled(process.env.PRO_CHECKOUT_ENABLED)) {
+    return res.status(404).json({ error: "Pro checkout is not available" });
+  }
+  return next();
 }
 
 export function checkoutSessionEmail(session: any): string {
@@ -1003,7 +1015,8 @@ export function registerRoutes(httpServer: Server, app: Express) {
   }
 
   // ─── MVP: Stripe Checkout ──────────────────────────────────────────────────────
-  app.post("/api/checkout", async (req, res) => {
+  // Gated by PRO_CHECKOUT_ENABLED (default off): hiding the buttons is not enough.
+  app.post("/api/checkout", requireProCheckoutEnabled, async (req, res) => {
     const email = normalizeSubscriberEmail(req.body?.email);
     if (!email) return res.status(400).json({ error: "email required" });
     try {
