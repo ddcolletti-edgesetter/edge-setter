@@ -23,7 +23,7 @@ import { ingestCFBTransactions } from "./adapters/espn-cfb-transactions";
 import { ingestCFBSchoolSIDFeeds } from "./adapters/cfb-school-sid";
 import { ingestOn3Feeds } from "./adapters/on3";
 import { ingest247SportsFeed } from "./adapters/247sports";
-import { ingestXTier1, ingestXTier2 } from "./adapters/x-twitter";
+import { ingestXTier1, ingestXTier2, checkXHandlesAtStartup } from "./adapters/x-twitter";
 import { ingestSportsRSSFeeds, ingestLockedOnFeeds } from "./adapters/sports-rss";
 import { refreshAllRosters } from "./adapters/espn-rosters";
 import { POWER4_SOURCES } from "./adapters/cfb-school-sources";
@@ -665,6 +665,9 @@ export function whenInitialIngestionSettled(): Promise<void> {
 }
 
 export function startIngestionScheduler() {
+  // Pure check, no I/O: an invalid X handle 400s on every poll, so say so once at boot.
+  try { checkXHandlesAtStartup(); } catch (e: any) { console.warn(`[x-twitter] handle check failed: ${e.message}`); }
+
   const FAST_INTERVAL_MS     = 5 * 60 * 1000;   // tier1 + SID — the timing-advantage tier
   const STANDARD_INTERVAL_MS = 15 * 60 * 1000;  // tier2–5, aggregators, odds, settlement
   const ROSTER_INTERVAL_MS   = 24 * 60 * 60 * 1000; // roster gazetteer — daily
