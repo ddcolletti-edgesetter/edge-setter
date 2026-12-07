@@ -218,7 +218,7 @@ describe("since_id", () => {
 
 describe("tier1 budget and rotation", () => {
   it("rotates the starting account so every tier1 account is polled within a window", async () => {
-    expect(tier1Handles.length).toBe(19);
+    expect(tier1Handles.length).toBe(18); // Chris_Lowenstein removed 2026-12-07 (invalid handle)
     installFetch(emptyOk(60)); // tier1 share 36/window → 12 per 5-min run
 
     const first = await run(ingestXTier1());

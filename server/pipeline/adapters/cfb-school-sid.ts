@@ -32,7 +32,15 @@
 
 import { POWER4_SOURCES, type SchoolSource } from "./cfb-school-sources";
 import { insertRawEvent, getRawEvents } from "../store";
-import { fetchRecentTweets, xSearchRateLimited } from "./x-twitter";
+import {
+  fetchRecentTweetsDetailed,
+  xSearchRateLimited,
+  newXReadTally,
+  addXDrop,
+  mergeXReadTally,
+  formatXReadTally,
+  type XReadTally,
+} from "./x-twitter";
 import { createHash } from "crypto";
 
 const ELIGIBILITY_PATTERNS = [
@@ -65,8 +73,10 @@ const TRANSFER_PATTERNS = [
 
 export type SIDEventType = "eligibility_ruling" | "coaching_change" | "transaction";
 
+const TICKET_RE = /\btickets?\b/i;
+
 export function classifyEventType(text: string): SIDEventType | null {
-  if (/\btickets?\b/i.test(text)) return null;
+  if (TICKET_RE.test(text)) return null;
   if (ELIGIBILITY_PATTERNS.some(p => p.test(text))) return "eligibility_ruling";
   if (COACHING_PATTERNS.some(p => p.test(text)))    return "coaching_change";
   if (TRANSFER_PATTERNS.some(p => p.test(text)))    return "transaction";
@@ -319,23 +329,29 @@ async function pollSchoolFeed(school: SchoolSource): Promise<{ created: number; 
 
 /* ─── Channel 2: SID X/Twitter account ───────────────────────────────────── */
 
-async function pollSchoolTwitter(school: SchoolSource): Promise<{ created: number; skipped: number }> {
+async function pollSchoolTwitter(school: SchoolSource): Promise<{ created: number; skipped: number; tally: XReadTally }> {
   const handle = school.sidTwitter.replace(/^@/, "");
-  const tweets = await fetchRecentTweets(handle, { pool: "sid" });
-  let created = 0;
-  let skipped = 0;
+  const fetched = await fetchRecentTweetsDetailed(handle, { pool: "sid" });
+  const tally = newXReadTally();
+  tally.requests = fetched.requested ? 1 : 0;
+  tally.reads = fetched.read;
+  addXDrop(tally, "too_old", fetched.tooOld);
 
-  for (const tweet of tweets) {
+  for (const tweet of fetched.tweets) {
     const eventType = classifyEventType(tweet.text);
-    if (!eventType) continue;
+    if (!eventType) {
+      addXDrop(tally, TICKET_RE.test(tweet.text) ? "ticket" : "no_pattern");
+      continue;
+    }
 
     const date = tweet.created_at?.slice(0, 10) ?? new Date().toISOString().slice(0, 10);
     const hash = itemHash(school, tweet.text.slice(0, 120), date);
     if (_seenHashes.has(hash)) {
-      skipped++;
+      addXDrop(tally, "duplicate");
       continue;
     }
     _seenHashes.add(hash);
+    tally.matched++;
 
     if (storeSIDEvent({
       school,
@@ -345,11 +361,15 @@ async function pollSchoolTwitter(school: SchoolSource): Promise<{ created: numbe
       publishedAt: tweet.created_at ?? new Date().toISOString(),
       channel: "sid_twitter",
       hash,
-    })) created++;
-    else skipped++;
+    })) tally.created++;
+    else addXDrop(tally, "store_failed");
   }
 
-  return { created, skipped };
+  return {
+    created: tally.created,
+    skipped: (tally.dropped.duplicate ?? 0) + (tally.dropped.store_failed ?? 0),
+    tally,
+  };
 }
 
 // Round-robin cursor: which slice of the manifest gets its X account polled
@@ -400,16 +420,30 @@ export async function ingestCFBSchoolSIDFeeds(): Promise<{ created: number; skip
     console.warn(`[cfb-sid] ${failures}/${POWER4_SOURCES.length} school press feeds failed`);
   }
 
-  // SID X accounts: sequential within the shared rate window, stop when capped
-  for (const school of nextTwitterBatch()) {
-    if (xSearchRateLimited("sid")) break;
+  // SID X accounts: sequential on the SID budget pool, stop when capped.
+  // Every post read is billed, so the batch's reads and where each one went
+  // are logged every cycle, even when nothing was created.
+  const batch = nextTwitterBatch();
+  const xTally = newXReadTally();
+  let polled = 0;
+  let stoppedEarly = false;
+  for (const school of batch) {
+    if (xSearchRateLimited("sid")) { stoppedEarly = true; break; }
     try {
       const result = await pollSchoolTwitter(school);
+      polled++;
       totalCreated += result.created;
       totalSkipped += result.skipped;
+      mergeXReadTally(xTally, result.tally);
     } catch (err: any) {
       console.warn(`[cfb-sid] X poll failed for ${school.school}: ${err.message}`);
     }
+  }
+  if (batch.length > 0) {
+    console.log(formatXReadTally(
+      "[cfb-sid]", "SID X batch", xTally,
+      ` · accounts ${polled}/${batch.length}${stoppedEarly ? " (stopped: SID budget or X usage cap)" : ""}`,
+    ));
   }
 
   if (totalCreated > 0) {

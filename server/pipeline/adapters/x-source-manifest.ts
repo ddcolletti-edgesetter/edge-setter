@@ -156,7 +156,9 @@ export const CFB_NATIONALS: XSourceAccount[] = [
   { handle: "JoshPateCFB",     name: "Josh Pate",       outlet: "Late Kick / CBS",tier: "tier1", league: "CFB", domain: ["coaching","recruiting","roster","insider_intel"],        confidenceFloor: 85, notes: "540M X impressions 2025. Behind-the-scenes team insider network." },
   { handle: "Brett_McMurphy",  name: "Brett McMurphy",  outlet: "On3",            tier: "tier1", league: "CFB", domain: ["coaching","transaction","transfer"],                     confidenceFloor: 88, notes: "On3. Breaking news specialist. Fastest on coaching changes." },
   { handle: "AndyStaples",     name: "Andy Staples",    outlet: "On3",            tier: "tier1", league: "CFB", domain: ["recruiting","transfer","coaching","eligibility"],        confidenceFloor: 86, notes: "On3 senior writer. Deep access across all conferences." },
-  { handle: "Chris_Lowenstein", name: "Chris Low",      outlet: "ESPN",           tier: "tier1", league: "CFB", domain: ["transfer","recruiting","coaching"],                      confidenceFloor: 86, notes: "ESPN CFB. SEC specialist. Strong on SEC coaching and portal." },
+  // Chris Low (ESPN) removed 2026-12-07: the handle here, "Chris_Lowenstein",
+  // is 16 characters and X answers HTTP 400 "Invalid username" on every poll.
+  // Re-add with a verified handle.
   { handle: "PeteNakos",       name: "Pete Nakos",      outlet: "On3",            tier: "tier1", league: "CFB", domain: ["transfer","recruiting","coaching"],                      confidenceFloor: 84, notes: "On3 national CFB reporter. Transfer portal and coaching." },
   { handle: "NickSchultz_",    name: "Nick Schultz",    outlet: "On3",            tier: "tier2", league: "CFB", domain: ["transfer","eligibility","ncaa_policy"],                  confidenceFloor: 82, notes: "On3. NCAA policy and eligibility rulings. Sorsby-type stories." },
   { handle: "MaxOlsonESPN",    name: "Max Olson",       outlet: "The Athletic",   tier: "tier1", league: "CFB", domain: ["transfer","roster","eligibility"],                       confidenceFloor: 86, notes: "The Athletic. Co-bylines major portal stories with Thamel." },
@@ -249,6 +251,30 @@ export const ALL_SOURCES: XSourceAccount[] = [
   ...ALL_NFL_SOURCES,
   ...ALL_CFB_SOURCES,
 ];
+
+// ─── Handle validation ───────────────────────────────────────────────────────
+// X usernames are 1–15 characters of A–Z, a–z, 0–9 and _. Anything else gets
+// HTTP 400 on every search/recent call, using budget and producing nothing.
+
+export const X_HANDLE_MAX_LENGTH = 15;
+
+export interface InvalidXHandle { handle: string; reason: string }
+
+export function invalidXHandles(handles: Iterable<string>): InvalidXHandle[] {
+  const out: InvalidXHandle[] = [];
+  const seen = new Set<string>();
+  for (const raw of handles) {
+    const handle = raw.replace(/^@/, "");
+    if (seen.has(handle.toLowerCase())) continue;
+    seen.add(handle.toLowerCase());
+    if (handle.length > X_HANDLE_MAX_LENGTH) {
+      out.push({ handle, reason: `${handle.length} characters (X allows at most ${X_HANDLE_MAX_LENGTH})` });
+    } else if (!/^[A-Za-z0-9_]+$/.test(handle)) {
+      out.push({ handle, reason: "characters outside A–Z, a–z, 0–9 and _ (or empty)" });
+    }
+  }
+  return out;
+}
 
 export function getHandlesToPoll(league?: "NFL" | "CFB"): string[] {
   const src = league === "NFL" ? ALL_NFL_SOURCES
