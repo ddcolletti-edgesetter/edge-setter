@@ -111,6 +111,8 @@ export interface CanonicalSituationApiResponse {
   readonly source_published_by: string | null;
   readonly source_published_name: string | null;
   readonly spotted_at: string | null;
+  /** Newest valid reporter publish time (null if none); the stale-post rule reads this. */
+  readonly latest_published_at: string | null;
   readonly older_post: boolean;
   readonly evidenceCount: number;
   readonly sourceCount: number;

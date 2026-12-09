@@ -34,7 +34,7 @@ export function canonicalSituationToBoardSituation(situation: CanonicalSituation
   const cooling = isCoolingCanonicalSituation(situation);
   const convergence = sourceConvergenceLabel(situation);
   const marketMove = canonicalMarketMove(situation);
-  // A post published more than 48h ago (isStalePost) is not a developing
+  // A story whose NEWEST post is over 48h old (isStalePost) is not a developing
   // story, and our ingest time is not its age. See STALE_POST_LABEL.
   const stale = isStalePost(situation);
 
@@ -158,7 +158,7 @@ function arrangeLanes(situations: BoardSituation[]): BoardSituation[] {
 export const STALE_POST_LABEL = "Older post";
 
 /**
- * A board row whose source published more than 48h before now
+ * A board row whose newest post (latest_published_at) is over 48h old
  * (sourceTiming.isStalePost). Canonical rows only: signal rows carry no
  * publish time.
  */
@@ -441,6 +441,7 @@ export function pickSourceTiming(situation: CanonicalSituation): SourceTimingFie
     source_published_by: situation.source_published_by ?? null,
     source_published_name: situation.source_published_name ?? null,
     spotted_at: situation.spotted_at,
+    latest_published_at: situation.latest_published_at ?? null,
     older_post: situation.older_post === true,
   };
 }

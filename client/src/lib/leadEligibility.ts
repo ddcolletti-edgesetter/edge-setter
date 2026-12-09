@@ -52,7 +52,7 @@ export function boardSituationQualifiesToLead(situation: BoardSituation): boolea
   if (situation.kind === "game") return false;
   const canonical = situation.canonicalSituation as CanonicalSituation | undefined;
   if (canonical) {
-    // A post published more than 48h ago never leads (see isStalePost).
+    // A story whose newest post is over 48h old never leads (see isStalePost).
     if (isStalePost(canonical)) return false;
     const distinct = printedReportCount({ kind: "canonical", distinctRealSources: canonical.distinctRealSources ?? situation.distinctRealSources }) ?? 0;
     if (distinct >= 2) return true;

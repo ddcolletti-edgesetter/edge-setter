@@ -74,6 +74,12 @@ export interface SourceTiming {
   /** Display name for source_published_by: "@Handle" for X, else the outlet name. */
   readonly source_published_name: string | null;
   readonly spotted_at: string | null;
+  /**
+   * The NEWEST valid publish time among the reporter rows (same validity rules,
+   * backdated rows ignored). Null if none. The stale-post rule keys on this, so
+   * an old article picked up beside fresh reports does not make the story stale.
+   */
+  readonly latest_published_at: string | null;
   /** The source_published_at post is more than 48h older than our receipt of it. */
   readonly older_post: boolean;
 }
@@ -83,6 +89,7 @@ export const EMPTY_SOURCE_TIMING: SourceTiming = {
   source_published_by: null,
   source_published_name: null,
   spotted_at: null,
+  latest_published_at: null,
   older_post: false,
 };
 
@@ -212,6 +219,7 @@ export function deriveSourceTiming(
   let spotted: number | null = null;
   let published: { pub: number; rec: number | null; row: SourceTimingRawRow } | null = null;
   let unknownReporter: { rec: number; row: SourceTimingRawRow } | null = null;
+  let latest: number | null = null;
   const seen = new Set<string>();
 
   for (const event of events) {
@@ -236,6 +244,7 @@ export function deriveSourceTiming(
     if (!isReporterSource(row.source_id) || backdated) continue;
     const pub = validPublishedMs(row);
     if (pub != null) {
+      if (latest == null || pub > latest) latest = pub;
       const rec = toMs(row.received_at);
       if (
         !published ||
@@ -250,12 +259,14 @@ export function deriveSourceTiming(
   }
 
   const spotted_at = spotted == null ? null : new Date(spotted).toISOString();
+  const latest_published_at = latest == null ? null : new Date(latest).toISOString();
   if (published) {
     return {
       source_published_at: new Date(published.pub).toISOString(),
       source_published_by: published.row.source_id,
       source_published_name: displayName(published.row),
       spotted_at,
+      latest_published_at,
       older_post: published.rec != null && published.rec - published.pub > OLDER_POST_MS,
     };
   }
@@ -265,6 +276,7 @@ export function deriveSourceTiming(
       source_published_by: unknownReporter.row.source_id,
       source_published_name: displayName(unknownReporter.row),
       spotted_at,
+      latest_published_at: null,
       older_post: false,
     };
   }

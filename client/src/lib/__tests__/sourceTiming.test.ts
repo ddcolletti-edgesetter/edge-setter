@@ -84,14 +84,14 @@ describe("sourceTimingLines", () => {
 
 describe("stale posts (published > 48h before now)", () => {
   it("is stale past 48h, not at it", () => {
-    expect(isStalePost({ source_published_at: "2026-12-06T17:59:00Z" }, NOW)).toBe(true);
-    expect(isStalePost({ source_published_at: "2026-12-06T18:00:00Z" }, NOW)).toBe(false);
-    expect(isStalePost({ source_published_at: null }, NOW)).toBe(false);
+    expect(isStalePost({ latest_published_at: "2026-12-06T17:59:00Z" }, NOW)).toBe(true);
+    expect(isStalePost({ latest_published_at: "2026-12-06T18:00:00Z" }, NOW)).toBe(false);
+    expect(isStalePost({ latest_published_at: null }, NOW)).toBe(false);
   });
 
   it("gives the age from the publish time", () => {
-    expect(postedAgeLabel({ source_published_at: new Date(NOW - 112 * 86_400_000).toISOString() }, NOW)).toBe("Posted 112d ago");
-    expect(postedAgeLabel({ source_published_at: new Date(NOW - 50 * 3_600_000).toISOString() }, NOW)).toBe("Posted 50h ago");
-    expect(postedAgeLabel({ source_published_at: null }, NOW)).toBeUndefined();
+    expect(postedAgeLabel({ latest_published_at: new Date(NOW - 112 * 86_400_000).toISOString() }, NOW)).toBe("Posted 112d ago");
+    expect(postedAgeLabel({ latest_published_at: new Date(NOW - 50 * 3_600_000).toISOString() }, NOW)).toBe("Posted 50h ago");
+    expect(postedAgeLabel({ latest_published_at: null }, NOW)).toBeUndefined();
   });
 });

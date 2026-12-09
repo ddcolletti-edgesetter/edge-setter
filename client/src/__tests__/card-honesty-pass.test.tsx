@@ -84,6 +84,7 @@ function canonical(overrides: Partial<CanonicalSituation> = {}): CanonicalSituat
     source_published_by: "x_adamschefter",
     source_published_name: "@AdamSchefter",
     spotted_at: hoursAgo(1.9),
+    latest_published_at: hoursAgo(2),
     older_post: false,
     sourceTrail: [
       { source_id: "x_adamschefter", source_name: "@AdamSchefter", source_published_at: hoursAgo(2), spotted_at: hoursAgo(1.9), older_post: false },
@@ -98,9 +99,35 @@ const cardText = (situation: BoardSituation) =>
 
 /* ── 2. stale posts ──────────────────────────────────────────────────────── */
 
-describe("2. a post published more than 48h ago", () => {
-  // Re-ingested today (lastUpdatedAt 1h ago), but the source posted it 112 days ago.
-  const stale = canonical({ id: "sit-stale", source_published_at: daysAgo(112), older_post: true });
+describe("2. a story whose NEWEST post is more than 48h old", () => {
+  // Re-ingested today (lastUpdatedAt 1h ago), but its only post is 112 days old.
+  const stale = canonical({ id: "sit-stale", source_published_at: daysAgo(112), latest_published_at: daysAgo(112), older_post: true });
+
+  it("old post + fresh post: NOT stale (the newest post decides)", () => {
+    const mixed = canonical({ id: "sit-mixed", source_published_at: daysAgo(112), latest_published_at: hoursAgo(3), older_post: true });
+    const row = canonicalSituationToBoardSituation(mixed);
+    expect(isStaleBoardSituation(row)).toBe(false);
+    expect(row.statusLabel).not.toBe("Older post");
+    expect(boardSituationQualifiesToLead(row)).toBe(true);
+    // The Posted line still shows the earliest post, unchanged.
+    expect(cardText(row)).toMatch(/Posted [A-Z][a-z]{2} \d{1,2}, /);
+  });
+
+  it("only old posts: stale", () => {
+    const old = canonical({ id: "sit-old", source_published_at: daysAgo(10), latest_published_at: daysAgo(3) });
+    const row = canonicalSituationToBoardSituation(old);
+    expect(isStaleBoardSituation(row)).toBe(true);
+    // The age is the newest post's.
+    expect(row.timeLabel).toBe("Posted 3d ago");
+  });
+
+  it("no publish time: never stale", () => {
+    const none = canonical({ id: "sit-none", source_published_at: null, latest_published_at: null, source_published_by: null, source_published_name: null });
+    expect(isStaleBoardSituation(canonicalSituationToBoardSituation(none))).toBe(false);
+    // An older server that sends no latest_published_at at all: never stale either.
+    const older = canonical({ id: "sit-older-server", source_published_at: daysAgo(112), latest_published_at: undefined });
+    expect(isStaleBoardSituation(canonicalSituationToBoardSituation(older))).toBe(false);
+  });
 
   it("prints its age from the publish time, not our ingest time", () => {
     const row = canonicalSituationToBoardSituation(stale);
@@ -130,8 +157,8 @@ describe("2. a post published more than 48h ago", () => {
   });
 
   it("leaves a fresh post alone, and a stale-at-48h boundary post too", () => {
-    expect(isStaleBoardSituation(canonicalSituationToBoardSituation(canonical({ source_published_at: hoursAgo(48) })))).toBe(false);
-    expect(isStaleBoardSituation(canonicalSituationToBoardSituation(canonical({ source_published_at: null })))).toBe(false);
+    expect(isStaleBoardSituation(canonicalSituationToBoardSituation(canonical({ latest_published_at: hoursAgo(48) })))).toBe(false);
+    expect(isStaleBoardSituation(canonicalSituationToBoardSituation(canonical({ latest_published_at: null })))).toBe(false);
   });
 });
 

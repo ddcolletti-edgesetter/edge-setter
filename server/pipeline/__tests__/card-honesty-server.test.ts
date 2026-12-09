@@ -117,3 +117,31 @@ describe("deriveSourceTrail", () => {
     }
   });
 });
+
+describe("lineup action_note with no named player", () => {
+  const raw = (over: Partial<RawEvent>) => ({
+    id: "r", source_id: "test", source_type: "api", league: "MLB", game_id: null, team: "NYY", player: null,
+    event_type: "lineup_change", payload: {}, processed: false, processed_at: null,
+    created_at: T("12:00"), received_at: T("12:00"), ...over,
+  }) as RawEvent;
+
+  it("never prints 'undefined'", () => {
+    for (const event_type of ["lineup_change", "lineup_confirm"] as const) {
+      for (const team of ["NYY", null]) {
+        const f = routeEventToFields(raw({ event_type, team }));
+        expect(`${f.action_note} ${f.body} ${f.headline}`).not.toMatch(/undefined|null/);
+      }
+    }
+    expect(routeEventToFields(raw({})).action_note).toBe("Reassess roster and availability context — NYY's lineup changed.");
+    expect(routeEventToFields(raw({ event_type: "lineup_confirm" })).action_note).toBe("NYY lineup confirmed — monitor as verified context.");
+  });
+
+  it("keeps the named-player note", () => {
+    expect(routeEventToFields(raw({ player: "Aaron Judge" })).action_note).toBe("Reassess roster and availability context — Aaron Judge is out.");
+  });
+
+  it("an OUT injury with no team does not print 'undefined games'", () => {
+    const f = routeEventToFields(raw({ event_type: "injury_update", team: null, player: "Someone", payload: { designation: "OUT" } }));
+    expect(f.action_note).not.toMatch(/undefined/);
+  });
+});

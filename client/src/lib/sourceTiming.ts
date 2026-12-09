@@ -26,6 +26,8 @@ export interface SourceTimingFields {
   source_published_by?: string | null;
   source_published_name?: string | null;
   spotted_at?: string | null;
+  /** Newest valid publish time. The stale-post rule reads this, never source_published_at. */
+  latest_published_at?: string | null;
   older_post?: boolean;
 }
 
@@ -73,17 +75,20 @@ export function formatSourceTime(d: Date, opts: SourceTimingFormatOptions = {}):
 }
 
 /**
- * The publish time is more than 48h before now. The card then takes its age
- * from the publish time and leaves the lead lanes (lib/situationAdapters).
+ * The NEWEST valid post (latest_published_at) is more than 48h before now, so
+ * every post on the story is old. An old article picked up beside a fresh
+ * report is not stale. No publish time at all is never stale. A stale card
+ * takes its age from that newest post and leaves the lead lanes
+ * (lib/situationAdapters, lib/leadEligibility).
  */
-export function isStalePost(fields: Pick<SourceTimingFields, "source_published_at"> | null | undefined, now: number = Date.now()): boolean {
-  const published = parse(fields?.source_published_at);
-  return published != null && now - published.getTime() > STALE_POST_MS;
+export function isStalePost(fields: Pick<SourceTimingFields, "latest_published_at"> | null | undefined, now: number = Date.now()): boolean {
+  const newest = parse(fields?.latest_published_at);
+  return newest != null && now - newest.getTime() > STALE_POST_MS;
 }
 
-/** "Posted 112d ago" / "Posted 50h ago" from the publish time, or undefined. */
-export function postedAgeLabel(fields: Pick<SourceTimingFields, "source_published_at"> | null | undefined, now: number = Date.now()): string | undefined {
-  const published = parse(fields?.source_published_at);
+/** "Posted 112d ago" / "Posted 50h ago" from the newest post, or undefined. */
+export function postedAgeLabel(fields: Pick<SourceTimingFields, "latest_published_at"> | null | undefined, now: number = Date.now()): string | undefined {
+  const published = parse(fields?.latest_published_at);
   if (!published) return undefined;
   const minutes = Math.max(0, Math.round((now - published.getTime()) / 60_000));
   if (minutes < 60) return `${POSTED_PREFIX} ${minutes < 1 ? "just now" : `${minutes}m ago`}`;

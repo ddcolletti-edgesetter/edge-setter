@@ -140,7 +140,7 @@ function handleInjuryUpdate(raw: RawEvent): Partial<LiveSignal> {
       ? `${player} listed ${designation} — ${bodyPart} issue.`
       : `${player} injury report${bodyPartKnown ? ` — ${bodyPart}` : ""}; no designation given.`),
     action_note: isOut
-      ? `Adjust roster exposure immediately. Line implications for ${raw.team} games.`
+      ? `Adjust roster exposure immediately. Line implications for ${raw.team ? `${raw.team} games` : "the team's games"}.`
       : designation
         ? `Monitor status. ${designation} designation may change before game time.`
         : `Monitor status. No designation has been reported yet.`,
@@ -210,10 +210,17 @@ function handleLineup(raw: RawEvent, isChange: boolean): Partial<LiveSignal> {
     headline: raw.player
       ? `${raw.player} ${isChange ? "scratched" : "confirmed"} — ${status}`
       : `${raw.team ?? "Team"}: lineup update — ${status}`,
-    body: p.notes ?? `${raw.player ?? `${raw.team ?? "Team"} lineup`} ${status} in today's lineup.`,
+    body: p.notes ?? (raw.player
+      ? `${raw.player} ${status} in today's lineup.`
+      : `${raw.team ?? "Team"} lineup ${status}.`),
+    // No player named: say what changed for the team, never "undefined is out".
     action_note: isChange
-      ? `Reassess roster and availability context — ${raw.player} is out.`
-      : `${raw.player} confirmed — lineups confirmed, monitor as verified context.`,
+      ? raw.player
+        ? `Reassess roster and availability context — ${raw.player} is out.`
+        : `Reassess roster and availability context — ${raw.team ?? "the team"}'s lineup changed.`
+      : raw.player
+        ? `${raw.player} confirmed — lineups confirmed, monitor as verified context.`
+        : `${raw.team ?? "Team"} lineup confirmed — monitor as verified context.`,
     why_it_matters: isChange
       ? `Lineup change alters team context, role availability, and downstream market signals.`
       : `Confirmed starters reduce uncertainty for pre-game roster and game context.`,

@@ -109,6 +109,8 @@ export interface CanonicalSituation {
   source_published_by?: string | null;
   source_published_name?: string | null;
   spotted_at?: string | null;
+  /** Newest valid reporter publish time; the stale-post rule reads this. */
+  latest_published_at?: string | null;
   older_post?: boolean;
   /**
    * One line per real source (engine rows left out), each with its Posted and
