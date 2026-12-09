@@ -7,6 +7,7 @@ import { designationSourceBacksVerified } from "@shared/injury-designation-sourc
 import { badgeableInjuryDesignation } from "./injuryDesignation";
 import { attachSignalsToGames, makeGameView, makeSignalView, type GameAttachView, type SignalAttachView } from "./signalGameAttachment";
 import { structuredSignalDetail } from "./sourceText";
+import { plainStoryTitle } from "./plainTitle";
 import { deriveVerificationState, evidenceFromLiveSignal, type VerificationStateResult } from "@shared/verification-state";
 
 export type EscalationState =
@@ -294,7 +295,8 @@ export function adaptSignalToSituation(
     league: signal.league,
     gameId: signal.game_id,
     signalType: signal.signal_type,
-    headline: signal.headline,
+    // "Player (LAC) — coaching firing" -> "LAC: coaching firing" (lib/plainTitle).
+    headline: plainStoryTitle(signal.headline ?? ""),
     // Never signal.body: that is the feed's own prose (see lib/sourceText).
     currentRead: structuredSignalDetail(signal),
     whyItMatters: signal.why_it_matters || "This situation can affect pricing, availability, roles, or game context before broad confirmation.",
@@ -438,7 +440,7 @@ function sourceConvergence(signal: LiveSignal) {
 
 function validatorAgreement(signal: LiveSignal) {
   const label = signal.confirmation_strength || signal.trust_label;
-  if (!label) return "Validator agreement pending";
+  if (!label) return "Source check pending";
   if (signal.breakdown?.sourceQualityScore >= 70) return `${label} with strong source quality`;
   return label;
 }

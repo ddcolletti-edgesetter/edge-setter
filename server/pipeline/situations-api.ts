@@ -42,8 +42,10 @@ import type { SituationPublicConfirmation } from "./situations-contract";
 import { getPipelineDb } from "./store";
 import {
   deriveSourceTiming,
+  deriveSourceTrail,
   getRawEventTimingRows,
   type SourceTimingRawRow,
+  type SourceTrailEntry,
 } from "./source-timing";
 
 const ACTIVE_LIFECYCLE_STATES = new Set<SituationLifecycleState>([
@@ -113,13 +115,15 @@ export interface CanonicalSituationApiResponse {
   readonly evidenceCount: number;
   readonly sourceCount: number;
   /**
-   * Distinct source_ids over this situation's events, leaving out the engine's
-   * own snapshot_created events (source_id "canonical_situation_engine").
-   * `sourceCount` counts those too, so one feed plus the engine reads 2. Only
-   * the board's "Consensus forming" label is gated on this; sourceCount and
-   * everything derived from it are unchanged.
+   * Distinct real sources: the length of {@link sourceTrail}, i.e. distinct
+   * source_ids over raw-backed evidence, engine rows (snapshot_created and any
+   * event with no raw_event_id) left out. `sourceCount` counts engine rows too,
+   * so one feed plus the engine reads 2. Every printed report count reads this,
+   * so the story page's count equals the trail lines it shows.
    */
   readonly distinctRealSources: number;
+  /** One line per real source, with its Posted and Spotted-by-ES times. */
+  readonly sourceTrail: readonly SourceTrailEntry[];
   readonly latestEvidence: readonly CanonicalSituationEvidencePreview[];
   readonly stateHistoryPreview: readonly CanonicalSituationStateHistoryPreview[];
   readonly confidenceHistoryPreview: readonly CanonicalSituationConfidenceHistoryPreview[];
@@ -365,10 +369,11 @@ export function mapCanonicalSituationToApiResponse(
   const escalationScore = snapshot?.escalation_score ?? 0;
   const latestEvidence = mapLatestEvidence(events, confidenceHistory);
   const sourceCount = new Set(events.map((event) => event.source_id).filter(Boolean)).size;
-  const distinctRealSources = new Set(events
-    .filter((event) => event.kind !== "snapshot_created")
-    .map((event) => event.source_id)
-    .filter(Boolean)).size;
+  const rawTimingRows = prefetched
+    ? prefetched.rawTimingRows
+    : getRawEventTimingRows(events.map((event) => event.raw_event_id), getPipelineDb());
+  const sourceTrail = deriveSourceTrail(events, rawTimingRows);
+  const distinctRealSources = sourceTrail.length;
   const calibrationSourceCount = new Set(events
     .filter((event) => event.payload.normalized_event)
     .map((event) => event.source_id)
@@ -377,12 +382,7 @@ export function mapCanonicalSituationToApiResponse(
   const publicConfirmation = prefetched
     ? prefetched.publicConfirmation.get(record.situation_id) ?? null
     : getSituationPublicConfirmation(record.situation_id);
-  const sourceTiming = deriveSourceTiming(
-    events,
-    prefetched
-      ? prefetched.rawTimingRows
-      : getRawEventTimingRows(events.map((event) => event.raw_event_id), getPipelineDb()),
-  );
+  const sourceTiming = deriveSourceTiming(events, rawTimingRows);
   const historicalCalibration = deriveSituationHistoricalCalibration({
     record,
     snapshot,
@@ -403,7 +403,7 @@ export function mapCanonicalSituationToApiResponse(
 
   return {
     id: record.situation_id,
-    title: buildSituationTitle(record),
+    title: buildSituationTitle(record, events),
     summary: snapshot?.summary ?? record.semantic_fingerprint,
     sport: record.sport,
     league: record.league,
@@ -429,6 +429,7 @@ export function mapCanonicalSituationToApiResponse(
     evidenceCount: events.length,
     sourceCount,
     distinctRealSources,
+    sourceTrail,
     latestEvidence,
     stateHistoryPreview: [...stateHistory]
       .sort((left, right) => compareDesc(left.created_at, right.created_at, left.history_id, right.history_id))
@@ -616,10 +617,54 @@ function sortCanonicalSituationApiResponses(
   });
 }
 
-function buildSituationTitle(record: CanonicalSituationRecord): string {
-  const subject = record.players[0] ?? record.teams.join(" / ") ?? record.league;
-  const type = record.situation_type.replace(/_/g, " ");
-  return `${subject} ${type}`.trim();
+/** A situation type as a reader would say it. Never an internal term. */
+export const PLAIN_SITUATION_TYPE: Record<string, string> = {
+  injury: "injury",
+  lineup: "lineup update",
+  roster: "roster move",
+  market: "line move",
+  weather: "weather update",
+  scheme: "scheme note",
+  operator_note: "team news",
+};
+
+/** Placeholder subjects the processor writes when a feed names nobody. */
+const PLACEHOLDER_SUBJECT = /^(player|team|unknown)$/i;
+
+/**
+ * The event a headline describes, without its subject: "coaching firing" out
+ * of "LAC — coaching firing" or "Player (LAC) — coaching firing". Undefined
+ * when the headline has no "<subject> — <event>" shape.
+ */
+export function plainEventFromHeadline(headline: unknown): string | undefined {
+  if (typeof headline !== "string") return undefined;
+  const m = headline.match(/^[^—–]{1,80}?\s[—–-]\s(.{3,80})$/);
+  const event = m?.[1]?.trim().replace(/[.\s]+$/, "");
+  return event || undefined;
+}
+
+/**
+ * "Josh Allen injury" when a player resolved; otherwise "<TEAM>: <plain event>"
+ * ("LAC: coaching firing"), the event read from the founding evidence's own
+ * headline, else the plain type ("LAC: team news"). Never "<TEAM> operator
+ * note", never a placeholder "Player".
+ */
+export function buildSituationTitle(
+  record: Pick<CanonicalSituationRecord, "players" | "teams" | "league" | "situation_type">,
+  events: readonly Pick<SituationEvent, "kind" | "payload">[] = [],
+): string {
+  const player = record.players.find((name) => name && !PLACEHOLDER_SUBJECT.test(name.trim()));
+  const typeLabel = PLAIN_SITUATION_TYPE[record.situation_type] ?? record.situation_type.replace(/_/g, " ");
+  const evidenceHeadline = events
+    .filter((event) => event.kind !== "snapshot_created")
+    .map((event) => (event.payload?.normalized_event as Record<string, unknown> | undefined)?.summary)
+    .find((summary) => typeof summary === "string" && summary.trim());
+  const event = record.situation_type === "operator_note"
+    ? plainEventFromHeadline(evidenceHeadline) ?? typeLabel
+    : typeLabel;
+  if (player) return record.situation_type === "operator_note" ? `${player}: ${event}` : `${player} ${typeLabel}`;
+  const team = record.teams.filter(Boolean).join(" / ") || record.league;
+  return `${team}: ${event}`;
 }
 
 function summarizeMarketImpact(marketContext: any): string | null {

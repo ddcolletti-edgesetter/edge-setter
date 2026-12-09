@@ -253,7 +253,7 @@ export function signalConfidenceNarrative(signal: BoardSignalLike) {
     verified: lifecycle === "Confirmed" || officialSourcePresent(signal),
   });
   if (confidence >= 85 && strongAllowed) return `Strong evidence support: ${drivers.join(" / ") || "verification is mature"}`;
-  if (confidence >= 70) return `Evidence support building: ${drivers.join(" / ") || "waiting on next validator"}`;
+  if (confidence >= 70) return `Evidence support building: ${drivers.join(" / ") || "waiting on a second source"}`;
   if (confidence >= 55) return `Initial evidence support: ${drivers.join(" / ") || "verification still thin"}`;
   return `Thin evidence watch: ${drivers.join(" / ") || "needs stronger confirmation"}`;
 }

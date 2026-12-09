@@ -15,7 +15,8 @@ import {
 import { parsePipelineMoveSummary, resolveMarketMove, type MarketMove } from "./marketMove";
 import { publicConfidenceLabel } from "./storyLanguage";
 import { printedReportCount, reportCountText } from "./reportCount";
-import type { SourceTimingFields } from "./sourceTiming";
+import { isStalePost, postedAgeLabel, type SourceTimingFields } from "./sourceTiming";
+import { plainStoryTitle } from "./plainTitle";
 import { withoutOddsOnlyLeadStories } from "./leadEligibility";
 
 export function canonicalSituationsToBoardSituations(
@@ -33,6 +34,9 @@ export function canonicalSituationToBoardSituation(situation: CanonicalSituation
   const cooling = isCoolingCanonicalSituation(situation);
   const convergence = sourceConvergenceLabel(situation);
   const marketMove = canonicalMarketMove(situation);
+  // A post published more than 48h ago (isStalePost) is not a developing
+  // story, and our ingest time is not its age. See STALE_POST_LABEL.
+  const stale = isStalePost(situation);
 
   return {
     id: `canonical-${situation.id}`,
@@ -40,14 +44,14 @@ export function canonicalSituationToBoardSituation(situation: CanonicalSituation
     league: situation.league,
     lane,
     escalation,
-    title: situation.title || `${subject} ${normalizeSituationType(situation.situationType)}`.trim(),
+    title: plainStoryTitle(situation.title || `${subject} ${normalizeSituationType(situation.situationType)}`.trim(), situation.summary),
     detail: situation.summary,
     team: situation.teams[0],
     opponent: situation.teams[1],
     player: situation.players[0],
     signalType: situation.situationType,
-    statusLabel: canonicalLifecycleLabel(situation.lifecycleState),
-    timeLabel: relativeTime(situation.lastUpdatedAt),
+    statusLabel: stale ? STALE_POST_LABEL : canonicalLifecycleLabel(situation.lifecycleState),
+    timeLabel: stale ? postedAgeLabel(situation) : relativeTime(situation.lastUpdatedAt),
     movementLabel: situation.latestEvidence.find((event) => event.marketImpact)?.marketImpact ?? undefined,
     score: situation.operationalVisibilityScore,
     confidence: (situation.lifecycleState === "confirmed" || situation.lifecycleState === "official") ? 100 : situation.confidence,
@@ -63,7 +67,9 @@ export function canonicalSituationToBoardSituation(situation: CanonicalSituation
     confidenceNote: undefined,
     confidenceJourney: computeConfidenceJourney(situation),
     sourceSummary: convergence,
-    timingAdvantage: cooling ? quietTimingCopy(situation.lifecycleState) : timingPressureCopy(situation.timingPressure),
+    timingAdvantage: stale
+      ? STALE_POST_LABEL
+      : cooling ? quietTimingCopy(situation.lifecycleState) : timingPressureCopy(situation.timingPressure),
     sourceTiming: pickSourceTiming(situation),
     // The resolved move when we have one: it names the market AND both numbers,
     // where `marketImpact` alone reads "total moved 3 up" — true, but it leaves
@@ -138,11 +144,27 @@ export function mergeCanonicalWithBoardSituations(
  *   to a game.
  */
 function arrangeLanes(situations: BoardSituation[]): BoardSituation[] {
-  return withoutOddsOnlyLeadStories(situations).map((situation) =>
-    isGamelessRosterMove(situation) && situation.lane !== "confirmed" && situation.lane !== "background"
+  return withoutOddsOnlyLeadStories(situations).map((situation) => {
+    // A stale post leaves every lead lane for the background lane: still on
+    // the board and under its filters, never in "Stories to Watch".
+    if (isStaleBoardSituation(situation)) return situation.lane === "background" ? situation : { ...situation, lane: "background" as SituationLane };
+    return isGamelessRosterMove(situation) && situation.lane !== "confirmed" && situation.lane !== "background"
       ? { ...situation, lane: "confirmed" as SituationLane }
-      : situation,
-  );
+      : situation;
+  });
+}
+
+/** What a stale post's status and timing slots print instead of "Developing". */
+export const STALE_POST_LABEL = "Older post";
+
+/**
+ * A board row whose source published more than 48h before now
+ * (sourceTiming.isStalePost). Canonical rows only: signal rows carry no
+ * publish time.
+ */
+export function isStaleBoardSituation(situation: BoardSituation, now: number = Date.now()): boolean {
+  const canonical = situation.canonicalSituation as CanonicalSituation | undefined;
+  return Boolean(canonical) && isStalePost(canonical, now);
 }
 
 const ROSTER_TYPES = new Set(["roster", "transaction", "roster_move"]);
@@ -330,7 +352,9 @@ export function canonicalSituationToDrawerSignal(situation: CanonicalSituation) 
     isoTimestamp: situation.firstSeenAt,
     updated_at: situation.lastUpdatedAt,
     source_count: situation.sourceCount,
-    sourceLabels: situation.latestEvidence.map((event) => event.sourceType ?? event.eventType).filter(Boolean),
+    // Source names from the trail. Evidence sourceType ("scrape", "rss") and
+    // eventType ("snapshot_created") are internal terms, not source names.
+    sourceLabels: (situation.sourceTrail ?? []).map((entry) => entry.source_name).filter(Boolean),
     confirmationStrength: sourceConvergenceLabel(situation),
     why_it_matters: undefined,
     lineMovement: marketImpact ? { note: marketImpact } : null,

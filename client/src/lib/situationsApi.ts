@@ -68,6 +68,14 @@ export interface CanonicalSituationConfidenceHistoryPreview {
   replayHash: string;
 }
 
+export interface CanonicalSourceTrailEntry {
+  source_id: string;
+  source_name: string;
+  source_published_at: string | null;
+  spotted_at: string | null;
+  older_post: boolean;
+}
+
 export interface CanonicalSituation {
   id: string;
   title: string;
@@ -102,6 +110,12 @@ export interface CanonicalSituation {
   source_published_name?: string | null;
   spotted_at?: string | null;
   older_post?: boolean;
+  /**
+   * One line per real source (engine rows left out), each with its Posted and
+   * Spotted-by-ES times. Its length is distinctRealSources. Optional: an older
+   * server omits it, and the story page then prints no trail.
+   */
+  sourceTrail?: CanonicalSourceTrailEntry[];
   evidenceCount: number;
   sourceCount: number;
   /**

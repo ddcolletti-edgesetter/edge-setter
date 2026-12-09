@@ -118,6 +118,93 @@ function displayName(row: SourceTimingRawRow): string | null {
   return name || null;
 }
 
+/** Feeds whose source_id is not a name a reader would recognise. */
+const FEED_NAMES: Record<string, string> = {
+  espn: "ESPN",
+  the_odds_api: "Odds feed",
+  mlb_statsapi: "MLB StatsAPI",
+  balldontlie: "BALLDONTLIE",
+};
+
+/**
+ * A source's name for a reader: "@Handle" for X, the outlet the adapter
+ * recorded for RSS / SID / On3 / 247, a known feed's name, else the id with
+ * its prefix and underscores removed. Never an internal term.
+ */
+export function sourceDisplayName(sourceId: string, row?: SourceTimingRawRow): string {
+  const fromRow = row ? displayName(row) : null;
+  if (fromRow) return fromRow;
+  if (FEED_NAMES[sourceId]) return FEED_NAMES[sourceId];
+  if (sourceId.startsWith("x_")) return `@${sourceId.slice(2)}`;
+  const plain = sourceId.replace(/^(rss|sid|on3|247sports)_/, "").replace(/_/g, " ").trim();
+  return plain || sourceId;
+}
+
+/** One line of a situation's source trail: one real source, its two clocks. */
+export interface SourceTrailEntry {
+  readonly source_id: string;
+  readonly source_name: string;
+  /** Earliest valid publish time among this source's rows (reporter sources only). */
+  readonly source_published_at: string | null;
+  /** Earliest time we saw any of this source's rows. */
+  readonly spotted_at: string | null;
+  readonly older_post: boolean;
+}
+
+/**
+ * The situation's source trail: one entry per distinct source over its
+ * raw-backed evidence. Engine rows (snapshot_created, and every event with no
+ * raw_event_id) are not sources and are left out. A link whose raw row has
+ * since been pruned still names a source we saw, so it stays, with the link's
+ * recorded_at as the sighting. Ordered by sighting, earliest first.
+ *
+ * Its length is the situation's report count (distinctRealSources), so the
+ * story page prints exactly as many lines as the count it shows.
+ */
+export function deriveSourceTrail(
+  events: readonly SourceTimingEvent[],
+  rawById: ReadonlyMap<string, SourceTimingRawRow>,
+): SourceTrailEntry[] {
+  const bySource = new Map<string, { row?: SourceTimingRawRow; spotted: number | null; pub: number | null; pubRec: number | null }>();
+  const seen = new Set<string>();
+  for (const event of events) {
+    if (!event.raw_event_id || event.kind === "snapshot_created" || seen.has(event.raw_event_id)) continue;
+    seen.add(event.raw_event_id);
+    const row = rawById.get(event.raw_event_id);
+    const sourceId = row?.source_id ?? event.source_id;
+    if (!sourceId) continue;
+    let entry = bySource.get(sourceId);
+    if (!entry) {
+      entry = { row, spotted: null, pub: null, pubRec: null };
+      bySource.set(sourceId, entry);
+    }
+    if (row && !entry.row) entry.row = row;
+    if (!row) {
+      const at = toMs(event.recorded_at);
+      if (at != null && (entry.spotted == null || at < entry.spotted)) entry.spotted = at;
+      continue;
+    }
+    const backdated = isBackdated(row);
+    const sighting = backdated ? toMs(row.processed_at) : toMs(row.received_at);
+    if (sighting != null && (entry.spotted == null || sighting < entry.spotted)) entry.spotted = sighting;
+    if (!isReporterSource(sourceId) || backdated) continue;
+    const pub = validPublishedMs(row);
+    if (pub != null && (entry.pub == null || pub < entry.pub)) {
+      entry.pub = pub;
+      entry.pubRec = toMs(row.received_at);
+    }
+  }
+  return [...bySource.entries()]
+    .map(([source_id, e]) => ({
+      source_id,
+      source_name: sourceDisplayName(source_id, e.row),
+      source_published_at: e.pub == null ? null : new Date(e.pub).toISOString(),
+      spotted_at: e.spotted == null ? null : new Date(e.spotted).toISOString(),
+      older_post: e.pub != null && e.pubRec != null && e.pubRec - e.pub > OLDER_POST_MS,
+    }))
+    .sort((a, b) => (a.spotted_at ?? "~").localeCompare(b.spotted_at ?? "~") || a.source_id.localeCompare(b.source_id));
+}
+
 export function deriveSourceTiming(
   events: readonly SourceTimingEvent[],
   rawById: ReadonlyMap<string, SourceTimingRawRow>,

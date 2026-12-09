@@ -2,6 +2,7 @@ import V2Shell from "../components/V2Shell";
 import { useCanonicalSituation, type CanonicalSituationLifecycleState } from "../lib/situationsApi";
 import { pickSourceTiming } from "../lib/situationAdapters";
 import { sourceTimingLines } from "../lib/sourceTiming";
+import { plainStoryTitle } from "../lib/plainTitle";
 import { publicConfidenceLabel } from "../lib/storyLanguage";
 import { canonicalVerifiedIsBacked, printedReportCount, reportCountText, UNBACKED_VERIFIED_LABEL } from "../lib/reportCount";
 
@@ -26,6 +27,21 @@ function displayState(state: CanonicalSituationLifecycleState, backed: boolean) 
     colorClass: "text-[#3B82F6]",
     bgClass: "bg-[#3B82F6]/10 border-[#3B82F6]/30",
   };
+}
+
+/** A situation type as a reader would say it (never "operator_note"). */
+const PLAIN_TYPE: Record<string, string> = {
+  injury: "Injury",
+  lineup: "Lineup",
+  roster: "Roster move",
+  market: "Line move",
+  weather: "Weather",
+  scheme: "Scheme",
+  operator_note: "Team news",
+};
+
+export function plainSituationType(type: string): string {
+  return PLAIN_TYPE[type] ?? type.replace(/_/g, " ");
 }
 
 function BackButton() {
@@ -86,6 +102,9 @@ function StoryDetailInner({ id }: { id: string }) {
   // The one printed count (distinct sources), never sourceCount: that counts
   // the engine's own snapshots, so one feed read "2 sources tracked".
   const reports = printedReportCount({ ...situation, kind: "canonical" });
+  // One line per real source, engine rows already left out by the server.
+  // The trail's count is its line count, so the two can never disagree.
+  const trail = situation.sourceTrail ?? [];
 
   return (
     <main className="mx-auto max-w-3xl px-4 py-6 sm:py-8">
@@ -98,43 +117,46 @@ function StoryDetailInner({ id }: { id: string }) {
             {state.label}
           </span>
           <span className="text-xs font-semibold text-muted-foreground">
-            {situation.league} · {situation.situationType}
+            {situation.league} · {plainSituationType(situation.situationType)}
           </span>
         </div>
-        <h1 className="text-2xl font-bold leading-snug text-foreground sm:text-3xl">{situation.title}</h1>
+        <h1 className="text-2xl font-bold leading-snug text-foreground sm:text-3xl">{plainStoryTitle(situation.title, situation.summary)}</h1>
         <p className="mt-3 text-base leading-relaxed text-muted-foreground">{situation.summary}</p>
         {situation.lifecycleExplanation && situation.lifecycleExplanation !== situation.summary && (
           <p className="mt-2 text-sm text-muted-foreground/80">{situation.lifecycleExplanation}</p>
         )}
       </div>
 
-      {/* 2. Source trail */}
-      {situation.latestEvidence.length > 0 && (
-        <section className="mb-6 rounded-md border border-border bg-card/60 p-4">
+      {/* 2. Source trail: one line per real source, with the source's Posted
+             time and our Spotted-by-ES time (lib/sourceTiming). Engine rows
+             (snapshot_created, rows with no raw event) are not sources. */}
+      {trail.length > 0 && (
+        <section className="mb-6 rounded-md border border-border bg-card/60 p-4" data-testid="source-trail">
           <h2 className="mb-3 text-xs font-bold uppercase tracking-widest text-primary">Source Trail</h2>
           <div className="grid gap-3">
-            {situation.latestEvidence.map((ev, idx) => (
-              <div key={idx} className="flex flex-col gap-0.5">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-xs font-bold text-foreground">{ev.sourceType ?? ev.eventType}</span>
-                  <span className="text-xs text-muted-foreground">
-                    {new Date(ev.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+            {trail.map((entry) => {
+              const lines = sourceTimingLines({
+                source_published_at: entry.source_published_at,
+                source_published_by: entry.source_id,
+                source_published_name: entry.source_name,
+                spotted_at: entry.spotted_at,
+                older_post: entry.older_post,
+              });
+              // The source's name heads the line; the Posted line repeats it,
+              // so print only the times beneath.
+              const times = lines.map((line) => line.replace(` · ${entry.source_name}`, "").replace(`${entry.source_name} · `, ""));
+              return (
+                <div key={entry.source_id} className="flex flex-col gap-0.5" data-testid="source-trail-line">
+                  <span className="text-xs font-bold text-foreground">{entry.source_name}</span>
+                  <span className="flex flex-wrap gap-x-3 text-xs text-muted-foreground tabular-nums">
+                    {times.map((line) => <span key={line}>{line}</span>)}
                   </span>
-                  {ev.validatorAgreement && (
-                    <span className="rounded bg-muted/30 px-1.5 py-0.5 text-[0.65rem] font-semibold text-muted-foreground">
-                      {ev.validatorAgreement}
-                    </span>
-                  )}
                 </div>
-                <p className="text-sm text-muted-foreground">{ev.summary}</p>
-                {ev.marketImpact && (
-                  <p className="text-xs font-medium text-[#E6B450]">{ev.marketImpact}</p>
-                )}
-              </div>
-            ))}
+              );
+            })}
           </div>
           <p className="mt-3 text-xs text-muted-foreground">
-            {reportCountText(reports)}
+            {reportCountText(trail.length)}
           </p>
         </section>
       )}

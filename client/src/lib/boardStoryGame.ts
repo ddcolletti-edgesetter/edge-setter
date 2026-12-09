@@ -162,9 +162,30 @@ export function storyGameIsOver(game: StoryGameRow, kickoffTrusted: boolean, now
   return kickoff !== null && kickoff <= now;
 }
 
+/**
+ * The title the server sent, before lib/plainTitle rewrote it for display.
+ * The two predicates below match the stored shapes, so they read this.
+ */
+function storedTitle(situation: BoardSituation): string {
+  const canonical = situation.canonicalSituation as { title?: string } | undefined;
+  return canonical?.title ?? situation.title ?? "";
+}
+
+function isOperatorNoteType(situation: BoardSituation): boolean {
+  const canonical = situation.canonicalSituation as { situationType?: string } | undefined;
+  return (canonical?.situationType ?? situation.signalType) === "operator_note";
+}
+
 /** A canonical note the engine titled with its type and nothing else. */
 export function isUntitledOperatorNote(situation: BoardSituation): boolean {
-  return /^\s*operator note\s*$/i.test(situation.title ?? "");
+  const title = storedTitle(situation);
+  if (/^\s*operator note\s*$/i.test(title)) return true;
+  // The server's plain title for the same note ("NFL: team news"): no team,
+  // no player, and no event line to name.
+  const canonical = situation.canonicalSituation as { teams?: string[]; players?: string[] } | undefined;
+  return situation.kind === "canonical" && isOperatorNoteType(situation)
+    && !(canonical?.teams?.length) && !(canonical?.players?.length)
+    && /team news\s*$/i.test(title);
 }
 
 /**
@@ -186,10 +207,16 @@ export function isUntitledOperatorNote(situation: BoardSituation): boolean {
  */
 export function isCoachingLabelOperatorNote(situation: BoardSituation): boolean {
   if (situation.kind !== "canonical") return false;
-  if (!/^.+\soperator note\s*$/i.test(situation.title ?? "")) return false;
+  const title = storedTitle(situation);
+  // The old engine title ("DEN operator note"), or the server's plain title
+  // built from the same label ("DEN: coaching change"). A note with a real
+  // headline is kept whatever its detail says.
+  const labelTitle = /^.+\soperator note\s*$/i.test(title)
+    || (isOperatorNoteType(situation) && /:\s*coaching (?:change|hire)\s*$/i.test(title));
+  if (!labelTitle) return false;
   // "<TEAM> — coaching change", or "<name> (<TEAM>) — coaching change" where
   // the name is the one the title already repeats.
-  return /^\s*(?:[^—–()]*?\s)?(?:\(\s*[A-Z]{2,4}\s*\)|[A-Z]{2,4})\s*[—–-]\s*coaching (?:change|hire)\s*$/.test(situation.detail ?? "");
+  return /^\s*(?:[^—–()]*?\s)?(?:\(\s*[A-Z]{2,4}\s*\)|[A-Z]{2,4})\s*[—–:-]\s*coaching (?:change|hire)\s*$/.test(situation.detail ?? "");
 }
 
 /* ── In-game injury recaps ──────────────────────────────────────────────────
