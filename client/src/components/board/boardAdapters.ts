@@ -652,7 +652,8 @@ const verification = publicStoryText(mappedVerification, row.league);
   const whatHappened = storyWhatHappened(row);
   // Both are built from row.subtitle, so on most cards the deck printed the
   // exact sentence the "What happened" tile printed a few pixels below it.
-  const dek = dedupeAgainst(editorialDeck(row, headline), whatHappened);
+  // The deck is plain too, and says nothing the headline already said.
+  const dek = dedupeAgainst(dedupeAgainst(plainLine(editorialDeck(row, headline)), whatHappened), headline);
   const whyItMatters = storyWhyItMatters(row);
   // No placeholder: when none of the three parts resolved there is nothing we
   // know about this story that we did not know about every other one, and a
@@ -892,8 +893,9 @@ export function featuredCopy(situation: BoardSituation | null, league: Sport) {
     // An injury lead's title is the card headline's template, not the feed's
     // own "Cormac Ryan (undisclosed) — Day-to-day" (#151 item 10).
     title: injuryTemplateHeadline(toSituationRowData(situation)) ?? fanFirstTitle(situation, canonical),
-    summary: fanFirstSummary(situation, signal, canonical),
-    primaryRead: fanFirstPrimaryRead(situation, signal, canonical),
+    // The lead's summary and "What changed" line, plain like its title.
+    summary: plainLine(fanFirstSummary(situation, signal, canonical)),
+    primaryRead: plainLine(fanFirstPrimaryRead(situation, signal, canonical)),
     // Nothing. This is the lead block's "Why it matters", and what used to fill
     // it — "2 reports / Validator agreement is partial / developing edge with
     // active evidence" — is the engine's state, printed under every lead whoever
@@ -1645,8 +1647,19 @@ function storyWhatHappened(row: SituationRowData) {
   // happened.
   if (row.marketMove) return row.marketMove.fromOpener ? `${row.marketMove.text}.` : undefined;
   const summary = cleanStoryLine(row.subtitle ?? row.marketReaction ?? row.market);
-  if (summary && summary.toLowerCase() !== headline.toLowerCase()) return specificOrNothing(factualEvent(summary, row));
-  return specificOrNothing(factualEvent(cleanRawReport(row.title), row));
+  // Through plainStoryTitle like the headline: the line is often the
+  // processor's own headline, "LAC — coaching firing" or
+  // "Player (PHI) — placed on injured reserve" ("LAC: coaching firing").
+  // Compared with the headline AFTER that rewrite: the plain line is often the
+  // headline itself, and printing it twice says nothing new.
+  const notHeadline = (line?: string) => (line && line.toLowerCase() !== headline.toLowerCase() ? line : undefined);
+  if (summary && summary.toLowerCase() !== headline.toLowerCase()) return notHeadline(plainLine(specificOrNothing(factualEvent(summary, row))));
+  return notHeadline(plainLine(specificOrNothing(factualEvent(cleanRawReport(row.title), row))));
+}
+
+/** plainStoryTitle for a line that may be absent. */
+function plainLine(value?: string): string | undefined {
+  return value ? plainStoryTitle(value) : undefined;
 }
 
 /**
