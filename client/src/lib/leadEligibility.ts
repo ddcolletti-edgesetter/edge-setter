@@ -2,6 +2,7 @@ import type { BoardSituation } from "./boardSituations";
 import type { SituationLane } from "./boardEscalation";
 import type { CanonicalSituation } from "./situationsApi";
 import { printedReportCount } from "./reportCount";
+import { isStalePost } from "./sourceTiming";
 import { ODDS_FEED_SOURCE_KEY, signalSourceKeys, sourceIdentityKey } from "./sourceIdentity";
 
 /**
@@ -51,6 +52,8 @@ export function boardSituationQualifiesToLead(situation: BoardSituation): boolea
   if (situation.kind === "game") return false;
   const canonical = situation.canonicalSituation as CanonicalSituation | undefined;
   if (canonical) {
+    // A story whose newest post is over 48h old never leads (see isStalePost).
+    if (isStalePost(canonical)) return false;
     const distinct = printedReportCount({ kind: "canonical", distinctRealSources: canonical.distinctRealSources ?? situation.distinctRealSources }) ?? 0;
     if (distinct >= 2) return true;
     if (distinct < 1) return false;

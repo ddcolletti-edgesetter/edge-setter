@@ -410,6 +410,7 @@ import { badgeableInjuryDesignation, designationAttribution, normalizeInjuryDesi
 import { isInGameInjuryRecap } from "@/lib/boardStoryGame";
 import { splitSentences } from "@/lib/sentences";
 import { hasOfficialSourceEntry } from "@/lib/officialSource";
+import { isPlaceholderName, plainEventOf, plainStoryTitle, TEAM_NEWS } from "@/lib/plainTitle";
 
 const normalizeTeamToken = (value?: string | null): string => {
   const raw = String(value ?? "").trim();
@@ -1423,7 +1424,11 @@ function buildEditorialHeadline(row: SituationRowData, matchup?: string) {
   // player: there is none in it, and the parser's "everything before the first
   // hyphen" took "CAR @ TB 38" out of "CAR @ TB 38-20".
   const isGameRow = row.kind === "game";
-  const raw = withoutScoreFragment(cleanRawReport(row.titleLabel ?? row.title));
+  // "Player (LAC) — coaching firing" and "LAC operator note" are stored shapes,
+  // not headlines: "<TEAM>: <plain event>" instead (lib/plainTitle).
+  const placeholder = isGameRow ? undefined : placeholderHeadline(row);
+  if (placeholder) return placeholder;
+  const raw = withoutScoreFragment(cleanRawReport(plainStoryTitle(row.titleLabel ?? row.title, row.subtitle)));
   const context = `${row.title} ${row.subtitle ?? ""} ${row.market ?? ""}`.toLowerCase();
   const player = row.sportsIdentity?.player ?? (isGameRow ? undefined : playerFromRawTitle(row.title));
   const team = row.sportsIdentity?.team ?? row.sportsIdentity?.awayTeam ?? teamFromRawTitle(row.title);
@@ -1731,8 +1736,24 @@ function conciseHeadline(value: string, league?: string) {
 function playerFromRawTitle(value?: string) {
   const match = value?.match(/^([^()—-]{3,60})\s*(?:\(|—|-)/);
   const name = match?.[1]?.trim();
-  if (!name || /\d|@|\bvs\.?\b/i.test(name)) return undefined;
+  if (!name || /\d|@|\bvs\.?\b/i.test(name) || isPlaceholderName(name)) return undefined;
   return name;
+}
+
+/**
+ * A row whose stored title names the processor's placeholder subject
+ * ("Player (knee) — OUT", "Player (LAC) — coaching firing"): the team and the
+ * plain event, "LAC: coaching firing" / "LAC: injury update". Undefined for a
+ * title with a real name, or when no team is known.
+ */
+function placeholderHeadline(row: SituationRowData): string | undefined {
+  const title = row.titleLabel ?? row.title ?? "";
+  const subject = title.match(/^\s*([^()—–-]{3,20}?)\s*(?:\(|—|–|-)/)?.[1];
+  if (!isPlaceholderName(subject)) return undefined;
+  const team = row.sportsIdentity?.team ?? row.sportsIdentity?.awayTeam ?? title.match(/\(\s*([A-Z]{2,4})\s*\)/)?.[1];
+  if (!team) return undefined;
+  const injury = isInjuryRow(row) || /injur/i.test(`${row.market ?? ""} ${title}`);
+  return `${team}: ${injury ? "injury update" : plainEventOf(title) ?? TEAM_NEWS}`;
 }
 
 function teamFromRawTitle(value?: string) {
@@ -1794,14 +1815,18 @@ function fanFirstTitle(situation: BoardSituation, canonical?: CanonicalSituation
     const team = situation.team ?? situation.awayTeam ?? canonical?.teams?.[0]
     const context = `${situation.signalType ?? ''} ${situation.sourceText ?? situation.detail ?? ''}`.toLowerCase()
     if (team) {
-      // No "under review": nothing records a review. The update is the fact.
-      if (context.includes('eligibility')) return `${team} eligibility ruling`
-      if (context.includes('injury') || context.includes('availability')) return `${team} availability update`
-      if (context.includes('transfer')) return `${team} transfer portal update`
-      if (context.includes('roster') || context.includes('depth')) return `${team} roster update`
-      return `${team} story update`
+      // "<TEAM>: <plain event>". The event the title itself names comes first
+      // ("Player (LAC) — coaching firing" -> "LAC: coaching firing"); else the
+      // kind of update. No "under review": nothing records a review.
+      const named = plainEventOf(situation.title)
+      if (named && !/\b(?:operator|validator|snapshot|scrape)\b/i.test(named)) return `${team}: ${named}`
+      if (context.includes('eligibility')) return `${team}: eligibility ruling`
+      if (context.includes('injury') || context.includes('availability')) return `${team}: availability update`
+      if (context.includes('transfer')) return `${team}: transfer portal update`
+      if (context.includes('roster') || context.includes('depth')) return `${team}: roster update`
+      return `${team}: ${TEAM_NEWS}`
     }
-    return `${situation.league ?? 'CFB'} story update`
+    return `${situation.league ?? 'CFB'}: ${TEAM_NEWS}`
   }
   const rawTitle = situation.title.trim();
   if (situation.kind === "game") return rawTitle;

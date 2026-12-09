@@ -124,18 +124,23 @@ function handleInjuryUpdate(raw: RawEvent): Partial<LiveSignal> {
   const relayedOut = isOut && !officialOut && isOfficialInjuryDesignationSource(source);
   const feed = designationFeedLabel(source);
   const defaultConfidence = officialOut ? 88 : 65;
-  const player = raw.player ?? "Player";
+  // No placeholder "Player": a feed that names nobody gets "<TEAM>: injury
+  // update" (the card's plain-title rule, client lib/plainTitle).
+  const player = raw.player ?? (raw.team ? `${raw.team} player` : "Unnamed player");
   const bodyPartKnown = bodyPart !== "undisclosed";
+  const unnamedHeadline = `${raw.team ?? "Team"}: injury update${designation ? ` — ${designation}` : ""}`;
   return {
     signal_type: "injury_update",
-    headline: designation
-      ? `${player} (${bodyPart}) — ${designation}`
-      : `${player}${bodyPartKnown ? ` (${bodyPart})` : ""} — injury report`,
+    headline: !raw.player
+      ? unnamedHeadline
+      : designation
+        ? `${player} (${bodyPart}) — ${designation}`
+        : `${player}${bodyPartKnown ? ` (${bodyPart})` : ""} — injury report`,
     body: p.notes ?? (designation
       ? `${player} listed ${designation} — ${bodyPart} issue.`
       : `${player} injury report${bodyPartKnown ? ` — ${bodyPart}` : ""}; no designation given.`),
     action_note: isOut
-      ? `Adjust roster exposure immediately. Line implications for ${raw.team} games.`
+      ? `Adjust roster exposure immediately. Line implications for ${raw.team ? `${raw.team} games` : "the team's games"}.`
       : designation
         ? `Monitor status. ${designation} designation may change before game time.`
         : `Monitor status. No designation has been reported yet.`,
@@ -202,11 +207,20 @@ function handleLineup(raw: RawEvent, isChange: boolean): Partial<LiveSignal> {
   const defaultConfidence = isChange ? 82 : 75;
   return {
     signal_type: isChange ? "lineup_change" : "lineup_confirm",
-    headline: `${raw.player ?? raw.team ?? "Player"} ${isChange ? "scratched" : "confirmed"} — ${status}`,
-    body: p.notes ?? `${raw.player ?? "Player"} ${status} in today's lineup.`,
+    headline: raw.player
+      ? `${raw.player} ${isChange ? "scratched" : "confirmed"} — ${status}`
+      : `${raw.team ?? "Team"}: lineup update — ${status}`,
+    body: p.notes ?? (raw.player
+      ? `${raw.player} ${status} in today's lineup.`
+      : `${raw.team ?? "Team"} lineup ${status}.`),
+    // No player named: say what changed for the team, never "undefined is out".
     action_note: isChange
-      ? `Reassess roster and availability context — ${raw.player} is out.`
-      : `${raw.player} confirmed — lineups confirmed, monitor as verified context.`,
+      ? raw.player
+        ? `Reassess roster and availability context — ${raw.player} is out.`
+        : `Reassess roster and availability context — ${raw.team ?? "the team"}'s lineup changed.`
+      : raw.player
+        ? `${raw.player} confirmed — lineups confirmed, monitor as verified context.`
+        : `${raw.team ?? "Team"} lineup confirmed — monitor as verified context.`,
     why_it_matters: isChange
       ? `Lineup change alters team context, role availability, and downstream market signals.`
       : `Confirmed starters reduce uncertainty for pre-game roster and game context.`,
@@ -332,7 +346,7 @@ function handleCoachingChange(raw: RawEvent): Partial<LiveSignal> {
     signal_type: "transaction",
     headline: player
       ? `${player} (${team}) — coaching ${changeType}`
-      : `${team} — coaching ${changeType}`,
+      : `${team}: coaching ${changeType}`,
     body: p.notes ?? p.headline ?? `${team} coaching staff change reported.`,
     action_note: p.action_note ?? `Coaching changes affect scheme, depth chart, and team context. Monitor for downstream roster impact.`,
     why_it_matters: p.why_it_matters ?? `Coaching changes have direct impact on player roles, usage, and team betting context.`,
@@ -348,11 +362,13 @@ function handleCoachingChange(raw: RawEvent): Partial<LiveSignal> {
 
 function handleEligibilityRuling(raw: RawEvent): Partial<LiveSignal> {
   const p = raw.payload as any;
-  const player = raw.player ?? "Player";
   const team = raw.team ?? "Team";
+  const player = raw.player ?? `${team} player`;
   return {
     signal_type: "eligibility_ruling",
-    headline: `${player} (${team}) — eligibility ruling: cleared to play`,
+    headline: raw.player
+      ? `${player} (${team}) — eligibility ruling: cleared to play`
+      : `${team}: eligibility ruling — cleared to play`,
     body: p.notes ?? `${player} has been granted eligibility by the NCAA. Immediate roster and lineup impact expected.`,
     action_note: p.action_note ?? `${player} is immediately eligible — update DFS, props, and depth chart exposure now.`,
     why_it_matters: p.why_it_matters ?? `Eligibility rulings have direct, immediate fantasy and betting impact. ${player} activates roster availability that was previously uncertain.`,
@@ -374,7 +390,7 @@ function handleTransaction(raw: RawEvent): Partial<LiveSignal> {
   return {
     signal_type: "transaction",
     headline: `${raw.player ?? raw.team ?? "Roster"} — ${txType}`,
-    body: p.notes ?? `${raw.player ?? "Player"} — ${txType} confirmed.`,
+    body: p.notes ?? `${raw.player ?? raw.team ?? "Roster"} — ${txType} confirmed.`,
     action_note: p.action_note ?? `Reassess roster, availability, and game context — ${txType} changes expected roles.`,
     why_it_matters: p.why_it_matters ?? `${txType} changes roster availability and may affect downstream market signals.`,
     injury_designation: designation,

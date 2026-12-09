@@ -143,3 +143,38 @@ describe("getRawEventTimingRows", () => {
     expect(rows.get("r3")?.published_at).toBeNull();
   });
 });
+
+describe("latest_published_at (the stale-post rule's input)", () => {
+  it("is the NEWEST valid publish time; source_published_at stays the earliest", () => {
+    const t = derive([
+      raw("old", { source_id: "rss_pft", published_at: T("10:00", "2026-08-01"), received_at: T("14:00"), processed_at: T("14:00") }),
+      raw("new", { source_id: "x_reporter", published_at: T("13:55"), received_at: T("14:01"), processed_at: T("14:01") }),
+    ]);
+    expect(t.source_published_at).toBe(T("10:00", "2026-08-01"));
+    expect(t.latest_published_at).toBe(T("13:55"));
+  });
+
+  it("only old posts: the newest of them", () => {
+    const t = derive([
+      raw("a", { published_at: T("10:00", "2026-08-01"), received_at: T("14:00"), processed_at: T("14:00") }),
+      raw("b", { source_id: "x_other", published_at: T("10:00", "2026-08-05"), received_at: T("14:00"), processed_at: T("14:00") }),
+    ]);
+    expect(t.latest_published_at).toBe(T("10:00", "2026-08-05"));
+  });
+
+  it("uses the same validity rules and ignores backdated rows", () => {
+    const t = derive([
+      raw("ok", { published_at: T("09:00"), received_at: T("09:05"), processed_at: T("09:05") }),
+      raw("future", { source_id: "x_f", published_at: T("20:00"), received_at: T("12:00"), processed_at: T("12:00") }),
+      raw("dateonly", { source_id: "x_d", published_at: "2026-12-08", received_at: T("12:00"), processed_at: T("12:00") }),
+      raw("back", { source_id: "x_b", published_at: T("11:00"), received_at: T("11:00"), processed_at: T("15:00") }),
+      raw("espn", { source_id: "espn", published_at: T("13:00"), received_at: T("13:00"), processed_at: T("13:00") }),
+    ]);
+    expect(t.latest_published_at).toBe(T("09:00"));
+  });
+
+  it("is null when there is no valid publish time (ESPN-only, time unknown)", () => {
+    expect(derive([raw("e", { source_id: "espn", received_at: T("14:00") })]).latest_published_at).toBeNull();
+    expect(derive([raw("r", { source_id: "rss_x", published_at: "2026-12-08" })]).latest_published_at).toBeNull();
+  });
+});
