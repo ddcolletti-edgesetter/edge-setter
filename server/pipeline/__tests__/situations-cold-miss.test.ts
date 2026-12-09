@@ -305,7 +305,7 @@ describe("the snapshot directory cannot grow with the query string", () => {
       ...junkUrls(),
     ];
     for (const url of shapes) await (await fetch(base + url)).arrayBuffer();
-    // The story page's index ({ limit: 500 }) is built by /:id, not the list route.
+    // /:id reads one situation by id and writes no snapshot (getSituationById).
     await (await fetch(base + "/api/v2/situations/sit-nope")).arrayBuffer();
     await drainBuilds();
     const files = fs.readdirSync(SNAPSHOT_DIR);

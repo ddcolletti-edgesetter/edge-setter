@@ -756,7 +756,7 @@ function storyTimingLabel(row: SituationRowData, gameMatch: StoryGameMatch | und
   if (/^Updated /.test(raw ?? "")) return raw;
   // An evidence stage is not a timing: print the age, or nothing.
   // Only a relative age: a game row's timestamp is its start time ("7:30 PM").
-  if (isEvidenceStageTiming(raw)) return /ago$|^just now$/i.test(row.timestamp ?? "") ? `Updated ${row.timestamp}` : undefined;
+  if (isEvidenceStageTiming(raw)) return /\bago$|^just now$/i.test(row.timestamp ?? "") ? `Updated ${row.timestamp}` : undefined;
   const isMarket = Boolean(row.marketMove) || /market|line move/i.test(String(raw ?? ""));
   if (!isMarket) return publicTimingLabel(raw, row.league);
   const start = gameMatch && kickoffIsTrustedForLeague(row.league)

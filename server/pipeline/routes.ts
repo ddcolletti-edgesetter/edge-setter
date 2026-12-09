@@ -44,7 +44,7 @@ import {
 import { processRawEvents, processOne } from "./processor";
 import { runIngestionCycle } from "./ingestion";
 import { type CanonicalSituationOrderBy } from "./situations-api";
-import { getSituationsPayload } from "./situations-cache";
+import { getSituationById, getSituationsPayload } from "./situations-cache";
 import { ingestNFLInjuries } from "./adapters/espn-nfl";
 import { ingestCFBInjuries } from "./adapters/espn-cfb";
 import { ingestOdds } from "./adapters/the-odds-api";
@@ -353,36 +353,32 @@ export function registerPipelineRoutes(app: Express) {
   /**
    * GET /api/v2/situations/:id
    *
-   * Returns a single canonical situation by id.
-   * Note: pipeline.db location is controlled by PIPELINE_DATA_DIR env var.
-   * On Render with a persistent disk mounted, situation data survives dyno restarts.
+   * Returns one canonical situation, read directly by its id: any league, any
+   * age, and whether or not its game has started (getSituationById →
+   * getCanonicalSituationRecord). It used to build the 500-row list (capped to
+   * 250 by sanitizeLimit, all leagues, newest update first, started games
+   * dropped) and look for the id in it, so a story the NFL board was showing
+   * answered 404 once a day and a half of other updates pushed it out.
    *
-   * This builds 500 situations to answer for one, which is the same unbounded
-   * synchronous build as the list route — it is the story page's endpoint, so
-   * leaving it on the main thread would have left the hole this change exists to
-   * close. It goes through the same cache. Narrowing it to read one situation
-   * instead of five hundred is a separate, better fix.
+   * The read runs in the situations worker like the list build, and a lookup
+   * that misses the cold wait answers 503 (unknown), never 404 (absent).
    */
   app.get("/api/v2/situations/:id", async (req: Request, res: Response) => {
     const rawId = routeParam(req.params.id);
     const id = rawId.replace(/^canonical-/, "");
-    const result = await getSituationsPayload({ limit: 500 });
+    const result = await getSituationById(id);
     if (result.usage) res.locals.sqlUsage = result.usage;
     res.setHeader("X-Situations-Cache", result.state);
-    const situation = result.payload.situations.find((s) => s.id === id);
-    if (!situation) {
-      // A cold build that did not finish in time has an EMPTY payload, so "not
-      // in it" does not mean "does not exist". Answering 404 there would tell the
-      // story page a real situation is gone; 503 tells it to come back.
-      if (result.state === "timeout") {
-        res.setHeader("Retry-After", "5");
-        return res.status(503).json({ error: "Situation index still building. Retry shortly." });
-      }
+    if (result.state === "timeout") {
+      res.setHeader("Retry-After", "5");
+      return res.status(503).json({ error: "Situation lookup still running. Retry shortly." });
+    }
+    if (!result.situation) {
       return res.status(404).json({
         error: "Situation not found.",
       });
     }
-    return res.json(situation);
+    return res.json(result.situation);
   });
 
   /**

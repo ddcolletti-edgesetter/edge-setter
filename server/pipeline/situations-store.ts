@@ -808,6 +808,51 @@ export function listCanonicalSituations(opts: {
   return rows.map(deserializeCanonicalSituationRecord);
 }
 
+/**
+ * One situation by id: any league, any age, and whether or not its game has
+ * started. The same row shape as listCanonicalSituations (same SELECT, same
+ * deserializer), so the API maps it identically.
+ *
+ * The story page's lookup. It used to search the first 250 rows of
+ * listCanonicalSituations ordered by last update across all leagues, which
+ * also drops any situation whose game has started, so a story on the board
+ * whose last update was a day and a half old answered 404.
+ */
+export function getCanonicalSituationRecord(
+  situationId: string,
+  db: Database.Database = getPipelineDb(),
+): CanonicalSituationRecord | null {
+  ensureSituationSchema(db);
+  const row = db.prepare(`
+    SELECT
+      s.*,
+      latest.snapshot_id,
+      latest.lifecycle_state,
+      latest.confidence_score,
+      latest.confidence_json,
+      latest.summary,
+      latest.escalation_score,
+      latest.timing_pressure,
+      latest.evidence_event_ids_json,
+      latest.replay_hash AS snapshot_replay_hash,
+      latest.previous_snapshot_hash,
+      latest.created_at AS snapshot_created_at,
+      r.resolved_game_id
+    FROM situations s
+    LEFT JOIN situation_snapshots latest
+      ON latest.snapshot_id = (
+        SELECT ss.snapshot_id
+        FROM situation_snapshots ss
+        WHERE ss.situation_id = s.situation_id
+        ORDER BY ss.created_at DESC, ss.snapshot_id ASC
+        LIMIT 1
+      )
+    LEFT JOIN situation_game_resolution r ON r.situation_id = s.situation_id
+    WHERE s.situation_id = ?
+  `).get(situationId);
+  return row ? deserializeCanonicalSituationRecord(row) : null;
+}
+
 export function listSituationEvents(
   situationId: string,
   db: Database.Database = getPipelineDb(),

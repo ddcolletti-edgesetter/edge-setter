@@ -212,7 +212,7 @@ function StoryDetailInner({ id }: { id: string }) {
       {/* calibrationSummary is not printed: see the end of lib/storyPageText. */}
       {(support.length > 0 || against.length > 0) && (
         <section className="mb-6 rounded-md border border-border bg-card/60 p-4">
-          <h2 className="mb-3 text-xs font-bold uppercase tracking-widest text-primary">Fantasy / Betting Impact</h2>
+          <h2 className="mb-3 text-xs font-bold uppercase tracking-widest text-primary">Support and doubts</h2>
           {support.length > 0 && (
             <div>
               <p className="text-xs font-semibold text-muted-foreground">Support so far:</p>
