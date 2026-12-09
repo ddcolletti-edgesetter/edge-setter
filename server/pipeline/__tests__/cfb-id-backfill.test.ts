@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import Database from "better-sqlite3";
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "fs";
+import { closeSync, copyFileSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync, statSync, writeSync } from "fs";
 import { tmpdir } from "os";
 import { join, resolve } from "path";
 import {
@@ -280,26 +280,53 @@ describe("--apply", () => {
   it("refuses to run, writing nothing, when the backup cannot be taken", () => {
     const { db, backup } = freshCopy();
     const before = snapshot(db);
-    copyFileSync(fixture, join(dir, "occupied.db"));
-    expect(() => runCfbIdBackfill({ dbPath: db, handMap: HAND, apply: true, backupPath: join(dir, "occupied.db") }))
+    const occupied = join(dir, "occupied.db");
+    copyFileSync(fixture, occupied);
+    const occupiedBytes = readFileSync(occupied);
+    expect(() => runCfbIdBackfill({ dbPath: db, handMap: HAND, apply: true, backupPath: occupied }))
       .toThrow(/already exists/);
     expect(snapshot(db)).toEqual(before);
     expect(existsSync(backup)).toBe(false);
+    // A file that was there before the run is never deleted or written.
+    expect(readFileSync(occupied).equals(occupiedBytes)).toBe(true);
   });
 });
 
 describe("backup row-count bracket", () => {
   const rawInsert = `INSERT INTO raw_events (id, source_id, source_type, league, game_id, team, event_type, payload, created_at, received_at)
     VALUES (?, 'espn', 'news', 'NFL', NULL, 'KC', 'news', '{}', 't', 't')`;
-  /** takeVacuumBackup on a fresh copy, with `hook` run right after VACUUM INTO. */
-  const backupWith = (hook: (live: Database.Database, target: string) => void) => {
+  const gameInsert = `INSERT INTO games (id, league, home_team, away_team, game_time, created_at, updated_at)
+    VALUES ('NFL_2026_12_06_A_B', 'NFL', 'B', 'A', '2026-12-06T18:00:00Z', 't', 't')`;
+  type Hook = (live: Database.Database, target: string) => void;
+  /**
+   * takeVacuumBackup on a fresh copy, with `hook` run right after VACUUM INTO
+   * and `beforeCall` on the live connection before the call.
+   */
+  const attempt = (hook: Hook, beforeCall?: (live: Database.Database) => void) => {
     const { db, backup } = freshCopy();
     const live = new Database(db);
     try {
-      return takeVacuumBackup(live, backup, db, { afterVacuumInto: hook });
+      beforeCall?.(live);
+      return { backup, result: takeVacuumBackup(live, backup, db, { afterVacuumInto: hook }), error: null };
+    } catch (error) {
+      return { backup, result: null, error: error as Error };
     } finally {
+      if (live.inTransaction) live.prepare("ROLLBACK").run();
       live.close();
     }
+  };
+  const accepted = (hook: Hook) => {
+    const { backup, result, error } = attempt(hook);
+    expect(error).toBeNull();
+    expect(existsSync(backup)).toBe(true);
+    return result!;
+  };
+  /** Refused with `message`, and the file this call created is deleted. */
+  const refused = (hook: Hook, message: string, beforeCall?: (live: Database.Database) => void) => {
+    const { backup, error } = attempt(hook, beforeCall);
+    expect(error?.message).toContain(message);
+    expect(error?.message).toContain(`deleted the refused backup ${backup}`);
+    expect(existsSync(backup)).toBe(false);
   };
   /** Edits the copy: a stand-in for a copy that lost or gained rows. */
   const editCopy = (target: string, sql: string) => {
@@ -308,37 +335,55 @@ describe("backup row-count bracket", () => {
   };
 
   it("accepts a copy taken while the service wrote: copy = before, live after = before + 1", () => {
-    const result = backupWith((live) => { live.prepare(rawInsert).run("written-during-copy"); });
+    const result = accepted((live) => { live.prepare(rawInsert).run("written-during-copy"); });
     expect(result.tables.raw_events).toEqual({ before: 9, copy: 9, after: 10 });
   });
 
   it("accepts a table shrinking meanwhile: live after = before - 1", () => {
-    const result = backupWith((live) => { live.prepare("DELETE FROM odds_snapshots WHERE id = 'snap-NFL_2026_11_29_KC_DEN'").run(); });
+    const result = accepted((live) => { live.prepare("DELETE FROM odds_snapshots WHERE id = 'snap-NFL_2026_11_29_KC_DEN'").run(); });
     expect(result.tables.odds_snapshots).toEqual({ before: 9, copy: 9, after: 8 });
   });
 
-  it("refuses a copy holding fewer rows than both live counts", () => {
-    expect(() => backupWith((_live, target) => editCopy(target, "DELETE FROM raw_events WHERE id = 'raw-CFB_2026_09_05_FLA_DUK'")))
-      .toThrow("backup holds 8 raw_events rows, outside the database's 9 before and 9 after the copy");
+  it("games is bracketed too: a games row written during the copy is accepted", () => {
+    const result = accepted((live) => { live.prepare(gameInsert).run(); });
+    expect(result.tables.games).toEqual({ before: 9, copy: 9, after: 10 });
   });
 
-  it("refuses a copy holding more rows than both live counts", () => {
-    expect(() => backupWith((_live, target) => editCopy(target, "INSERT INTO situation_game_resolution (situation_id, resolved_game_id) VALUES ('extra', 'x')")))
-      .toThrow("backup holds 10 situation_game_resolution rows, outside the database's 9 before and 9 after the copy");
+  it("refuses, and deletes the copy, when games falls outside the bracket", () => {
+    refused((_live, target) => editCopy(target, "DELETE FROM games WHERE id = 'CFB_2026_09_05_FLA_DUK'"),
+      "backup holds 8 games rows, outside the database's 9 before and 9 after the copy");
+    refused((live, target) => { live.prepare(gameInsert).run(); editCopy(target, "DELETE FROM games WHERE id = 'CFB_2026_09_05_FLA_DUK'"); },
+      "backup holds 8 games rows, outside the database's 9 before and 10 after the copy");
+  });
+
+  it("refuses, and deletes the copy, when it holds fewer rows than both live counts", () => {
+    refused((_live, target) => editCopy(target, "DELETE FROM raw_events WHERE id = 'raw-CFB_2026_09_05_FLA_DUK'"),
+      "backup holds 8 raw_events rows, outside the database's 9 before and 9 after the copy");
+  });
+
+  it("refuses, and deletes the copy, when it holds more rows than both live counts", () => {
+    refused((_live, target) => editCopy(target, "INSERT INTO situation_game_resolution (situation_id, resolved_game_id) VALUES ('extra', 'x')"),
+      "backup holds 10 situation_game_resolution rows, outside the database's 9 before and 9 after the copy");
   });
 
   it("checks every table apply updates (live_signals, outcomes too)", () => {
-    expect(() => backupWith((_live, target) => editCopy(target, "DELETE FROM live_signals WHERE id = 'open-CFB_2026_09_05_FLA_DUK'")))
-      .toThrow("backup holds 17 live_signals rows, outside the database's 18 before and 18 after the copy");
-    expect(() => backupWith((_live, target) => editCopy(target, "DELETE FROM outcomes WHERE id = 'out-CFB_2026_09_05_FLA_DUK'")))
-      .toThrow("backup holds 8 outcomes rows, outside the database's 9 before and 9 after the copy");
+    refused((_live, target) => editCopy(target, "DELETE FROM live_signals WHERE id = 'open-CFB_2026_09_05_FLA_DUK'"),
+      "backup holds 17 live_signals rows, outside the database's 18 before and 18 after the copy");
+    refused((_live, target) => editCopy(target, "DELETE FROM outcomes WHERE id = 'out-CFB_2026_09_05_FLA_DUK'"),
+      "backup holds 8 outcomes rows, outside the database's 9 before and 9 after the copy");
   });
 
-  it("games stays exact: a games row written after the copy is refused, not bracketed", () => {
-    expect(() => backupWith((live) => {
-      live.prepare(`INSERT INTO games (id, league, home_team, away_team, game_time, created_at, updated_at)
-        VALUES ('NFL_2026_12_06_A_B', 'NFL', 'B', 'A', '2026-12-06T18:00:00Z', 't', 't')`).run();
-    })).toThrow("backup holds 9 games rows, the database 10");
+  it("deletes a copy that fails quick_check", () => {
+    // Zero every page after the header page: the copy is no longer a whole database.
+    refused((_live, target) => {
+      const size = statSync(target).size;
+      const fd = openSync(target, "r+");
+      try { writeSync(fd, Buffer.alloc(size - 4096), 0, size - 4096, 4096); } finally { closeSync(fd); }
+    }, "backup quick_check: ");
+  });
+
+  it("deletes the file it claimed when VACUUM INTO itself fails", () => {
+    refused(() => {}, "cannot VACUUM from within a transaction", (live) => { live.prepare("BEGIN").run(); });
   });
 });
 
