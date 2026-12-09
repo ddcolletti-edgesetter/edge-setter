@@ -1,5 +1,5 @@
 import V2Shell from "../components/V2Shell";
-import { useCanonicalSituation, type CanonicalSituationLifecycleState } from "../lib/situationsApi";
+import { useCanonicalSituation, type CanonicalSituationLifecycleState, type CanonicalSourceTrailEntry } from "../lib/situationsApi";
 import { pickSourceTiming } from "../lib/situationAdapters";
 import { sourceTimingLines } from "../lib/sourceTiming";
 import { lineRepeatsTitle, plainStoryTitle } from "../lib/plainTitle";
@@ -63,6 +63,28 @@ function BackButton() {
   );
 }
 
+/** One source line: its name, then its Posted and Spotted-by-ES times (lib/sourceTiming). */
+function TrailLine({ entry, testId }: { entry: CanonicalSourceTrailEntry; testId: string }) {
+  const lines = sourceTimingLines({
+    source_published_at: entry.source_published_at,
+    source_published_by: entry.source_id,
+    source_published_name: entry.source_name,
+    spotted_at: entry.spotted_at,
+    older_post: entry.older_post,
+  });
+  // The source's name heads the line; the Posted line repeats it,
+  // so print only the times beneath.
+  const times = lines.map((line) => line.replace(` · ${entry.source_name}`, "").replace(`${entry.source_name} · `, ""));
+  return (
+    <div className="flex flex-col gap-0.5" data-testid={testId}>
+      <span className="text-xs font-bold text-foreground">{entry.source_name}</span>
+      <span className="flex flex-wrap gap-x-3 text-xs text-muted-foreground tabular-nums">
+        {times.map((line) => <span key={line}>{line}</span>)}
+      </span>
+    </div>
+  );
+}
+
 function StoryDetailInner({ id }: { id: string }) {
   const { situation, loading, notFound, error, refresh } = useCanonicalSituation(id);
 
@@ -106,6 +128,8 @@ function StoryDetailInner({ id }: { id: string }) {
   // One line per real source, engine rows already left out by the server.
   // The trail's count is its line count, so the two can never disagree.
   const trail = situation.sourceTrail ?? [];
+  // Reports from earlier episodes of the same id: shown, never counted.
+  const earlier = situation.earlierSourceTrail ?? [];
   // Plain wording only (lib/storyPageText): the headline and summary through
   // plainStoryTitle, the engine's sentences through an allowlist.
   const title = plainStoryTitle(situation.title, situation.summary);
@@ -148,30 +172,26 @@ function StoryDetailInner({ id }: { id: string }) {
         <section className="mb-6 rounded-md border border-border bg-card/60 p-4" data-testid="source-trail">
           <h2 className="mb-3 text-xs font-bold uppercase tracking-widest text-primary">Source Trail</h2>
           <div className="grid gap-3">
-            {trail.map((entry) => {
-              const lines = sourceTimingLines({
-                source_published_at: entry.source_published_at,
-                source_published_by: entry.source_id,
-                source_published_name: entry.source_name,
-                spotted_at: entry.spotted_at,
-                older_post: entry.older_post,
-              });
-              // The source's name heads the line; the Posted line repeats it,
-              // so print only the times beneath.
-              const times = lines.map((line) => line.replace(` · ${entry.source_name}`, "").replace(`${entry.source_name} · `, ""));
-              return (
-                <div key={entry.source_id} className="flex flex-col gap-0.5" data-testid="source-trail-line">
-                  <span className="text-xs font-bold text-foreground">{entry.source_name}</span>
-                  <span className="flex flex-wrap gap-x-3 text-xs text-muted-foreground tabular-nums">
-                    {times.map((line) => <span key={line}>{line}</span>)}
-                  </span>
-                </div>
-              );
-            })}
+            {trail.map((entry) => <TrailLine key={entry.source_id} entry={entry} testId="source-trail-line" />)}
           </div>
           <p className="mt-3 text-xs text-muted-foreground">
             {reportCountText(trail.length)}
           </p>
+        </section>
+      )}
+
+      {/* 2b. Earlier reports: evidence from before the current episode (a gap
+              of over 72h). Kept for the record, never counted: the report
+              count, Verified and the lead checks read the trail above only. */}
+      {earlier.length > 0 && (
+        <section className="mb-6 rounded-md border border-border bg-card/40 p-4" data-testid="earlier-reports">
+          <h2 className="mb-1 text-xs font-bold uppercase tracking-widest text-muted-foreground">Earlier reports</h2>
+          <p className="mb-3 text-xs text-muted-foreground">
+            From before this story. Not counted in its reports.
+          </p>
+          <div className="grid gap-3 opacity-80">
+            {earlier.map((entry) => <TrailLine key={entry.source_id} entry={entry} testId="earlier-report-line" />)}
+          </div>
         </section>
       )}
 

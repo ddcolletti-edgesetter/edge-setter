@@ -3,6 +3,7 @@ import { randomUUID } from "crypto";
 
 import { computeCanonicalHash } from "./canonical-hash";
 import { getPipelineDb } from "./store";
+import { currentEpisodeStartMs, episodeTimeMs } from "./situation-episode";
 import type {
   Situation,
   SituationConfidenceExplanation,
@@ -1050,7 +1051,7 @@ export function getSituationPublicConfirmationsForIds(
  * question — how many distinct sources reported at all — which the "confirmed"
  * lifecycle gate really means to ask. This is computed in SQL (only the three
  * scalar columns, never the large payload JSON) so it stays cheap on the hot
- * evolve path.
+ * evolve path. Both count the current episode only (see below).
  */
 export function summarizeSituationEvidence(
   situationId: string,
@@ -1063,8 +1064,15 @@ export function summarizeSituationEvidence(
     WHERE situation_id = ?
       AND kind IN ('situation_created', 'situation_matched')
   `).all(situationId) as { source_id: string | null; observed_at: string }[];
-  const sources = new Set(rows.map(row => row.source_id ?? "unknown"));
-  return { evidenceCount: rows.length, distinctSourceCount: sources.size };
+  // Current episode only (situation-episode.ts): the latest run of evidence
+  // with no gap over 72h. The id hash has no time in it, so a situation can
+  // hold reports from different weeks; three insiders a week apart are not
+  // three sources corroborating one story, and must not reach "confirmed".
+  const timeOf = (row: { observed_at: string }) => episodeTimeMs({ observed_at: row.observed_at, recorded_at: "" });
+  const startMs = currentEpisodeStartMs(rows.map(timeOf));
+  const current = startMs == null ? rows : rows.filter((row) => (timeOf(row) ?? -Infinity) >= startMs);
+  const sources = new Set(current.map(row => row.source_id ?? "unknown"));
+  return { evidenceCount: current.length, distinctSourceCount: sources.size };
 }
 
 export function listSituationConfidenceHistory(

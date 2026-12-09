@@ -118,6 +118,18 @@ export interface CanonicalSituation {
    * server omits it, and the story page then prints no trail.
    */
   sourceTrail?: CanonicalSourceTrailEntry[];
+  /**
+   * Start of the story's current episode: the latest run of reports with no
+   * gap over 72h. sourceTrail, distinctRealSources and every count read only
+   * from it. Optional: an older server omits it.
+   */
+  episodeStartedAt?: string | null;
+  /**
+   * Reports from earlier episodes of the same situation id (the id has no
+   * time in it, so an older, separate story can share it). The story page
+   * shows them as "Earlier reports"; they are never counted.
+   */
+  earlierSourceTrail?: CanonicalSourceTrailEntry[];
   evidenceCount: number;
   sourceCount: number;
   /**
