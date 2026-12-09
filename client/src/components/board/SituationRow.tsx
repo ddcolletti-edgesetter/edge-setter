@@ -8,6 +8,7 @@ import type { MarketMove } from "@/lib/marketMove";
 import { printedReportCount, reportCountText } from "@/lib/reportCount";
 import { isGenericUncertaintyLine, publicLifecycleLabel, publicStoryText } from "@/lib/storyLanguage";
 import { cn } from "@/lib/utils";
+import type { SourceTimingFields } from "@/lib/sourceTiming";
 import type { BoardUrgency } from "./LiveGamePill";
 
 export type SituationLaneType = "escalating" | "live" | "decision" | "confirmed" | "background";
@@ -150,8 +151,8 @@ export interface SituationRowData {
   confidenceJourney?: string;
   sourceSummary?: string;
   timingAdvantage?: string;
-  detectionLeadTime?: string;
-  detectionLeadKind?: "confirmation" | "pickup";
+  /** Posted / Spotted-by-ES times, rendered by lib/sourceTiming. */
+  sourceTiming?: SourceTimingFields;
   marketReaction?: string;
   /**
    * The resolved market move behind {@link marketReaction} — which market it
@@ -541,7 +542,7 @@ function storyText(value: string | number | null | undefined, copyVariant: "lega
 }
 
 function timingMotionClass(label?: string) {
-  if (label === "early signal" || label === "early development" || label === "developing edge" || label === "developing window") return "situation-timing-early";
+  if (label === "new signal" || label === "new development" || label === "developing edge" || label === "developing window") return "situation-timing-early";
   if (label === "context moving" || label === "partially priced") return "situation-timing-market";
   if (label === "public confirmation" || label === "official confirmation" || label === "widely known" || label === "consensus forming") return "situation-timing-public";
   if (label === "fully priced" || label === "stale signal" || label === "cooling story" || label === "no remaining edge" || label === "monitoring only") return "situation-timing-receding";

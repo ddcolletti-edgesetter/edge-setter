@@ -3,7 +3,7 @@ import { hasOfficialSourceEntry } from "./officialSource";
 import type { MarketMove } from "./marketMove";
 import { signalSourceKeys } from "./sourceIdentity";
 
-export type SignalLifecycle = "Early" | "Developing" | "Confirmed" | "Widely Known" | "Expiring" | "Stale";
+export type SignalLifecycle = "New" | "Developing" | "Confirmed" | "Widely Known" | "Expiring" | "Stale";
 export type OperationalLifecycle =
   | "Detected"
   | "Developing"
@@ -97,7 +97,7 @@ export function signalLifecycle(signal: BoardSignalLike): SignalLifecycle {
   const age = signalAgeMinutes(signal);
   if (verdict.includes("confirmed") || verdict.includes("verified")) return "Confirmed";
   if (age === null) return "Developing";
-  if (age <= 45) return "Early";
+  if (age <= 45) return "New";
   if (age <= 180) return "Developing";
   if (age <= 720) return "Widely Known";
   if (age <= 1440) return "Expiring";
@@ -117,7 +117,7 @@ export function signalPriorityScore(signal: BoardSignalLike) {
   const confidence = signalConfidence(signal);
   const state = signalLifecycle(signal);
   const stateBoost: Record<SignalLifecycle, number> = {
-    Early: 24,
+    New: 24,
     Developing: 16,
     Confirmed: 18,
     "Widely Known": 4,
@@ -138,12 +138,12 @@ export function compareSignals(a: BoardSignalLike, b: BoardSignalLike, mode: Boa
 }
 
 function lifecycleRank(signal: BoardSignalLike) {
-  const ranks: Record<SignalLifecycle, number> = { Early: 0, Developing: 1, Confirmed: 2, "Widely Known": 3, Expiring: 4, Stale: 5 };
+  const ranks: Record<SignalLifecycle, number> = { New: 0, Developing: 1, Confirmed: 2, "Widely Known": 3, Expiring: 4, Stale: 5 };
   return ranks[signalLifecycle(signal)];
 }
 
 export function lifecycleTone(state: SignalLifecycle) {
-  if (state === "Early" || state === "Confirmed") return "#00E676";
+  if (state === "New" || state === "Confirmed") return "#00E676";
   if (state === "Developing") return "#00B7FF";
   if (state === "Widely Known") return "#F5B841";
   if (state === "Expiring") return "#FF8A00";
@@ -204,7 +204,7 @@ export function signalTrustReasons(signal: BoardSignalLike) {
   }
   if (confidence >= 80) reasons.push("agent confidence high");
   if (signalHasMovement(signal)) reasons.push("context shifted");
-  if (lifecycle === "Early") reasons.push("early timing");
+  if (lifecycle === "New") reasons.push("new story");
   // Same test: "confirmed status" on one source is the claim, not the evidence.
   if (lifecycle === "Confirmed" && backed) reasons.push("confirmed status");
 
@@ -228,7 +228,7 @@ export function signalOperationalLifecycle(signal: BoardSignalLike): Operational
   if (verdict.includes("confirmed") || verdict.includes("verified") || confirmation.includes("official")) return "Verified";
   if (confirmation.includes("consensus") || signalSourceCount(signal) >= 3) return "Consensus Forming";
   if (hasMovement || signalConfidence(signal) >= 82) return "Escalating";
-  if (lifecycle === "Early") return "Detected";
+  if (lifecycle === "New") return "Detected";
   return "Developing";
 }
 
@@ -242,7 +242,7 @@ export function signalConfidenceNarrative(signal: BoardSignalLike) {
     signalHasMovement(signal) ? "market reaction" : null,
     // No "ES Agents verified" driver: the report count above already says what
     // backs the read, and nothing names a check. See signalTimingAdvantage.
-    lifecycle === "Early" ? "early development" : null,
+    lifecycle === "New" ? "new development" : null,
   ].filter(Boolean);
 
   // "Strong evidence support" claims more than a lone unverified source can back;
@@ -254,7 +254,7 @@ export function signalConfidenceNarrative(signal: BoardSignalLike) {
   });
   if (confidence >= 85 && strongAllowed) return `Strong evidence support: ${drivers.join(" / ") || "verification is mature"}`;
   if (confidence >= 70) return `Evidence support building: ${drivers.join(" / ") || "waiting on next validator"}`;
-  if (confidence >= 55) return `Early evidence support: ${drivers.join(" / ") || "verification still thin"}`;
+  if (confidence >= 55) return `Initial evidence support: ${drivers.join(" / ") || "verification still thin"}`;
   return `Thin evidence watch: ${drivers.join(" / ") || "needs stronger confirmation"}`;
 }
 
@@ -281,8 +281,8 @@ export function signalTimingAdvantage(signal: BoardSignalLike) {
   const hasMovement = signalHasMovement(signal);
   const verdict = (signal.verdict ?? signal.status_tag ?? "").toLowerCase();
 
-  if (lifecycle === "Early" && !hasMovement) return "early development; context quiet";
-  if (lifecycle === "Early" && hasMovement) return "sports context moving";
+  if (lifecycle === "New" && !hasMovement) return "new development; context quiet";
+  if (lifecycle === "New" && hasMovement) return "sports context moving";
   if (lifecycle === "Developing" && !hasMovement) return "developing window; verification still forming";
   if (lifecycle === "Developing" && hasMovement) return "partially priced; status still forming";
   if (verdict.includes("confirmed") || lifecycle === "Confirmed") {

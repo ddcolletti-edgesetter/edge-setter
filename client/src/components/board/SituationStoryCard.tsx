@@ -6,6 +6,7 @@ import { StoryImpactBlocks } from "@/components/StoryImpactBlocks";
 import { Button } from "@/components/ui/button";
 import { resolveSportsImageAsset } from "@/lib/sportsImageAssets";
 import { printedReportCount, reportCountText, SINGLE_REPORT_LABEL } from "@/lib/reportCount";
+import { sourceTimingLines } from "@/lib/sourceTiming";
 import { evidenceCountText, publicStoryText } from "@/lib/storyLanguage";
 import { cn } from "@/lib/utils";
 import type { SituationStoryCardData } from "./boardAdapters";
@@ -64,13 +65,7 @@ export function SituationStoryCard({ story, compact, featured, className, onOpen
           {story.headline}
         </h3>
         <StoryIdentityLine story={story} />
-        {story.row.detectionLeadTime && (
-          <div className="mt-1.5 inline-flex max-w-full flex-wrap items-center gap-1 rounded border border-[rgba(45,212,191,0.35)] bg-[rgba(45,212,191,0.08)] px-2 py-0.5 text-[0.68rem] font-extrabold leading-snug text-[#2DD4BF]">
-            {story.row.detectionLeadKind === "pickup"
-              ? <>⚡ Detected {story.row.detectionLeadTime} before national pickup</>
-              : <>⚡ EdgeSetter flagged {story.row.detectionLeadTime} before public confirmation</>}
-          </div>
-        )}
+        <SourceTimingLine lines={sourceTimingLines(story.row.sourceTiming)} />
         <SituationProgressBar state={story.row.lifecycleVisualState} singleSource={isSingleSource(story)} consensusBacked={consensusIsBacked(story)} reportCount={distinctSources(story)} />
         {story.dek && !compact && (
           <p className="mt-2 max-w-3xl break-words text-sm font-medium leading-snug text-muted-foreground">
@@ -370,6 +365,23 @@ function SituationProgressBar({ state, singleSource, consensusBacked = true, rep
           )}
         </div>
       ))}
+    </div>
+  );
+}
+
+/**
+ * "Posted 2:00 PM · @source" and "Spotted by ES 2:03 PM", side by side in the
+ * slot under the identity line. Two times for the reader to compare; no gap is
+ * computed or printed. See lib/sourceTiming.
+ */
+function SourceTimingLine({ lines }: { lines: string[] }) {
+  if (!lines.length) return null;
+  return (
+    <div
+      data-testid="source-timing"
+      className="mt-1.5 flex max-w-full flex-wrap items-center gap-x-3 gap-y-0.5 text-[0.68rem] font-semibold leading-snug text-muted-foreground tabular-nums"
+    >
+      {lines.map((line) => <span key={line} className="min-w-0 break-words">{line}</span>)}
     </div>
   );
 }

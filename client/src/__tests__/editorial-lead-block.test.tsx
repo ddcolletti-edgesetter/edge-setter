@@ -38,7 +38,7 @@ describe("Editorial league lead block", () => {
       sourceCount: 3,
       statusLabel: "Developing",
       lifecycleLabel: "Escalating",
-      timingStageLabel: "early signal",
+      timingStageLabel: "new signal",
       evidenceCount: 4,
       metrics: [{ label: "Confidence", value: "82%" }],
       sportsIdentity: { team: "New York Knicks", opponent: "Boston Celtics", sport: "nba" },

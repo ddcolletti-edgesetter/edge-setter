@@ -11,6 +11,7 @@ import { storyImpactSections } from "@/components/StoryImpactBlocks";
 import { resolveSportsImageAsset } from "@/lib/sportsImageAssets";
 import { humanizeSignalType, publicConfidenceLabel, publicStoryText, publicTimingLabel, shouldCapSingleSourceStrength, sourceCountText, type EvidenceStrengthContext } from "@/lib/storyLanguage";
 import { deriveSignalVerificationState, honestConfirmationStrength, readSignalSourceCount } from "@/lib/signalVerification";
+import { sourceTimingLines, type SourceTimingFields } from "@/lib/sourceTiming";
 
 type LineMovementLike = {
   open?: string | null;
@@ -87,8 +88,8 @@ export type SignalDetailLike = {
   weakeningSignals?: string[] | null;
   calibrationSummary?: string | null;
   calibrationLimitations?: string[] | null;
-  detectionLeadTime?: string | null;
-  detectionLeadKind?: "confirmation" | "pickup" | null;
+  /** Posted / Spotted-by-ES times, rendered by lib/sourceTiming. */
+  sourceTiming?: SourceTimingFields | null;
 };
 
 type SignalDetailDrawerProps = {
@@ -208,10 +209,10 @@ function parseAgeMinutes(signal: SignalDetailLike) {
 
 function timingProfile(ageMinutes: number | null) {
   if (ageMinutes === null) {
-    return { label: "Timing unavailable", tone: "gray" as Tone, adoption: 0, description: "No first-seen time is attached to this story yet." };
+    return { label: "Timing unavailable", tone: "gray" as Tone, adoption: 0, description: "No sighting time is attached to this story yet." };
   }
   if (ageMinutes <= 45) {
-    return { label: "Early", tone: "green" as Tone, adoption: clamp(18 + ageMinutes * 0.7), description: "Story is still ahead of broad public pickup." };
+    return { label: "New", tone: "green" as Tone, adoption: clamp(18 + ageMinutes * 0.7), description: "Story is new; confirmation is still spreading." };
   }
   if (ageMinutes <= 180) {
     return { label: "Developing", tone: "blue" as Tone, adoption: clamp(42 + ageMinutes * 0.18), description: "Market reaction has started, but verification can still change the read." };
@@ -238,7 +239,7 @@ function freshnessLabel(ageMinutes: number | null, fallback?: string | null) {
 
 function timingDetectionLabel(ageMinutes: number | null, fallback?: string | null) {
   if (ageMinutes === null && !fallback) return "Detection time unavailable";
-  return `${freshnessLabel(ageMinutes, fallback)} since first detection`;
+  return `${freshnessLabel(ageMinutes, fallback)} since ES spotted it`;
 }
 
 function whyItMatters(signal: SignalDetailLike) {
@@ -255,7 +256,7 @@ function whyItMatters(signal: SignalDetailLike) {
 
 function actionWindow(signal: SignalDetailLike, timing: ReturnType<typeof timingProfile>) {
   if (signal.action_takeaway) return signal.action_takeaway;
-  if (timing.label === "Early") return "Early development; confirmation is still spreading.";
+  if (timing.label === "New") return "New development; confirmation is still spreading.";
   if (timing.label === "Developing") return "Developing story; compare current market reaction to the latest verification state.";
   if (timing.label === "Widely Known") return "Widely known; timing advantage may already be fully priced.";
   if (timing.label === "Closing") return "Cooling story unless a new source or market reset changes the read.";
@@ -335,7 +336,7 @@ function confirmWeakenRows(signal: SignalDetailLike, timing: ReturnType<typeof t
     },
     {
       label: "Next likely chain reaction",
-      value: timing.label === "Early" || timing.label === "Developing"
+      value: timing.label === "New" || timing.label === "Developing"
         ? "Expect source updates, market reaction, fantasy projection movement, and team/fan discussion to converge next."
         : "Expect the story to cool unless new evidence restarts the verification trail.",
     },
@@ -392,7 +393,7 @@ function trustSummary(signal: SignalDetailLike, confidence: number, sources: num
   else if (confidence > 0) reasons.push("confidence is measured, not final");
   else reasons.push("confidence scoring is not available");
 
-  if (timing.label === "Early" || timing.label === "Developing") reasons.push(`${timing.label.toLowerCase()} timing keeps the story live`);
+  if (timing.label === "New" || timing.label === "Developing") reasons.push(`${timing.label.toLowerCase()} timing keeps the story live`);
   const movement = signal.lineMovement ?? signal.line_movement;
   if (movement?.open || movement?.current || movement?.note) reasons.push("market reaction is attached");
 
@@ -678,30 +679,6 @@ export function SignalDetailDrawer({ open, signal, sport, onClose }: SignalDetai
         </header>
 
         <div className="signal-detail-sections">
-          {/* North Star: timing advantage callout — THIS DISPLAY MUST NEVER BE REMOVED.
-              Verified story + measurable lead time → the proof of EdgeSetter's edge. */}
-          {signal.detectionLeadTime && (
-            <div
-              data-testid="timing-advantage-callout"
-              style={{
-                padding: "10px 14px",
-                marginBottom: 4,
-                borderRadius: 6,
-                border: "1px solid rgba(45,212,191,0.4)",
-                background: "rgba(45,212,191,0.10)",
-                color: "#2DD4BF",
-                fontWeight: 800,
-                fontSize: 14,
-                lineHeight: 1.35,
-                letterSpacing: "0.02em",
-                textAlign: "center",
-              }}
-            >
-              {signal.detectionLeadKind === "pickup"
-                ? <>⚡ Detected {signal.detectionLeadTime} before national pickup</>
-                : <>⚡ EdgeSetter flagged {signal.detectionLeadTime} before public confirmation</>}
-            </div>
-          )}
           <SportsStoryVisual
             className="signal-detail-media-slot"
             league={sport}
@@ -773,13 +750,14 @@ export function SignalDetailDrawer({ open, signal, sport, onClose }: SignalDetai
                 {verificationWord.basis}
               </div>
             </div>
-{signal.detectionLeadTime && (
-  <div style={{ textAlign: "center", color: "#2DD4BF", fontWeight: 700, fontSize: 13, marginBottom: 12, letterSpacing: "0.03em" }}>
-    {signal.detectionLeadKind === "pickup"
-      ? <>⚡ Detected {signal.detectionLeadTime} before national pickup</>
-      : <>⚡ EdgeSetter flagged this {signal.detectionLeadTime} before public confirmation</>}
-  </div>
-)}
+            {/* Posted / Spotted-by-ES, side by side (lib/sourceTiming). This slot
+                held a "flagged N before public confirmation" lead; no lead is
+                printed now, because none can be proved (P0-1 census 1/2). */}
+            {sourceTimingLines(signal.sourceTiming).length > 0 && (
+              <div data-testid="source-timing" style={{ textAlign: "center", color: "rgba(248,250,252,0.6)", fontWeight: 600, fontSize: 13, marginBottom: 12, display: "flex", flexWrap: "wrap", justifyContent: "center", columnGap: 12 }}>
+                {sourceTimingLines(signal.sourceTiming).map((line) => <span key={line}>{line}</span>)}
+              </div>
+            )}
             <div className="signal-detail-stat-grid">
               <StatCard label="Evidence strength" value={evidenceStrength.value} detail={evidenceStrength.detail} tone={model.confidence ? (model.confidence >= 80 ? "green" : "blue") : "gray"} />
               <StatCard label="Verification state" value={verificationDisplayWord} detail={verificationWord.basis} tone={model.edge.tone} />

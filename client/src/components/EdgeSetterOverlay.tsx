@@ -173,7 +173,7 @@ function publicTimingLabel(value?: string | null) {
   if (!value) return value;
   const normalized = value.toLowerCase();
   if (normalized === "widely known") return "Public context";
-  if (normalized === "early") return "Early window";
+  if (normalized === "early" || normalized === "new") return "New window";
   if (normalized === "developing") return "Developing window";
   if (normalized === "closing") return "Closing window";
   if (normalized === "stale") return "Old update";

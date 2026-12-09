@@ -293,7 +293,7 @@ export const NBA_SIGNALS: V2Signal[] = [
     team: "MIL",
     opponent: "IND",
     headline: "Giannis ruled out — knee soreness, missed practice",
-    detail: "Giannis was officially ruled out for Game 5 after missing the full practice session. Team confirmed it's the same right knee issue that limited him in Games 2 and 3. He did not travel with the team. Adrian Wojnarowski first reported; now confirmed by the official NBA injury report.",
+    detail: "Giannis was officially ruled out for Game 5 after missing the full practice session. Team confirmed it's the same right knee issue that limited him in Games 2 and 3. He did not travel with the team. Adrian Wojnarowski reported it; now confirmed by the official NBA injury report.",
     why_it_matters: "Without Giannis, MIL loses their entire offensive identity — 32.1% usage rate, and no one else replicates his interior pressure. IND's advantage in pace and perimeter shooting becomes massive.",
     action_takeaway: "IND spread and IND team total are both live. Also: Brook Lopez usage spike — he'll see 36+ minutes and 15+ shots. Lopez over points/rebounds has value.",
     verdict: "confirmed",

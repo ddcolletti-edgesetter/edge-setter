@@ -211,7 +211,7 @@ describe("the three engine-state uncertainty sentences", () => {
     // nothing to watch (2026-12-01 NFL board hygiene).
     const story = toSituationStoryCardData(bareRow({
       uncertaintyLabel: THREE[0],
-      timingStageLabel: "early signal",
+      timingStageLabel: "new signal",
     }));
     expect(story.watchNext).toBeUndefined();
     expect(story.timing).toBeTruthy(); // the stage still prints, on the TIMING pill

@@ -106,7 +106,7 @@ function patternLabel(
     return `${subject} comparable corpus pattern support`;
   }
   if (confidence === "strong") return `${subject} pattern support with comparable movement`;
-  if (confidence === "moderate" && maxMarketDelta > 0) return `${subject} pattern support with early market reaction`;
+  if (confidence === "moderate" && maxMarketDelta > 0) return `${subject} pattern support with market movement`;
   if (confidence === "moderate") return `${subject} pattern support developing`;
   return `${subject} limited sample pattern`;
 }
@@ -164,7 +164,7 @@ function marketReactionWindow(
   const delta = firstEvidenceAt && firstMarketAt ? minutesBetween(firstEvidenceAt, firstMarketAt) : null;
   if (delta == null) return "Comparable movement is attached, but timing is incomplete.";
   if (delta === 0) return "Comparable movement is attached in the same evidence window.";
-  return `Comparable movement appeared ${delta} minutes after first attached evidence.`;
+  return `Comparable movement appeared ${delta} minutes after the opening evidence.`;
 }
 
 function confirmationSignals(input: {

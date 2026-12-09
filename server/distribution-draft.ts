@@ -165,7 +165,7 @@ Detected at: ${ctx.detectedAt}
 Confidence score: ${ctx.confidenceScore}%
 Fantasy impact: ${ctx.fantasyImpact}
 Raw headline: ${ctx.rawHeadline}
-${ctx.t2ConfirmedAt ? `Wire confirmed at: ${ctx.t2ConfirmedAt} (${ctx.deltaMinutes} minutes after EdgeSetter detection)` : "Do not make any claims about detection timing, being first, or beating other outlets to this news."}`,
+Do not make any claim about detection timing or about reporting this before any other outlet. Give no lead time.`,
         }],
       }),
     });

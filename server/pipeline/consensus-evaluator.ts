@@ -150,7 +150,7 @@ export function runMarketEvaluator(raw: RawEvent, fields: Partial<LiveSignal>): 
     verdict = "likely";
     confidence = 55;
     reasoning = delta >= 0.5
-      ? `Minor line movement (${delta} pts) — early market signal`
+      ? `Minor line movement (${delta} pts) — minor market signal`
       : "Betting-relevant signal — watch for market reaction";
   } else {
     // No market signal — this evaluator abstains by returning low-weight neutral

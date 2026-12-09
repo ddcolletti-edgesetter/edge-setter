@@ -560,7 +560,7 @@ function storyTypeLabel(situation?: SituationRowData) {
 }
 
 function timingMotionClass(label?: string) {
-  if (label === "early signal" || label === "early development" || label === "developing edge" || label === "developing window") return "board-featured-timing-early";
+  if (label === "new signal" || label === "new development" || label === "developing edge" || label === "developing window") return "board-featured-timing-early";
   if (label === "context moving" || label === "partially priced") return "board-featured-timing-market";
   if (label === "public confirmation" || label === "official confirmation" || label === "widely known" || label === "consensus forming") return "board-featured-timing-public";
   if (label === "fully priced" || label === "stale signal" || label === "cooling story" || label === "no remaining edge" || label === "monitoring only") return "board-featured-timing-receding";

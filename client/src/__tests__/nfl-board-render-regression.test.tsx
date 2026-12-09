@@ -120,7 +120,7 @@ describe("NFL board render regressions", () => {
     expect(text).toContain("Why it matters");
     // These stub signals carry no open question of their own, so there is no
     // "Watch next" tile. It used to print the timing stage word there
-    // ("Early market reaction", "Reported out", "ES Agents verified"), which
+    // ("Market moving", "Reported out", "ES Agents verified"), which
     // the TIMING pill already shows.
     expect(text).not.toContain("Watch next");
     expect(text).not.toMatch(/Reported out/i);

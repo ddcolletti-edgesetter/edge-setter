@@ -40,6 +40,11 @@ import {
 } from "./situations-store";
 import type { SituationPublicConfirmation } from "./situations-contract";
 import { getPipelineDb } from "./store";
+import {
+  deriveSourceTiming,
+  getRawEventTimingRows,
+  type SourceTimingRawRow,
+} from "./source-timing";
 
 const ACTIVE_LIFECYCLE_STATES = new Set<SituationLifecycleState>([
   "watching",
@@ -94,8 +99,17 @@ export interface CanonicalSituationApiResponse {
   readonly lastUpdatedAt: string;
   readonly firstSeenAt: string;
   readonly publicConfirmation?: string;
-  readonly detectionLeadMinutes?: number;
   readonly publicConfirmationSource?: string;
+  /**
+   * Source publish time and our own sighting time (see source-timing.ts).
+   * Shown side by side and never subtracted: no lead-time number is served.
+   * The stored detection_lead_minutes stays internal (admin delta-minutes).
+   */
+  readonly source_published_at: string | null;
+  readonly source_published_by: string | null;
+  readonly source_published_name: string | null;
+  readonly spotted_at: string | null;
+  readonly older_post: boolean;
   readonly evidenceCount: number;
   readonly sourceCount: number;
   /**
@@ -266,6 +280,8 @@ export interface PrefetchedSituationApiReads {
    * response) sitting on top of the corpus build's own.
    */
   readonly outcomesBySignal: Map<string, OutcomeRow[]>;
+  /** raw_events rows behind every delivered situation's evidence, by raw id. */
+  readonly rawTimingRows: Map<string, SourceTimingRawRow>;
 }
 
 export function prefetchSituationApiReads(situationIds: readonly string[]): PrefetchedSituationApiReads {
@@ -278,6 +294,10 @@ export function prefetchSituationApiReads(situationIds: readonly string[]): Pref
     publicConfirmation: getSituationPublicConfirmationsForIds(situationIds),
     outcomesBySignal: prefetchOutcomesForEventGroups(
       situationIds.map((id) => events.get(id) ?? []),
+    ),
+    rawTimingRows: getRawEventTimingRows(
+      [...events.values()].flatMap((list) => list.map((event) => event.raw_event_id)),
+      getPipelineDb(),
     ),
   };
 }
@@ -357,6 +377,12 @@ export function mapCanonicalSituationToApiResponse(
   const publicConfirmation = prefetched
     ? prefetched.publicConfirmation.get(record.situation_id) ?? null
     : getSituationPublicConfirmation(record.situation_id);
+  const sourceTiming = deriveSourceTiming(
+    events,
+    prefetched
+      ? prefetched.rawTimingRows
+      : getRawEventTimingRows(events.map((event) => event.raw_event_id), getPipelineDb()),
+  );
   const historicalCalibration = deriveSituationHistoricalCalibration({
     record,
     snapshot,
@@ -398,8 +424,8 @@ export function mapCanonicalSituationToApiResponse(
     lastUpdatedAt,
     firstSeenAt: record.created_at,
     publicConfirmation: publicConfirmation?.confirmed_at,
-    detectionLeadMinutes: publicConfirmation?.detection_lead_minutes,
     publicConfirmationSource: publicConfirmation?.source_name,
+    ...sourceTiming,
     evidenceCount: events.length,
     sourceCount,
     distinctRealSources,
@@ -462,7 +488,7 @@ export function explainConfidenceFactors(
 export function explainLifecycleState(state: SituationLifecycleState): string {
   const explanations: Record<SituationLifecycleState, string> = {
     watching: "Monitor only; evidence is not strong enough to elevate.",
-    emerging: "Early evidence is forming and should be tracked for confirmation.",
+    emerging: "Evidence is forming and should be tracked for confirmation.",
     developing: "Multiple inputs are active, but the situation is still changing.",
     escalating: "Operational attention is warranted because evidence and timing pressure are rising.",
     confirmed: "The situation is supported strongly enough to treat as confirmed.",

@@ -34,7 +34,6 @@ export interface CanonicalSituationRecord {
   playerName?: string;
   sourceCount?: number;
   sourcesAgree?: boolean;
-  detectionLeadMinutes?: number;
 }
 
 // SituationRowData — the display-layer projection of a situation
@@ -55,5 +54,4 @@ export interface SituationRowData {
   playerName?: string;
   sourceCount?: number;
   sourcesAgree?: boolean;
-  detectionLeadMinutes?: number;
 }

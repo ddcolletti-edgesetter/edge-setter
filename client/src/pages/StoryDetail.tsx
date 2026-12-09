@@ -1,5 +1,7 @@
 import V2Shell from "../components/V2Shell";
-import { useCanonicalSituation, isEdgeShowcaseEligible, type CanonicalSituationLifecycleState } from "../lib/situationsApi";
+import { useCanonicalSituation, type CanonicalSituationLifecycleState } from "../lib/situationsApi";
+import { pickSourceTiming } from "../lib/situationAdapters";
+import { sourceTimingLines } from "../lib/sourceTiming";
 import { publicConfidenceLabel } from "../lib/storyLanguage";
 import { canonicalVerifiedIsBacked, printedReportCount, reportCountText, UNBACKED_VERIFIED_LABEL } from "../lib/reportCount";
 
@@ -173,34 +175,7 @@ function StoryDetailInner({ id }: { id: string }) {
         )}
       </section>
 
-      {/* 4. EdgeSetter Edge — prominent badge, shown ONLY for significant leads
-             (detectionLeadMinutes >= EDGE_SHOWCASE_THRESHOLD_MINUTES, backed by a
-             real wire/official confirmation). Stories with a smaller lead, or
-             that did not come from our early detection, render here with no badge
-             and are published as normal. The threshold intentionally matches the
-             internal deltaMinutes SLO floor — see docs/delta-minutes-monitoring.md. */}
-      {isEdgeShowcaseEligible(situation) && (
-        <section
-          data-testid="edgesetter-edge-badge"
-          className="mb-6 rounded-md border border-[#E6B450]/40 bg-[#E6B450]/10 p-4"
-        >
-          <span className="inline-block rounded-full bg-[#E6B450] px-2 py-0.5 text-[10px] font-bold uppercase tracking-widest text-black">
-            EdgeSetter Edge
-          </span>
-          <p className="mt-2 text-sm font-semibold text-foreground">
-            We reported this story {situation.detectionLeadMinutes}{" "}
-            {situation.detectionLeadMinutes === 1 ? "minute" : "minutes"} before the public wire.
-          </p>
-          {situation.publicConfirmation && (
-            <p className="mt-1 text-xs text-muted-foreground">
-              First seen {new Date(situation.firstSeenAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
-              {" · "}Wire pickup {new Date(situation.publicConfirmation).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
-            </p>
-          )}
-        </section>
-      )}
-
-      {/* 5. Fantasy / betting impact — always last */}
+      {/* 4. Fantasy / betting impact — always last */}
       {(!!situation.calibrationSummary || !!situation.weakeningSignals?.length || !!situation.confirmationSignals?.length) && (
         <section className="mb-6 rounded-md border border-border bg-card/60 p-4">
           <h2 className="mb-3 text-xs font-bold uppercase tracking-widest text-primary">Fantasy / Betting Impact</h2>
@@ -231,7 +206,7 @@ function StoryDetailInner({ id }: { id: string }) {
       )}
 
       <div className="flex items-center justify-between border-t border-border/40 pt-4 text-xs text-muted-foreground/60">
-        <span>First detected {new Date(situation.firstSeenAt).toLocaleString()}</span>
+        <span data-testid="source-timing">{sourceTimingLines(pickSourceTiming(situation)).join(" · ")}</span>
         <button type="button" onClick={refresh} className="hover:text-muted-foreground">
           Refresh
         </button>

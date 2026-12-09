@@ -195,7 +195,7 @@ describe("2. a field with no specific content is omitted", () => {
     cleanup();
   });
 
-  it("does not put 'Early market reaction' under Watch next on a line move", () => {
+  it("does not put 'Market moving' under Watch next on a line move", () => {
     const [move] = buildBoardSituations({
       league: "NFL",
       games: [],

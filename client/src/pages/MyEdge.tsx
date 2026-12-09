@@ -94,7 +94,7 @@ const PREVIEW_STORIES: StoryCardData[] = [
     league: "NBA",
     label: "Example story",
     storyType: "Availability watch",
-    headline: "Followed player availability will surface here first",
+    headline: "Followed player availability will surface here",
     dek: "Your saved teams and players will prioritize these story types as the source trail develops.",
     primaryTeam: "LAL",
     secondaryTeam: "BOS",
@@ -127,7 +127,7 @@ const PREVIEW_STORIES: StoryCardData[] = [
       escalationState: "Confirming",
       confidence: { current: 74, delta: 4, explanation: "Example report agreement" },
       sourceSummary: { count: 3, convergence: "Reports corroborating" },
-      timing: { window: "Early", freshnessLabel: "Not live personalization" },
+      timing: { window: "New", freshnessLabel: "Not live personalization" },
       replay: ["Setup example", "Report agreement example", "Timing edge example"],
       status: "Setup state",
     },
@@ -245,7 +245,7 @@ function activeProStory(story: StoryCardData): StoryCardData {
     ...story,
     label: "Watchlist slot",
     headline: story.id === "my-edge-preview-1"
-      ? "Followed player availability will surface here first"
+      ? "Followed player availability will surface here"
       : "Followed-team lineup changes will appear in your watchlist",
     dek: story.dek?.replace(/^Preview only:\s*/i, "Saved story area: "),
     overlay: {

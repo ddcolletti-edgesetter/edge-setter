@@ -184,7 +184,7 @@ function NFLBoardInner() {
   const visibleSignals = useMemo(() => {
     return rankedNFL
       .filter((signal) => matchNFLFilter(signal, activeFilter))
-      .filter((signal) => !liveOnly || signalLifecycle(signal) === "Early" || signalLifecycle(signal) === "Developing")
+      .filter((signal) => !liveOnly || signalLifecycle(signal) === "New" || signalLifecycle(signal) === "Developing")
       .filter((signal) => !actionableOnly || signalIsActionable(signal))
       .sort((a, b) => compareSignals(a, b, sortMode));
   }, [activeFilter, actionableOnly, liveOnly, rankedNFL, sortMode]);

@@ -29,7 +29,7 @@ import React from "react";
 import { render, cleanup } from "@testing-library/react";
 import { buildBoardSituations, type BoardGameInput, type BoardSituation } from "@/lib/boardSituations";
 import { collapseMarketTwins, dropStoriesNoLongerLive } from "@/lib/boardStoryGame";
-import { canonicalSituationToBoardSituation, computeDetectionLeadDisplay } from "@/lib/situationAdapters";
+import { canonicalSituationToBoardSituation } from "@/lib/situationAdapters";
 import type { CanonicalSituation } from "@/lib/situationsApi";
 import {
   featuredCopy,
@@ -296,9 +296,13 @@ describe("5. no week-long 'before pickup' or 'within' durations, and no untitled
     latestEvidence: [{ eventType: "rss_item", sourceType: "rss", timestamp: hoursAgo(1), confidenceDelta: null, marketImpact: null, validatorAgreement: null, summary: "", replayHash: "e" }],
   });
 
-  it("hides a national-pickup lead over 48h and keeps a shorter one", () => {
-    expect(computeDetectionLeadDisplay(withPickupAfter(206))).toBeUndefined();
-    expect(computeDetectionLeadDisplay(withPickupAfter(30))).toEqual({ lead: "30h", kind: "pickup" });
+  it("prints no national-pickup lead at any length (P0-1: no lead claims)", () => {
+    for (const hours of [206, 30]) {
+      const card = storyOf(canonicalSituationToBoardSituation(withPickupAfter(hours)));
+      const text = render(<SituationStoryCard story={card} />).container.textContent ?? "";
+      expect(text).not.toMatch(/before national pickup|before public confirmation/i);
+      cleanup();
+    }
   });
 
   // Two distinct sources: a one-source story prints no journey at all (#151).

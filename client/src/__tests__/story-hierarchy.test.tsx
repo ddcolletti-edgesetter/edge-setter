@@ -25,14 +25,14 @@ const baseRow: SituationRowData = {
   urgencyScore: 82,
   statusLabel: "Context Moving",
   lifecycleLabel: "Context Moving",
-  timingStageLabel: "Early market reaction",
+  timingStageLabel: "Market moving",
   // This row's own evidence growth. storyWhyItMatters no longer falls back to a
   // per-league sentence, so without it the "Why it matters" tile is omitted and
   // the ordering assertions below would have nothing to order. The omission
   // itself is covered in board-copy-honesty.test.ts.
   evidenceGrowthLabel: "A second report attached overnight",
   // Likewise for "Watch next": it no longer falls back to the timing stage word
-  // ("Early market reaction" above), so the row carries its own open question.
+  // ("Market moving" above), so the row carries its own open question.
   // The omission is covered in story-card-polish.test.tsx.
   uncertaintyLabel: "Whether the posted lineup card holds through first pitch",
   sportsIdentity: {

@@ -472,7 +472,7 @@ export default function ProPage() {
               fontSize: 18, color: C.textMuted, lineHeight: 1.65,
               maxWidth: 560, margin: "0 0 12px",
             }}>
-              Built for fans, fantasy players, bettors, analysts, and creators who need early story detection, source context, and downstream impact in one place.
+              Built for fans, fantasy players, bettors, analysts, and creators who need fast story detection, source context, and downstream impact in one place.
             </p>
             <p className="pro-product-support" style={{
               fontSize: 16, color: C.textFaint, lineHeight: 1.6,
