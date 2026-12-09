@@ -9,6 +9,7 @@ import type {
   SituationStateHistory,
 } from "./situations-contract";
 import { isOfficialSourceEntry } from "./situations-adapter";
+import { splitSituationEpisode } from "./situation-episode";
 import { deriveSituationHistoricalCalibration } from "./situations-calibration";
 import {
   buildConfidenceBaselines,
@@ -132,8 +133,20 @@ export interface CanonicalSituationApiResponse {
    * so the story page's count equals the trail lines it shows.
    */
   readonly distinctRealSources: number;
-  /** One line per real source, with its Posted and Spotted-by-ES times. */
+  /** One line per real source, with its Posted and Spotted-by-ES times. Current episode only. */
   readonly sourceTrail: readonly SourceTrailEntry[];
+  /**
+   * Start of the current episode (situation-episode.ts): the first evidence of
+   * the latest run with no gap over 72h. Every count above reads only from it.
+   * Null when the situation has no timed evidence.
+   */
+  readonly episodeStartedAt: string | null;
+  /**
+   * Sources from earlier episodes of this situation id (one may also be in the
+   * current trail), for the story page's "Earlier reports". Never counted
+   * toward the headline.
+   */
+  readonly earlierSourceTrail: readonly SourceTrailEntry[];
   readonly latestEvidence: readonly CanonicalSituationEvidencePreview[];
   readonly stateHistoryPreview: readonly CanonicalSituationStateHistoryPreview[];
   readonly confidenceHistoryPreview: readonly CanonicalSituationConfidenceHistoryPreview[];
@@ -396,26 +409,39 @@ export function mapCanonicalSituationToApiResponse(
     hasContradiction,
   });
   const escalationScore = snapshot?.escalation_score ?? 0;
-  const latestEvidence = mapLatestEvidence(events, confidenceHistory);
-  const sourceCount = new Set(events.map((event) => event.source_id).filter(Boolean)).size;
+  // Every count, time and check below reads the CURRENT EPISODE only: the
+  // latest run of evidence with no gap over 72h (situation-episode.ts). The id
+  // hash has no time in it, so one situation can hold reports from different
+  // weeks; counted together they would read as corroboration. Earlier evidence
+  // is returned as earlierSourceTrail and is not counted. Nothing is rewritten.
+  const episode = splitSituationEpisode(events);
+  const currentEvents = episode.current;
+  const latestEvidence = mapLatestEvidence(currentEvents, confidenceHistory);
+  const sourceCount = new Set(currentEvents.map((event) => event.source_id).filter(Boolean)).size;
   const rawTimingRows = prefetched
     ? prefetched.rawTimingRows
     : getRawEventTimingRows(events.map((event) => event.raw_event_id), getPipelineDb());
-  const sourceTrail = deriveSourceTrail(events, rawTimingRows);
+  const sourceTrail = deriveSourceTrail(currentEvents, rawTimingRows);
+  const earlierSourceTrail = deriveSourceTrail(episode.earlier, rawTimingRows);
   const distinctRealSources = sourceTrail.length;
-  const calibrationSourceCount = new Set(events
+  const calibrationSourceCount = new Set(currentEvents
     .filter((event) => event.payload.normalized_event)
     .map((event) => event.source_id)
     .filter(Boolean)).size;
   const lastUpdatedAt = snapshot?.created_at ?? record.created_at;
-  const publicConfirmation = prefetched
+  const storedPublicConfirmation = prefetched
     ? prefetched.publicConfirmation.get(record.situation_id) ?? null
     : getSituationPublicConfirmation(record.situation_id);
-  const sourceTiming = deriveSourceTiming(events, rawTimingRows);
+  // A confirmation recorded in an earlier episode confirmed an earlier story.
+  const publicConfirmation = storedPublicConfirmation && episode.startedAt
+    && storedPublicConfirmation.confirmed_at < episode.startedAt
+    ? null
+    : storedPublicConfirmation;
+  const sourceTiming = deriveSourceTiming(currentEvents, rawTimingRows);
   const historicalCalibration = deriveSituationHistoricalCalibration({
     record,
     snapshot,
-    events,
+    events: currentEvents,
     confidenceHistory,
     sourceCount: calibrationSourceCount,
     comparableSummary: comparableSummaryFor(
@@ -425,14 +451,14 @@ export function mapCanonicalSituationToApiResponse(
     confidence,
     escalationScore,
     lifecycleState,
-    evidenceCount: events.length,
+    evidenceCount: currentEvents.length,
     sourceCount,
     timingPressure: snapshot?.timing_pressure ?? "inactive",
   });
 
   return {
     id: record.situation_id,
-    title: buildSituationTitle(record, events),
+    title: buildSituationTitle(record, currentEvents),
     summary: snapshot?.summary ?? record.semantic_fingerprint,
     sport: record.sport,
     league: record.league,
@@ -457,10 +483,12 @@ export function mapCanonicalSituationToApiResponse(
     publicConfirmation: publicConfirmation?.confirmed_at,
     publicConfirmationSource: publicConfirmation?.source_name,
     ...sourceTiming,
-    evidenceCount: events.length,
+    evidenceCount: currentEvents.length,
     sourceCount,
     distinctRealSources,
     sourceTrail,
+    episodeStartedAt: episode.startedAt,
+    earlierSourceTrail,
     latestEvidence,
     stateHistoryPreview: [...stateHistory]
       .sort((left, right) => compareDesc(left.created_at, right.created_at, left.history_id, right.history_id))

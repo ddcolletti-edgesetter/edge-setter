@@ -21,7 +21,8 @@
 
 import type Database from "better-sqlite3";
 import { getPipelineDb } from "./store";
-import type { Situation, SituationPublicConfirmation } from "./situations-contract";
+import type { Situation, SituationEvent, SituationPublicConfirmation } from "./situations-contract";
+import { splitSituationEpisode } from "./situation-episode";
 import {
   getSituationPublicConfirmation,
   insertSituationPublicConfirmation,
@@ -169,7 +170,11 @@ export function maybeRecordPublicConfirmation(
   const situation = evolution.situation;
   if (getSituationPublicConfirmation(situation.situation_id, db)) return null;
 
-  const firstSeenMs = Date.parse(situation.created_at);
+  // The story this confirms is the situation's current episode (situation-episode.ts):
+  // the id hash has no time in it, so an old situation can hold an unrelated
+  // earlier story. Its first event is the detection; its time is "first seen".
+  const founding = splitSituationEpisode(listSituationEvents(situation.situation_id, db)).founding;
+  const firstSeenMs = Date.parse(founding ? foundingSeenAt(founding) : situation.created_at);
   if (!Number.isFinite(firstSeenMs)) return null;
 
   const confirmedAt = confirmationTimestamp(raw);
@@ -177,7 +182,7 @@ export function maybeRecordPublicConfirmation(
   if (!Number.isFinite(confirmedMs) || confirmedMs <= firstSeenMs) return null;
 
   // If a wire/official source broke the story, there is no timing advantage.
-  if (situationOriginatedFromConfirmationSource(situation.situation_id, db)) return null;
+  if (situationOriginatedFromConfirmationSource(situation.situation_id, db, founding)) return null;
 
   const confirmation: SituationPublicConfirmation = {
     situation_id: situation.situation_id,
@@ -197,9 +202,27 @@ export function maybeRecordPublicConfirmation(
   return confirmation;
 }
 
-function situationOriginatedFromConfirmationSource(situationId: string, db: Database.Database): boolean {
-  const events = listSituationEvents(situationId, db);
-  const created = events.find((event) => event.kind === "situation_created") ?? events[0];
+/** When we first saw the founding event: its normalized received_at, as situations.created_at is. */
+function foundingSeenAt(event: SituationEvent): string {
+  const normalized = event.payload?.normalized_event as Record<string, unknown> | undefined;
+  return typeof normalized?.received_at === "string" ? normalized.received_at : event.recorded_at;
+}
+
+/**
+ * Whether the story was broken by a confirmation source: the first event of
+ * the current episode, not the situation's first event ever, which can belong
+ * to an earlier, unrelated story folded into the same id.
+ */
+function situationOriginatedFromConfirmationSource(
+  situationId: string,
+  db: Database.Database,
+  founding?: SituationEvent | null,
+): boolean {
+  const events = founding ? [] : listSituationEvents(situationId, db);
+  const created = founding
+    ?? splitSituationEpisode(events).founding
+    ?? events.find((event) => event.kind === "situation_created")
+    ?? events[0];
   if (!created) return false;
   const normalized = created.payload?.normalized_event as Record<string, any> | undefined;
   const rawPayload = normalized?.payload?.raw_payload as Record<string, unknown> | undefined;
