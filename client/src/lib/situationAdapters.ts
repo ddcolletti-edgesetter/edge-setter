@@ -15,6 +15,7 @@ import {
 import { parsePipelineMoveSummary, resolveMarketMove, type MarketMove } from "./marketMove";
 import { publicConfidenceLabel } from "./storyLanguage";
 import { printedReportCount, reportCountText } from "./reportCount";
+import type { SourceTimingFields } from "./sourceTiming";
 import { withoutOddsOnlyLeadStories } from "./leadEligibility";
 
 export function canonicalSituationsToBoardSituations(
@@ -63,8 +64,7 @@ export function canonicalSituationToBoardSituation(situation: CanonicalSituation
     confidenceJourney: computeConfidenceJourney(situation),
     sourceSummary: convergence,
     timingAdvantage: cooling ? quietTimingCopy(situation.lifecycleState) : timingPressureCopy(situation.timingPressure),
-    detectionLeadTime: computeDetectionLeadDisplay(situation)?.lead,
-    detectionLeadKind: computeDetectionLeadDisplay(situation)?.kind,
+    sourceTiming: pickSourceTiming(situation),
     // The resolved move when we have one: it names the market AND both numbers,
     // where `marketImpact` alone reads "total moved 3 up" — true, but it leaves
     // the reader to find the numbers in copy that calls them a team's spread.
@@ -76,7 +76,7 @@ export function canonicalSituationToBoardSituation(situation: CanonicalSituation
       ?? undefined,
     marketMove,
     replayChain: [
-      "First seen",
+      "Spotted",
       canonicalLifecycleLabel(situation.lifecycleState),
       situation.replayHash ? "Replay-safe" : null,
     ].filter(Boolean) as string[],
@@ -240,7 +240,7 @@ function boardLaneForCanonicalSituation(situation: CanonicalSituation, escalatio
 }
 
 function signalLifecycleForCanonicalSituation(situation: CanonicalSituation): SignalLifecycle {
-  if (situation.lifecycleState === "watching" || situation.lifecycleState === "emerging") return "Early";
+  if (situation.lifecycleState === "watching" || situation.lifecycleState === "emerging") return "New";
   if (situation.lifecycleState === "developing" || situation.lifecycleState === "escalating") return "Developing";
   if (situation.lifecycleState === "confirmed" || situation.lifecycleState === "official") return "Confirmed";
   if (situation.lifecycleState === "cooling") return "Expiring";
@@ -256,7 +256,7 @@ function operationalLifecycleForCanonicalSituation(situation: CanonicalSituation
 }
 
 function timingPressureCopy(pressure: CanonicalSituation["timingPressure"]) {
-  if (pressure === "critical") return "early signal; verify latest evidence before treating it as durable";
+  if (pressure === "critical") return "new signal; verify latest evidence before treating it as durable";
   if (pressure === "high") return "developing edge with active evidence";
   if (pressure === "medium") return "partially priced; confirmation still forming";
   if (pressure === "low") return "books holding; monitoring only";
@@ -345,21 +345,17 @@ export function canonicalSituationToDrawerSignal(situation: CanonicalSituation) 
     weakeningSignals: situation.weakeningSignals,
     calibrationSummary: situation.calibrationSummary,
     calibrationLimitations: situation.calibrationLimitations,
-    detectionLeadTime: computeDetectionLeadDisplay(situation)?.lead,
-    detectionLeadKind: computeDetectionLeadDisplay(situation)?.kind,
+    sourceTiming: pickSourceTiming(situation),
   };
 }
 
 /**
- * Past these, a duration stops describing the story and starts describing how
- * long a situation has been open. "Strong support within 312h" and "Detected
- * 206h before national pickup" are both true of the timestamps and say nothing
- * a reader can use: the first is a week-old situation that drifted up, the
- * second is a note nobody else wrote about for nine days. Both are omitted
- * rather than rounded, on every situation type.
+ * Past this, a duration stops describing the story and starts describing how
+ * long a situation has been open. "Strong support within 312h" is true of the
+ * timestamps and says nothing a reader can use: it is a week-old situation that
+ * drifted up. It is omitted rather than rounded, on every situation type.
  */
 const CONFIDENCE_JOURNEY_MAX_HOURS = 72;
-const PICKUP_LEAD_MAX_HOURS = 48;
 
 function computeConfidenceJourney(situation: CanonicalSituation): string | undefined {
   const history = situation.confidenceHistoryPreview;
@@ -390,7 +386,7 @@ function computeConfidenceJourney(situation: CanonicalSituation): string | undef
   // story reached. It says it hadn't got anywhere, with a stopwatch on it.
   // The journey prints only when the peak is a level ("Strong ...").
   if (!/^strong/i.test(peakLabel)) return undefined;
-  if (gapMinutes < 3) return `${peakLabel} at first signal`;
+  if (gapMinutes < 3) return `${peakLabel} at the opening report`;
   return `${peakLabel} within ${journeyDuration(gapMinutes)}`;
 }
 
@@ -409,61 +405,18 @@ function journeyDuration(gapMinutes: number): string {
   return `${Math.ceil(gapMinutes / (24 * 60))}d`;
 }
 
-export function formatLeadGap(gapMinutes: number): string {
-  if (gapMinutes < 60) return `${gapMinutes}m`;
-  const h = Math.floor(gapMinutes / 60);
-  const m = gapMinutes % 60;
-  return m > 0 ? `${h}h ${m}m` : `${h}h`;
-}
-
-function computeDetectionLeadTime(situation: CanonicalSituation): string | undefined {
-  if (situation.lifecycleState !== "official" && situation.lifecycleState !== "confirmed" && situation.lifecycleState !== "cooling") return undefined;
-  const confirmEntry = situation.stateHistoryPreview.find(
-    (entry) => entry.newState === "official" || entry.newState === "confirmed",
-  );
-  const confirmTime = confirmEntry
-    ? new Date(confirmEntry.timestamp).getTime()
-    : new Date(situation.lastUpdatedAt).getTime();
-  if (!situation.firstSeenAt) return undefined;
-  const detectedMs = new Date(situation.firstSeenAt).getTime();
-  const gapMinutes = Math.round((confirmTime - detectedMs) / 60_000);
-  if (gapMinutes < 15) return undefined;
-  return formatLeadGap(gapMinutes);
-}
-
-export type DetectionLeadKind = "confirmation" | "pickup";
-
 /**
- * North Star timing advantage. Primary: the recorded publicConfirmation gap —
- * the pipeline stamps detectionLeadMinutes when a wire/official source picks up
- * a story EdgeSetter detected first, so this is the exact minute gap.
- * Secondary: detection → confirmed/official state transition.
- * Fallback: detection → first tier2/aggregator source that picked the story up.
+ * The API's timing fields, passed through untouched. The card formats them at
+ * render time (lib/sourceTiming) so times print in the viewer's own zone.
+ * There is no lead-time figure: the two times are shown, never subtracted.
  */
-export function computeDetectionLeadDisplay(
-  situation: CanonicalSituation,
-): { lead: string; kind: DetectionLeadKind } | undefined {
-  if (
-    situation.publicConfirmation &&
-    typeof situation.detectionLeadMinutes === "number" &&
-    situation.detectionLeadMinutes >= 1
-  ) {
-    return { lead: formatLeadGap(situation.detectionLeadMinutes), kind: "confirmation" };
-  }
-
-  const confirmed = computeDetectionLeadTime(situation);
-  if (confirmed) return { lead: confirmed, kind: "confirmation" };
-
-  if (!situation.firstSeenAt) return undefined;
-  const detectedMs = new Date(situation.firstSeenAt).getTime();
-  if (!Number.isFinite(detectedMs)) return undefined;
-  const pickupMs = situation.latestEvidence
-    .filter((event) => /espn|wire|aggregat|rss|national|broadcast|news|247|on3/i.test(event.sourceType ?? ""))
-    .map((event) => new Date(event.timestamp).getTime())
-    .filter((ms) => Number.isFinite(ms) && ms > detectedMs)
-    .sort((a, b) => a - b)[0];
-  if (!pickupMs) return undefined;
-  const gapMinutes = Math.round((pickupMs - detectedMs) / 60_000);
-  if (gapMinutes < 15 || gapMinutes > PICKUP_LEAD_MAX_HOURS * 60) return undefined;
-  return { lead: formatLeadGap(gapMinutes), kind: "pickup" };
+export function pickSourceTiming(situation: CanonicalSituation): SourceTimingFields | undefined {
+  if (!situation.spotted_at) return undefined;
+  return {
+    source_published_at: situation.source_published_at ?? null,
+    source_published_by: situation.source_published_by ?? null,
+    source_published_name: situation.source_published_name ?? null,
+    spotted_at: situation.spotted_at,
+    older_post: situation.older_post === true,
+  };
 }

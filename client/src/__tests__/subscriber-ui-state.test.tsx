@@ -140,7 +140,7 @@ describe("subscriber-aware UI state", () => {
     expect(document.body.textContent ?? "").not.toMatch(/(?:NBA|MLB)Watchlist slot/);
     expect(document.body.textContent ?? "").not.toMatch(/What changed[A-Z]/);
     expect(document.body.textContent ?? "").not.toMatch(/Why it matters[A-Z]/);
-    expect(document.body.textContent ?? "").toContain("Followed player availability will surface here first");
+    expect(document.body.textContent ?? "").toContain("Followed player availability will surface here");
     expect(document.body.textContent ?? "").toContain("Followed-team lineup changes will appear in your watchlist");
     expect(document.body.textContent ?? "").not.toContain("Followed-player availability would move fantasy");
     expect(document.body.textContent ?? "").not.toContain("Followed-team lineup change would trigger");

@@ -79,7 +79,7 @@ export const SOURCES: SourceDefinition[] = [
     sports: ["NBA"],
     reliabilityTier: "A",
     url: "https://theathletic.com/nba",
-    notes: "Full-time team beat reporters. First-access injury and rotation info.",
+    notes: "Full-time team beat reporters. Direct injury and rotation info.",
   },
   {
     id: "athletic-mlb",
@@ -124,7 +124,7 @@ export const SOURCES: SourceDefinition[] = [
     type: "beat_reporter",
     sports: ["NBA"],
     reliabilityTier: "A",
-    notes: "Primary NBA breaking news source. Confirmed trades/signings ahead of all others.",
+    notes: "Primary NBA breaking news source. Confirmed trades and signings.",
   },
   {
     id: "shams",

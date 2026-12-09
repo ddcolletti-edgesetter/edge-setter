@@ -607,7 +607,7 @@ function quietNetworkStory(activeLeague: "ALL" | typeof LEAGUES[number], loading
       : "Agents active across all leagues";
   const dek = loading
     ? "EdgeSetter agents are scanning team news, game state, and source agreement."
-    : `EdgeSetter agents are watching ${leagueLabel}. Nothing has crossed the verification threshold yet — when it does, you'll see it here first.`;
+    : `EdgeSetter agents are watching ${leagueLabel}. Nothing has crossed the verification threshold yet — when it does, it will appear here.`;
   const watched = count
     ? [...situations].sort((a, b) => b.confidence.current - a.confidence.current)[0]
     : null;
@@ -1297,7 +1297,7 @@ const homepageStoryScore = (situation: IntelligenceSituation, games: LiveGameSit
   if (situation.raw.betting_relevance) score += 14;
   if (situation.raw.fantasy_relevance) score += 10;
   if (situation.raw.signal_type === "lineup_change" || situation.raw.signal_type === "lineup_confirm") score += 12;
-  if (situation.timing.window === "Early") score += 18;
+  if (situation.timing.window === "New") score += 18;
   if (situation.timing.window === "Developing") score += 10;
   if (situation.escalationState === "Confirming" || situation.escalationState === "Significant") score += 16;
   if (situation.escalationState === "Official") score -= 8;
@@ -1354,7 +1354,7 @@ function buildLivePressureContext(games: LiveGameSituation[], situations: Intell
   const mlbCount = games.filter((game) => game.league === "MLB").length;
   const nbaCount = games.filter((game) => game.league === "NBA").length;
   const marketCount = situations.filter((situation) => situation.marketReaction).length;
-  const earlyCount = situations.filter((situation) => situation.timing.window === "Early").length;
+  const earlyCount = situations.filter((situation) => situation.timing.window === "New").length;
   // Distinct sources across the slate, never a sum: the same feed behind ten
   // stories is one source, not ten reports.
   const sourceCount = slateDistinctSources(situations);
@@ -1397,7 +1397,7 @@ function buildLivePressureContext(games: LiveGameSituation[], situations: Intell
     : live.length
       ? `${live.length} game${live.length === 1 ? "" : "s"} live`
       : earlyCount
-        ? `${earlyCount} early read${earlyCount === 1 ? "" : "s"}`
+        ? `${earlyCount} new read${earlyCount === 1 ? "" : "s"}`
         : "Quiet board";
 
   const buildingCount = situations.filter((situation) => situation.confidence.current >= 70 && situation.confidence.current < 90).length;
@@ -1428,7 +1428,7 @@ function buildLivePressureContext(games: LiveGameSituation[], situations: Intell
     sourceArcBody: sourceCount
       ? `${sourceCount} report${sourceCount === 1 ? "" : "s"} attached across today's games, but none have reached homepage escalation weight.`
       : "No report chain has reached homepage weight yet. The page is holding for a meaningful break, not filler.",
-    escalationWatch: earlyCount ? `${earlyCount} early read${earlyCount === 1 ? "" : "s"}` : "No verified escalation",
+    escalationWatch: earlyCount ? `${earlyCount} new read${earlyCount === 1 ? "" : "s"}` : "No verified escalation",
     escalationStage: marketCount ? "Escalating" : sourceCount ? "Emerging" : "Monitoring",
     pressureWindows: buildFallbackPressureWindows({ upcoming: upcoming.length, live: live.length, marketCount, earlyCount, weatherCount, mlbCount, nbaCount }),
     convergenceSteps: [
@@ -1560,7 +1560,7 @@ function buildFallbackPressureWindows(counts: { upcoming: number; live: number; 
     counts.weatherCount ? "Weather pressure in the game model" : null,
     counts.mlbCount ? "MLB lineup and pitcher checks active" : null,
     counts.nbaCount ? "NBA availability window staged" : null,
-    counts.earlyCount ? `${counts.earlyCount} early team-news read${counts.earlyCount === 1 ? "" : "s"}` : null,
+    counts.earlyCount ? `${counts.earlyCount} new team-news read${counts.earlyCount === 1 ? "" : "s"}` : null,
   ].filter(Boolean) as string[];
   return windows.slice(0, 3);
 }
@@ -1589,13 +1589,13 @@ function marketReactionLabel(situation: IntelligenceSituation | null) {
 
 function confidenceMovementLabel(situation: IntelligenceSituation | null) {
   if (!situation) return "Awaiting confirmation";
-  if (situation.confidence.delta === null) return `${situation.confidence.current}% early read`;
+  if (situation.confidence.delta === null) return `${situation.confidence.current}% new read`;
   return `${situation.confidence.current}% ${situation.confidence.delta > 0 ? "+" : ""}${situation.confidence.delta}`;
 }
 
 function publicConfidenceMovementLabel(situation: IntelligenceSituation | null) {
   if (!situation) return "Awaiting confirmation";
-  if (situation.confidence.delta === null) return `${situation.confidence.current}% early read`;
+  if (situation.confidence.delta === null) return `${situation.confidence.current}% new read`;
   if (situation.confidence.delta > 0) return `${situation.confidence.current}% rising support`;
   if (situation.confidence.delta < 0) return `${situation.confidence.current}% support cooling`;
   return `${situation.confidence.current}% holding steady`;
@@ -2217,7 +2217,7 @@ function teamPossessive(team: string) {
 }
 
 function storyTimingLabel(situation: IntelligenceSituation) {
-  if (situation.timing.window === "Early") return "early signal";
+  if (situation.timing.window === "New") return "new signal";
   if (situation.timing.window === "Developing") return "developing window";
   if (situation.timing.window === "Widely Known") return "public context";
   if (situation.timing.window === "Closing") return "fully priced";
@@ -2304,7 +2304,7 @@ function PressureSection({ situation, pressure }: { situation: IntelligenceSitua
 
 function pressureWindowsForSituation(situation: IntelligenceSituation) {
   const windows = [
-    situation.timing.window === "Early" ? "early signal" : null,
+    situation.timing.window === "New" ? "new signal" : null,
     situation.raw.lineup_status ? "Lineup window active" : null,
     shownDesignation(situation) ? "Availability impact watch" : null,
     situation.marketReaction ? `Market reacting ${situation.marketReaction.delta ?? ""}`.trim() : "Impact still developing",

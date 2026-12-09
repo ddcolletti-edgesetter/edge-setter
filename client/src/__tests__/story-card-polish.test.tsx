@@ -167,9 +167,9 @@ describe("item 4 — a read is omitted rather than filled with boilerplate", () 
   });
 
   it("does not fill Watch next with a timing stage word", () => {
-    // timingStageLabel is a fixed vocabulary ("Early market reaction",
+    // timingStageLabel is a fixed vocabulary ("Market moving",
     // "Reported out", "ES Agents verified" ...) the TIMING pill already prints.
-    for (const stage of ["Early market reaction", "Reported out", "ES Agents verified", "developing window"]) {
+    for (const stage of ["Market moving", "Reported out", "ES Agents verified", "developing window"]) {
       const built = story({ timingStageLabel: stage });
       expect(built.watchNext).toBeUndefined();
     }

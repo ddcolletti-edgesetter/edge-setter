@@ -283,7 +283,7 @@ describe("1. one distinct source never reads 'Strong'", () => {
     expect(text(card.container)).toContain("Single source");
     cleanup();
     const two = toSituationStoryCardData(toSituationRowData(canonicalSituationToBoardSituation(canonical({ distinctRealSources: 2 }))));
-    expect(text(render(<SituationStoryCard story={two} />).container)).toMatch(/Strong support (at first signal|within)/);
+    expect(text(render(<SituationStoryCard story={two} />).container)).toMatch(/Strong support (at the opening report|within)/);
   });
 
   it("homepage confidence display and overlay cap one source", () => {

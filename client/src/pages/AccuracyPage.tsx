@@ -213,7 +213,7 @@ function AccuracyTrustLayer({
         />
         <LedgerTrustCard
           title="Timing advantage"
-          text="Early signals are weighed against the developing window, public confirmation, and whether the story is already priced in."
+          text="New signals are weighed against the developing window, public confirmation, and whether the story is already priced in."
           icon={<Clock size={14} />}
         />
         <LedgerTrustCard

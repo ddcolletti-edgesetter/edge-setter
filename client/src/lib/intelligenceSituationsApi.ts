@@ -17,7 +17,7 @@ export type EscalationState =
   | "Confirming"
   | "Official";
 
-export type TimingWindow = "Early" | "Developing" | "Widely Known" | "Closing" | "Stale";
+export type TimingWindow = "New" | "Developing" | "Widely Known" | "Closing" | "Stale";
 
 export type IntelligenceSituation = {
   id: string;
@@ -372,7 +372,7 @@ function deriveEscalationState(signal: LiveSignal, verification: VerificationSta
 
 function deriveTimingWindow(ageMinutes: number | null, _verdict: string): TimingWindow {
   if (ageMinutes === null) return "Developing";
-  if (ageMinutes <= 45) return "Early";
+  if (ageMinutes <= 45) return "New";
   if (ageMinutes <= 180) return "Developing";
   if (ageMinutes <= 720) return "Widely Known";
   if (ageMinutes <= 1440) return "Closing";
@@ -487,7 +487,7 @@ function buildImplications(signal: LiveSignal) {
 
 function situationPriority(signal: LiveSignal, state: EscalationState, timing: TimingWindow) {
   const timingBoost: Record<TimingWindow, number> = {
-    Early: 22,
+    New: 22,
     Developing: 16,
     "Widely Known": 5,
     Closing: -4,
@@ -498,7 +498,7 @@ function situationPriority(signal: LiveSignal, state: EscalationState, timing: T
 }
 
 function timingActionWindow(window: TimingWindow) {
-  if (window === "Early") return "Early signal; confirmation is still spreading.";
+  if (window === "New") return "New signal; confirmation is still spreading.";
   if (window === "Developing") return "Developing edge; watch for source confirmation or context movement.";
   if (window === "Widely Known") return "Widely known; use as context unless a new update changes the read.";
   if (window === "Closing") return "Fully priced or fading; wait for a fresh update.";

@@ -194,7 +194,7 @@ function CFBBoardInner() {
     const types = FILTER_TYPES[sidebarFilter];
     return rankedCFB
       .filter((signal) => types.length === 0 || types.includes(signal.type as CFBSignalType))
-      .filter((signal) => !liveOnly || signalLifecycle(signal) === "Early" || signalLifecycle(signal) === "Developing")
+      .filter((signal) => !liveOnly || signalLifecycle(signal) === "New" || signalLifecycle(signal) === "Developing")
       .filter((signal) => !actionableOnly || signalIsActionable(signal))
       .sort((a, b) => compareSignals(a, b, sortMode));
   }, [actionableOnly, liveOnly, rankedCFB, sidebarFilter, sortMode]);

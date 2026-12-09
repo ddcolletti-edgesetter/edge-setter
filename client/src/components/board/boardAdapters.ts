@@ -374,8 +374,7 @@ export function toSituationRowData(situation: BoardSituation): SituationRowData 
     confidenceJourney: situation.confidenceJourney,
     sourceSummary: situation.sourceSummary,
     timingAdvantage: situation.timingAdvantage,
-    detectionLeadTime: situation.detectionLeadTime,
-    detectionLeadKind: situation.detectionLeadKind,
+    sourceTiming: situation.sourceTiming,
     marketReaction: situation.marketReaction,
     marketMove: situation.marketMove,
     officialSource: hasOfficialSource(signal),
@@ -1033,7 +1032,7 @@ function evidenceChain(canonical: CanonicalSituation, reports: number | undefine
     { label: "Timing", value: timingStageLabel(canonical), state: timingState },
     {
       label: hasOfficial ? "Official" : hasMarket ? "Market reaction" : "Watch next",
-      value: hasOfficial ? "Confirmed update" : hasMarket ? "Early market reaction" : uncertain ? "Still open" : "Quiet",
+      value: hasOfficial ? "Confirmed update" : hasMarket ? "Market moving" : uncertain ? "Still open" : "Quiet",
       state: hasOfficial ? "complete" : hasMarket ? "active" : uncertain ? "caution" : "quiet",
     },
   ];
@@ -1047,7 +1046,7 @@ function fallbackEvidenceChain(situation: BoardSituation): SituationEvidenceStep
     { label: "Evidence", value: reportCountText(sourceCount), state: sourceCount > 1 ? "active" : "caution" },
     { label: "Confidence", value: fallbackConfidenceStage(situation), state: situation.confidence >= 75 ? "complete" : situation.confidence >= 55 ? "active" : "caution" },
     ((timing) => timing ? { label: "Timing", value: timing, state: situation.isActionable ? "active" : "quiet" } as SituationEvidenceStep : null)(realTimingStage(fallbackTimingStage(situation), situation)),
-    { label: hasMarket ? "Market reaction" : "Watch next", value: hasMarket ? "Early market reaction" : "Quiet", state: hasMarket ? "active" : "quiet" },
+    { label: hasMarket ? "Market reaction" : "Watch next", value: hasMarket ? "Market moving" : "Quiet", state: hasMarket ? "active" : "quiet" },
   ].filter(Boolean) as SituationEvidenceStep[];
 }
 
@@ -1187,8 +1186,8 @@ function timingStageLabel(canonical: CanonicalSituation) {
   if (canonical.lifecycleState === "confirmed") return "public confirmation";
   if (canonical.lifecycleState === "cooling") return "fully priced";
   if (canonical.lifecycleState === "resolved" || canonical.lifecycleState === "archived" || canonical.lifecycleState === "invalidated") return "cooling story";
-  if (canonical.latestEvidence.some((event) => event.marketImpact)) return "Early market reaction";
-  if (canonical.timingPressure === "critical" || canonical.timingPressure === "high") return "early signal";
+  if (canonical.latestEvidence.some((event) => event.marketImpact)) return "Market moving";
+  if (canonical.timingPressure === "critical" || canonical.timingPressure === "high") return "new signal";
   if (canonical.timingPressure === "medium") return "developing window";
   if (canonical.timingPressure === "low") return "quiet board";
   return "cooling story";
@@ -1221,7 +1220,7 @@ function fallbackConfidenceStage(situation: BoardSituation) {
 }
 
 function fallbackTimingStage(situation: BoardSituation) {
-  if (situation.lifecycleStage === "Context Moving" || situation.movementLabel) return "Early market reaction";
+  if (situation.lifecycleStage === "Context Moving" || situation.movementLabel) return "Market moving";
   if (situation.lifecycleStage === "Consensus Forming") return "consensus forming";
   // This one line was the origin of all five surfaces that printed
   // "ES Agents verified": the watch-next tile, the Edge-Setter-knows line, the
@@ -1235,7 +1234,7 @@ function fallbackTimingStage(situation: BoardSituation) {
   if (situation.lifecycleStage === "Verified") return verifiedTimingStage(situation);
   if (situation.lifecycleStage === "Resolved / Stale") return "cooling story";
   if (situation.isActionable && situation.escalation === "Watch") return "developing window";
-  if (situation.isActionable) return "early development";
+  if (situation.isActionable) return "new development";
   return "quiet board";
 }
 
@@ -1683,7 +1682,7 @@ function storyWatchNext(row: SituationRowData): string | undefined {
   const uncertainty = isGenericUncertaintyLine(row.uncertaintyLabel) ? undefined : row.uncertaintyLabel;
   const watch = uncertainty ? cleanStoryLine(uncertainty) : undefined;
   // No timing-stage fallback. timingStageLabel is always one of a fixed set of
-  // stage words ("Early market reaction", "Reported out", "ES Agents verified",
+  // stage words ("Market moving", "Reported out", "ES Agents verified",
   // "developing window" ...), and the TIMING pill already prints it. Under a
   // "Watch next" label it named nothing to watch: on prod (2026-12-01) 19 of
   // the 25 NFL cards carried one, 17 of them "Early market reaction". Nor the

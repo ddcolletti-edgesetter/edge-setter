@@ -70,7 +70,7 @@ describe("the board lead is never a cooling story", () => {
 
   it("passes over a Stale row too", () => {
     const stale = situation({ id: "stale", lifecycle: "Stale", confidence: 99 });
-    const live = situation({ id: "live", lifecycle: "Early", confidence: 60 });
+    const live = situation({ id: "live", lifecycle: "New", confidence: 60 });
     expect(selectFeaturedSituation([stale, live], NOW)?.id).toBe("live");
   });
 
@@ -95,7 +95,7 @@ describe("the board lead is never a cooling story", () => {
 
   it("does not demote a row whose lifecycle is simply unremarkable", () => {
     const widely = situation({ id: "widely", lifecycle: "Widely Known", confidence: 90 });
-    const early = situation({ id: "early", lifecycle: "Early", confidence: 60 });
+    const early = situation({ id: "early", lifecycle: "New", confidence: 60 });
     expect(selectFeaturedSituation([widely, early], NOW)?.id).toBe("widely");
   });
 });

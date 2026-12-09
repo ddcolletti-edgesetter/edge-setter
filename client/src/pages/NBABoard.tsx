@@ -174,7 +174,7 @@ export default function NBABoard() {
     const typeFilter = TAB_SIGNAL_TYPE[activeTab];
     return allSignals
       .filter((signal) => !typeFilter || signal.type === typeFilter)
-      .filter((signal) => !liveOnly || signalLifecycle(signal) === "Early" || signalLifecycle(signal) === "Developing")
+      .filter((signal) => !liveOnly || signalLifecycle(signal) === "New" || signalLifecycle(signal) === "Developing")
       .filter((signal) => !actionableOnly || signalIsActionable(signal))
       .sort((a, b) => compareSignals(a, b, sortMode));
   }, [activeTab, actionableOnly, allSignals, liveOnly, sortMode]);

@@ -207,8 +207,8 @@ export function publicTimingLabel(value?: string | null, league?: string) {
   if (!text) return "Timing check pending";
   // Market signals — "market is reacting", "market reaction", any market reference
   if (text.includes("market is reacting") || text.includes("market reaction") || text.includes("market"))
-    return league?.toUpperCase() === "NBA" ? "Pre-tip market reaction" : "Early market reaction";
-  if (text.includes("early")) return "Early watch";
+    return league?.toUpperCase() === "NBA" ? "Pre-tip market reaction" : "Market moving";
+  if (text.includes("early") || text.includes("new signal") || text.includes("new development")) return "New watch";
   if (text.includes("developing")) return "Developing window";
   // Confirmed / officially settled
   if (text.includes("confirmed") || text.includes("official") || text.includes("consensus forming") || text.includes("widely known"))

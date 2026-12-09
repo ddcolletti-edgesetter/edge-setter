@@ -35,6 +35,7 @@ import {
 } from "./signalBoardUx";
 import { attachSignalsToGames, boardGameView, boardSignalView, normalizeTeamToken } from "./signalGameAttachment";
 import { signalSourceKeys } from "./sourceIdentity";
+import type { SourceTimingFields } from "./sourceTiming";
 
 /**
  * How stale a row may be and still appear on a board, and how many cards a
@@ -126,8 +127,8 @@ export type BoardSituation = {
   confidenceJourney?: string;
   sourceSummary?: string;
   timingAdvantage?: string;
-  detectionLeadTime?: string;
-  detectionLeadKind?: "confirmation" | "pickup";
+  /** Posted / Spotted-by-ES times, rendered by lib/sourceTiming. */
+  sourceTiming?: SourceTimingFields;
   marketReaction?: string;
   /**
    * Which market a line move happened in, and the sentence to print for it.

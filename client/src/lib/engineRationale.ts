@@ -36,7 +36,8 @@ const ENGINE_RATIONALE: readonly RegExp[] = [
   /remaining uncertainty is low relative to the current evidence/i,
   // explainLifecycleState
   /monitor only; evidence is not strong enough/i,
-  /early evidence is forming and should be tracked/i,
+  // Matches both the current wording and the older server's "Early ...".
+  /evidence is forming and should be tracked/i,
   /multiple inputs are active, but the situation is still changing/i,
   /operational attention is warranted/i,
   /supported strongly enough to treat as confirmed/i,

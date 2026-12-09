@@ -27,7 +27,7 @@ describe("Timing tile", () => {
     for (const v of ["single report", "Single Report", "2 reports", "3 reports; context shifted", "single report; context shifted"]) {
       expect(isEvidenceStageTiming(v)).toBe(true);
     }
-    for (const v of ["Early market reaction", "developing window", "Updated 4h ago", "quiet board"]) {
+    for (const v of ["Market moving", "developing window", "Updated 4h ago", "quiet board"]) {
       expect(isEvidenceStageTiming(v)).toBe(false);
     }
   });
