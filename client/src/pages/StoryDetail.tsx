@@ -3,6 +3,7 @@ import { useCanonicalSituation, type CanonicalSituationLifecycleState } from "..
 import { pickSourceTiming } from "../lib/situationAdapters";
 import { sourceTimingLines } from "../lib/sourceTiming";
 import { plainStoryTitle } from "../lib/plainTitle";
+import { plainAgainstSignals, plainConfidenceFactors, plainLifecycleLine, plainSupportSignals } from "../lib/storyPageText";
 import { publicConfidenceLabel } from "../lib/storyLanguage";
 import { canonicalVerifiedIsBacked, printedReportCount, reportCountText, UNBACKED_VERIFIED_LABEL } from "../lib/reportCount";
 
@@ -105,6 +106,16 @@ function StoryDetailInner({ id }: { id: string }) {
   // One line per real source, engine rows already left out by the server.
   // The trail's count is its line count, so the two can never disagree.
   const trail = situation.sourceTrail ?? [];
+  // Plain wording only (lib/storyPageText): the headline and summary through
+  // plainStoryTitle, the engine's sentences through an allowlist.
+  const title = plainStoryTitle(situation.title, situation.summary);
+  const summary = situation.summary ? plainStoryTitle(situation.summary) : "";
+  const showSummary = Boolean(summary) && summary.toLowerCase() !== title.toLowerCase();
+  const lifecycleLine = plainLifecycleLine(situation.lifecycleState, backed);
+  const drivers = plainConfidenceFactors(situation.confidenceFactors.evidenceThatMattersMost);
+  const uncertain = plainConfidenceFactors(situation.confidenceFactors.whatRemainsUncertain);
+  const support = plainSupportSignals(situation.confirmationSignals);
+  const against = plainAgainstSignals(situation.weakeningSignals);
 
   return (
     <main className="mx-auto max-w-3xl px-4 py-6 sm:py-8">
@@ -120,10 +131,10 @@ function StoryDetailInner({ id }: { id: string }) {
             {situation.league} · {plainSituationType(situation.situationType)}
           </span>
         </div>
-        <h1 className="text-2xl font-bold leading-snug text-foreground sm:text-3xl">{plainStoryTitle(situation.title, situation.summary)}</h1>
-        <p className="mt-3 text-base leading-relaxed text-muted-foreground">{situation.summary}</p>
-        {situation.lifecycleExplanation && situation.lifecycleExplanation !== situation.summary && (
-          <p className="mt-2 text-sm text-muted-foreground/80">{situation.lifecycleExplanation}</p>
+        <h1 className="text-2xl font-bold leading-snug text-foreground sm:text-3xl">{title}</h1>
+        {showSummary && <p className="mt-3 text-base leading-relaxed text-muted-foreground" data-testid="story-summary">{summary}</p>}
+        {lifecycleLine && (
+          <p className="mt-2 text-sm text-muted-foreground/80" data-testid="story-lifecycle">{lifecycleLine}</p>
         )}
       </div>
 
@@ -175,21 +186,21 @@ function StoryDetailInner({ id }: { id: string }) {
             {reportCountText(reports)}
           </div>
         </div>
-        {situation.confidenceFactors.evidenceThatMattersMost.length > 0 && (
+        {drivers.length > 0 && (
           <div className="mt-3">
             <p className="text-xs font-semibold text-muted-foreground">What drives confidence:</p>
             <ul className="mt-1 space-y-1">
-              {situation.confidenceFactors.evidenceThatMattersMost.map((factor, idx) => (
+              {drivers.map((factor, idx) => (
                 <li key={idx} className="text-xs text-muted-foreground">· {factor}</li>
               ))}
             </ul>
           </div>
         )}
-        {situation.confidenceFactors.whatRemainsUncertain.length > 0 && (
+        {uncertain.length > 0 && (
           <div className="mt-2">
             <p className="text-xs font-semibold text-muted-foreground">What remains uncertain:</p>
             <ul className="mt-1 space-y-1">
-              {situation.confidenceFactors.whatRemainsUncertain.map((item, idx) => (
+              {uncertain.map((item, idx) => (
                 <li key={idx} className="text-xs text-muted-foreground/70">· {item}</li>
               ))}
             </ul>
@@ -198,27 +209,25 @@ function StoryDetailInner({ id }: { id: string }) {
       </section>
 
       {/* 4. Fantasy / betting impact — always last */}
-      {(!!situation.calibrationSummary || !!situation.weakeningSignals?.length || !!situation.confirmationSignals?.length) && (
+      {/* calibrationSummary is not printed: see the end of lib/storyPageText. */}
+      {(support.length > 0 || against.length > 0) && (
         <section className="mb-6 rounded-md border border-border bg-card/60 p-4">
           <h2 className="mb-3 text-xs font-bold uppercase tracking-widest text-primary">Fantasy / Betting Impact</h2>
-          {situation.calibrationSummary && (
-            <p className="text-sm text-muted-foreground">{situation.calibrationSummary}</p>
-          )}
-          {situation.confirmationSignals && situation.confirmationSignals.length > 0 && (
-            <div className="mt-3">
-              <p className="text-xs font-semibold text-muted-foreground">Watch for:</p>
+          {support.length > 0 && (
+            <div>
+              <p className="text-xs font-semibold text-muted-foreground">Support so far:</p>
               <ul className="mt-1 space-y-1">
-                {situation.confirmationSignals.map((sig, idx) => (
+                {support.map((sig, idx) => (
                   <li key={idx} className="text-xs text-muted-foreground">· {sig}</li>
                 ))}
               </ul>
             </div>
           )}
-          {situation.weakeningSignals && situation.weakeningSignals.length > 0 && (
-            <div className="mt-2">
-              <p className="text-xs font-semibold text-muted-foreground">Weakening signals:</p>
+          {against.length > 0 && (
+            <div className={support.length > 0 ? "mt-2" : undefined}>
+              <p className="text-xs font-semibold text-muted-foreground">What weakens it:</p>
               <ul className="mt-1 space-y-1">
-                {situation.weakeningSignals.map((sig, idx) => (
+                {against.map((sig, idx) => (
                   <li key={idx} className="text-xs text-muted-foreground/70">· {sig}</li>
                 ))}
               </ul>

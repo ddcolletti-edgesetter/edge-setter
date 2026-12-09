@@ -6,10 +6,12 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { evidenceVerificationLabel, printedReportCount, reportCountText } from "@/lib/reportCount";
 import { cn } from "@/lib/utils";
+import { plainStoryTitle } from "@/lib/plainTitle";
 import { EvidenceChain, SportsIdentityLine, SportsIdentityMark, type SituationEvidenceStep, type SituationMetric, type SituationRowData, type SituationSportsIdentity } from "./SituationRow";
 import { SportsStoryVisual } from "@/components/SportsMedia";
 import { resolveSportsImageAsset } from "@/lib/sportsImageAssets";
 import { toSituationStoryCardData, type SituationStoryCardData } from "./boardAdapters";
+import { SourceTimingLine } from "./SourceTimingLine";
 import { SLOW_LOADING_COPY, useSlowLoading } from "@/hooks/useSlowLoading";
 
 interface FeaturedSituationAction {
@@ -82,7 +84,11 @@ export function FeaturedSituation({
   // titleLabel is the names version of a game row's title; `title` stays in
   // tokens for the copy that parses it. See SituationRowData.titleLabel.
   const displayTitle = title ?? situation?.titleLabel ?? situation?.title ?? "No developing story";
-  const displaySummary = summary ?? situation?.subtitle;
+  // Plain like the title ("PHI: placed on injured reserve", never
+  // "Player (PHI) — ..."), and left out when it only repeats the title.
+  const rawSummary = summary ?? situation?.subtitle;
+  const plainSummary = rawSummary ? plainStoryTitle(rawSummary) : undefined;
+  const displaySummary = plainSummary && plainSummary.toLowerCase() !== displayTitle.toLowerCase() ? plainSummary : undefined;
   const displayMetrics = metrics ?? situation?.metrics ?? [];
   const escalation = situation?.escalationState ?? "monitoring";
   const visualState = situation?.lifecycleVisualState ?? "developing";
@@ -180,6 +186,8 @@ export function FeaturedSituation({
             )}
           </div>
           <h2 className={cn("max-w-full overflow-hidden whitespace-normal break-words font-sans font-bold leading-snug text-foreground [display:-webkit-box] [overflow-wrap:anywhere] [-webkit-box-orient:vertical] [-webkit-line-clamp:2]", isCompact ? "mt-1 text-base sm:mt-1.5 sm:text-lg" : isMobileCompact ? "mt-1 text-base sm:mt-2 sm:text-lg" : "mt-1.5 text-base sm:mt-2 sm:text-lg")}>{displayTitle}</h2>
+          {/* The same Posted / Spotted by ES line the board's story cards carry. */}
+          <SourceTimingLine timing={situation?.sourceTiming} />
           {displaySummary && (
             <p className={cn("max-w-3xl overflow-hidden break-words text-sm font-medium text-muted-foreground [display:-webkit-box] [overflow-wrap:anywhere] [-webkit-box-orient:vertical]", isCompact ? "mt-1 leading-snug [-webkit-line-clamp:2]" : isMobileCompact ? "mt-1 leading-snug [-webkit-line-clamp:2] sm:mt-1.5" : "mt-1.5 leading-snug [-webkit-line-clamp:2]")}>
               {displaySummary}
@@ -294,6 +302,7 @@ function EditorialLeadBlock({ story, onOpen }: { story: SituationStoryCardData; 
           <h2 className="mt-2 max-w-4xl break-words font-sans text-2xl font-black leading-none text-foreground sm:text-3xl">
             {story.headline}
           </h2>
+          <SourceTimingLine timing={story.row.sourceTiming} className="mt-2" />
           {story.dek && (
             <p className="mt-3 max-w-3xl break-words text-sm font-medium leading-relaxed text-muted-foreground sm:text-base">
               {story.dek}
