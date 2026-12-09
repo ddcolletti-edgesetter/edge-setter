@@ -2,8 +2,8 @@ import V2Shell from "../components/V2Shell";
 import { useCanonicalSituation, type CanonicalSituationLifecycleState } from "../lib/situationsApi";
 import { pickSourceTiming } from "../lib/situationAdapters";
 import { sourceTimingLines } from "../lib/sourceTiming";
-import { plainStoryTitle } from "../lib/plainTitle";
-import { plainAgainstSignals, plainConfidenceFactors, plainLifecycleLine, plainSupportSignals } from "../lib/storyPageText";
+import { lineRepeatsTitle, plainStoryTitle } from "../lib/plainTitle";
+import { plainAgainstSignals, plainConfidenceFactors, plainLifecycleLine, plainSupportSignals, trailHasOfficialSource } from "../lib/storyPageText";
 import { publicConfidenceLabel } from "../lib/storyLanguage";
 import { canonicalVerifiedIsBacked, printedReportCount, reportCountText, UNBACKED_VERIFIED_LABEL } from "../lib/reportCount";
 
@@ -110,11 +110,14 @@ function StoryDetailInner({ id }: { id: string }) {
   // plainStoryTitle, the engine's sentences through an allowlist.
   const title = plainStoryTitle(situation.title, situation.summary);
   const summary = situation.summary ? plainStoryTitle(situation.summary) : "";
-  const showSummary = Boolean(summary) && summary.toLowerCase() !== title.toLowerCase();
+  // One event wording: the title already takes the line's more specific word
+  // ("coaching firing" over "coaching change"), and a line that only restates
+  // the title's event is not printed.
+  const showSummary = Boolean(summary) && !lineRepeatsTitle(title, summary);
   const lifecycleLine = plainLifecycleLine(situation.lifecycleState, backed);
   const drivers = plainConfidenceFactors(situation.confidenceFactors.evidenceThatMattersMost);
   const uncertain = plainConfidenceFactors(situation.confidenceFactors.whatRemainsUncertain);
-  const support = plainSupportSignals(situation.confirmationSignals);
+  const support = plainSupportSignals(situation.confirmationSignals, { officialSourceInTrail: trailHasOfficialSource(trail) });
   const against = plainAgainstSignals(situation.weakeningSignals);
 
   return (

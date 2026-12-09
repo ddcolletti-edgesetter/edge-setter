@@ -6,7 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { evidenceVerificationLabel, printedReportCount, reportCountText } from "@/lib/reportCount";
 import { cn } from "@/lib/utils";
-import { plainStoryTitle } from "@/lib/plainTitle";
+import { lineRepeatsTitle, plainStoryTitle } from "@/lib/plainTitle";
 import { EvidenceChain, SportsIdentityLine, SportsIdentityMark, type SituationEvidenceStep, type SituationMetric, type SituationRowData, type SituationSportsIdentity } from "./SituationRow";
 import { SportsStoryVisual } from "@/components/SportsMedia";
 import { resolveSportsImageAsset } from "@/lib/sportsImageAssets";
@@ -88,7 +88,7 @@ export function FeaturedSituation({
   // "Player (PHI) — ..."), and left out when it only repeats the title.
   const rawSummary = summary ?? situation?.subtitle;
   const plainSummary = rawSummary ? plainStoryTitle(rawSummary) : undefined;
-  const displaySummary = plainSummary && plainSummary.toLowerCase() !== displayTitle.toLowerCase() ? plainSummary : undefined;
+  const displaySummary = plainSummary && !lineRepeatsTitle(displayTitle, plainSummary) ? plainSummary : undefined;
   const displayMetrics = metrics ?? situation?.metrics ?? [];
   const escalation = situation?.escalationState ?? "monitoring";
   const visualState = situation?.lifecycleVisualState ?? "developing";
