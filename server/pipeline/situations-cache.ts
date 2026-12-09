@@ -195,11 +195,15 @@ let buildChain: Promise<unknown> = Promise.resolve();
  * object's insertion order, so two equivalent queries cannot land on two entries.
  */
 export function situationsCacheKey(query: CanonicalSituationApiQuery): string {
-  return JSON.stringify([
+  const fields: unknown[] = [
     query.league ?? "", query.sport ?? "", query.situationType ?? "",
     query.lifecycleState ?? "", query.activeOnly ? 1 : 0,
     query.orderBy ?? "", query.limit ?? "",
-  ]);
+  ];
+  // Appended only when set, so every list key (and the snapshot file named
+  // after it) is unchanged.
+  if (query.situationId !== undefined) fields.push(query.situationId);
+  return JSON.stringify(fields);
 }
 
 function readCache(key: string): CacheEntry | undefined {
@@ -682,7 +686,12 @@ async function startBuild(
   key: string,
   query: CanonicalSituationApiQuery,
   blocking: boolean,
-  opts: { readonly warmup?: boolean } = {},
+  /**
+   * store: false builds without writing the cache or a snapshot. The by-id
+   * lookup uses it: one key per situation id would push the board shapes out
+   * of this 32-entry LRU, and a board shape evicted is a board answering 503.
+   */
+  opts: { readonly warmup?: boolean; readonly store?: boolean } = {},
 ): Promise<CacheEntry | null> {
   const existing = inFlight.get(key);
   if (existing) return existing;
@@ -727,8 +736,10 @@ async function startBuild(
           usage: { ...built.usage, origin: source },
           source,
         };
-        writeCache(key, entry);
-        writeSnapshot(key, entry);
+        if (opts.store !== false) {
+          writeCache(key, entry);
+          writeSnapshot(key, entry);
+        }
         return entry;
       });
     } catch (e: any) {
@@ -802,6 +813,44 @@ export async function getSituationsPayload(query: CanonicalSituationApiQuery): P
   return { payload: EMPTY_PAYLOAD, state: "timeout", ageMs: 0 };
 }
 
+export interface SituationByIdResult {
+  /** The situation, or null when none has this id (state "cold"). */
+  readonly situation: SituationsPayload["situations"][number] | null;
+  /** "cold": the build answered. "timeout": it missed the wait, so null means "unknown", not "absent". */
+  readonly state: "cold" | "timeout";
+  readonly usage?: SqlUsage;
+}
+
+/**
+ * GET /api/v2/situations/:id: one situation, read by id in the worker.
+ *
+ * Not cached: a build for one id is one record plus its own rows (the corpus
+ * and baselines it maps against are cached inside the build), and caching per
+ * id would evict the board shapes (see startBuild's `store`). A second request
+ * for the same id while one is building joins it. Same queue, same timeouts and
+ * the same in-thread fallback rules as a cold list request.
+ */
+export async function getSituationById(situationId: string): Promise<SituationByIdResult> {
+  const query: CanonicalSituationApiQuery = { situationId };
+  const key = situationsCacheKey(query);
+  const wait = coldWaitMs();
+  let timer: NodeJS.Timeout | undefined;
+  const deadline = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), wait);
+    timer.unref();
+  });
+  try {
+    const built = await Promise.race([startBuild(key, query, true, { store: false }), deadline]);
+    if (built) {
+      const situation = built.payload.situations.find((s) => s.id === situationId) ?? null;
+      return { situation, state: "cold", usage: built.usage };
+    }
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+  return { situation: null, state: "timeout" };
+}
+
 /* ─── Boot warm-up ─────────────────────────────────────────────────────────── */
 
 /**
@@ -811,7 +860,8 @@ export async function getSituationsPayload(query: CanonicalSituationApiQuery): P
  * Taken from client/src/lib/situationsApi.ts and the pages that call it: the four
  * league boards send `limit=100&orderBy=operational_visibility_score` with their
  * league and no activeOnly (all four pass `poll: false`), FlagshipHome sends
- * `limit=15`, and the story page's /:id route builds `limit=500`. A shape that
+ * `limit=15`. The story page's /:id route reads its one situation by id
+ * (getSituationById) and has no shape to warm. A shape that
  * differs in any field is a different cache key and the warm-up would be wasted
  * work, which is why these are written out rather than guessed at.
  */
@@ -821,15 +871,14 @@ export const WARMUP_SHAPES: readonly CanonicalSituationApiQuery[] = [
   { league: "NBA", limit: 100, activeOnly: false, orderBy: "operational_visibility_score" },
   { league: "MLB", limit: 100, activeOnly: false, orderBy: "operational_visibility_score" },
   { league: "CFB", limit: 100, activeOnly: false, orderBy: "operational_visibility_score" },
-  { limit: 500 },
 ];
 
 /**
  * Build each shape once, in sequence, so the first visitor after a deploy gets a
  * cache hit instead of a cold build.
  *
- * SEQUENTIALLY, and this is the whole design of it. Firing all six at once would
- * put six builds in a queue bounded at MAX_QUEUED_BUILDS, and a real request
+ * SEQUENTIALLY, and this is the whole design of it. Firing all five at once would
+ * put five builds in a queue bounded at MAX_QUEUED_BUILDS, and a real request
  * arriving during the warm-up would find the queue full and be answered EMPTY —
  * the warm-up would have caused the thing it exists to prevent. One at a time
  * leaves room in the queue, and a real request for a shape already being warmed

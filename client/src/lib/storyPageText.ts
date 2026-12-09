@@ -16,7 +16,10 @@
  * does not know is not printed. So a new engine phrase cannot reach a reader
  * until someone writes its plain version here.
  */
+import { hasOfficialSourceEntry } from "./officialSource";
 import type { CanonicalSituationLifecycleState } from "./situationsApi";
+
+const OFFICIAL_CONFIRMATION_TEXT = "Official confirmation";
 
 /**
  * One line under the headline saying where the story stands, keyed on the
@@ -63,13 +66,15 @@ const CONFIDENCE_FACTOR_TEXT: Record<string, string | null> = {
   "Independent confirmation is still limited.": "Few other sources have confirmed it.",
   "Validator agreement is not yet strong enough to close the loop.": "Our checks have not confirmed it yet.",
   "Contradictory evidence still needs resolution.": "Some reports disagree.",
-  "Remaining uncertainty is low relative to the current evidence.": "Nothing major is unclear right now.",
+  // Not printed: "nothing is unclear" is a claim the engine cannot back. It
+  // reads its own factor scores, not what is still unknown about the story.
+  "Remaining uncertainty is low relative to the current evidence.": null,
 };
 
 /** Server tag (situations-calibration confirmationSignals) → plain, or null to drop. */
 const SUPPORT_TEXT: Record<string, string | null> = {
   "cross-source support": "More than one source reports it",
-  "official confirmation attached": "Official confirmation",
+  "official confirmation attached": OFFICIAL_CONFIRMATION_TEXT,
   "validator agreement support": "Our checks agree",
   "comparable movement present": "The betting line moved",
   "confidence increased on latest evidence": "The latest report made it stronger",
@@ -100,7 +105,24 @@ function mapAll(items: readonly string[] | null | undefined, table: Record<strin
 }
 
 export const plainConfidenceFactors = (items: readonly string[] | null | undefined) => mapAll(items, CONFIDENCE_FACTOR_TEXT);
-export const plainSupportSignals = (items: readonly string[] | null | undefined) => mapAll(items, SUPPORT_TEXT);
+/**
+ * The support tags in plain words. "Official confirmation" prints only when
+ * the story's source trail names an official source (hasOfficialSourceEntry,
+ * the board's check). The engine's tag does not mean that: its
+ * official_confirmation factor is above 0 whenever the processor marked the
+ * signal "confirmed", and every transaction is marked so, whoever reported it
+ * (an NE roster move from three reporters on X carried it).
+ */
+export function plainSupportSignals(items: readonly string[] | null | undefined, context: { officialSourceInTrail?: boolean } = {}): string[] {
+  const plain = mapAll(items, SUPPORT_TEXT);
+  return context.officialSourceInTrail ? plain : plain.filter((line) => line !== OFFICIAL_CONFIRMATION_TEXT);
+}
+
+
+/** Whether any source in the story's trail is an official one (team, league, official feed). */
+export function trailHasOfficialSource(trail: readonly { source_name?: string | null }[] | null | undefined): boolean {
+  return hasOfficialSourceEntry((trail ?? []).map((entry) => entry.source_name), []);
+}
 export const plainAgainstSignals = (items: readonly string[] | null | undefined) => mapAll(items, AGAINST_TEXT);
 
 /*

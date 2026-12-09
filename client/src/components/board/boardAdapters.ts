@@ -410,7 +410,7 @@ import { badgeableInjuryDesignation, designationAttribution, normalizeInjuryDesi
 import { isInGameInjuryRecap } from "@/lib/boardStoryGame";
 import { splitSentences } from "@/lib/sentences";
 import { hasOfficialSourceEntry } from "@/lib/officialSource";
-import { isPlaceholderName, plainEventOf, plainStoryTitle, TEAM_NEWS } from "@/lib/plainTitle";
+import { isPlaceholderName, lineRepeatsTitle, plainEventOf, plainStoryTitle, TEAM_NEWS } from "@/lib/plainTitle";
 
 const normalizeTeamToken = (value?: string | null): string => {
   const raw = String(value ?? "").trim();
@@ -756,7 +756,7 @@ function storyTimingLabel(row: SituationRowData, gameMatch: StoryGameMatch | und
   if (/^Updated /.test(raw ?? "")) return raw;
   // An evidence stage is not a timing: print the age, or nothing.
   // Only a relative age: a game row's timestamp is its start time ("7:30 PM").
-  if (isEvidenceStageTiming(raw)) return /ago$|^just now$/i.test(row.timestamp ?? "") ? `Updated ${row.timestamp}` : undefined;
+  if (isEvidenceStageTiming(raw)) return /\bago$|^just now$/i.test(row.timestamp ?? "") ? `Updated ${row.timestamp}` : undefined;
   const isMarket = Boolean(row.marketMove) || /market|line move/i.test(String(raw ?? ""));
   if (!isMarket) return publicTimingLabel(raw, row.league);
   const start = gameMatch && kickoffIsTrustedForLeague(row.league)
@@ -1652,7 +1652,8 @@ function storyWhatHappened(row: SituationRowData) {
   // "Player (PHI) — placed on injured reserve" ("LAC: coaching firing").
   // Compared with the headline AFTER that rewrite: the plain line is often the
   // headline itself, and printing it twice says nothing new.
-  const notHeadline = (line?: string) => (line && line.toLowerCase() !== headline.toLowerCase() ? line : undefined);
+  // Same event in the same or a vaguer wording counts as the headline too.
+  const notHeadline = (line?: string) => (line && !lineRepeatsTitle(headline, line) ? line : undefined);
   if (summary && summary.toLowerCase() !== headline.toLowerCase()) return notHeadline(plainLine(specificOrNothing(factualEvent(summary, row))));
   return notHeadline(plainLine(specificOrNothing(factualEvent(cleanRawReport(row.title), row))));
 }

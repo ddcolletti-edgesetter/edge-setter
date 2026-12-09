@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { apiRequest } from "./queryClient";
+import { ApiError, apiRequest } from "./queryClient";
 import { firstLoadRetryDelay } from "./firstLoadRetry";
 import type { Sport } from "./leagueModifiers";
 
@@ -376,21 +376,21 @@ export function useCanonicalSituation(id: string) {
     setLoading(true);
     try {
       const res = await apiRequest("GET", `/api/v2/situations/${encodeURIComponent(id)}`);
-      if (res.status === 404) {
-        setSituation(null);
-        setNotFound(true);
-        setError(null);
-      } else if (!res.ok) {
-        throw new Error(`HTTP ${res.status}`);
-      } else {
-        const data = (await res.json()) as CanonicalSituation;
-        setSituation(data);
-        setNotFound(false);
-        setError(null);
-      }
+      const data = (await res.json()) as CanonicalSituation;
+      setSituation(data);
+      setNotFound(false);
+      setError(null);
     } catch (err: unknown) {
       if (err instanceof Error && err.name === "AbortError") return;
       setSituation(null);
+      // apiRequest throws on every non-2xx answer, so a 404 arrives here, not
+      // as a response. It used to be checked on the response, which never saw
+      // one, and every missing story printed "Story unavailable."
+      if (err instanceof ApiError && err.status === 404) {
+        setNotFound(true);
+        setError(null);
+        return;
+      }
       setNotFound(false);
       setError("Story unavailable.");
     } finally {

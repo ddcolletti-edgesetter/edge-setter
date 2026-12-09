@@ -29,6 +29,7 @@ import {
   getSituationFoundingAuditForIds,
   getSituationPublicConfirmation,
   getSituationPublicConfirmationsForIds,
+  getCanonicalSituationRecord,
   listCanonicalSituations,
   listSituationConfidenceHistory,
   listSituationConfidenceHistoryForIds,
@@ -72,6 +73,12 @@ export interface CanonicalSituationApiQuery {
   readonly activeOnly?: boolean;
   readonly limit?: number;
   readonly orderBy?: CanonicalSituationOrderBy;
+  /**
+   * One situation by id (GET /api/v2/situations/:id). When set, every other
+   * field is ignored: the answer is that situation, whatever its league, age or
+   * game state, or nothing. See getCanonicalSituationRecord.
+   */
+  readonly situationId?: string;
 }
 
 export interface CanonicalSituationApiResponse {
@@ -231,6 +238,7 @@ export function resetSituationsApiBuildCaches(): void {
 }
 
 export function listCanonicalSituationApiResponses(query: CanonicalSituationApiQuery = {}): CanonicalSituationApiResponse[] {
+  if (query.situationId !== undefined) return getCanonicalSituationApiResponse(query.situationId);
   // (A-minimal) operational_visibility_score is computed in JS (below, in
   // mapCanonicalSituationToApiResponse), so it cannot be ordered/limited in SQL.
   // Previously this fetched 1000 rows and ranked them in JS — and the per-record
@@ -260,6 +268,24 @@ export function listCanonicalSituationApiResponses(query: CanonicalSituationApiQ
     mapCanonicalSituationToApiResponse(record, comparableCorpus, confidenceBaselines, prefetched));
   const sorted = sortCanonicalSituationApiResponses(mapped, query.orderBy ?? "updated_at");
   return sorted.slice(0, requestedLimit);
+}
+
+/**
+ * The story page's situation, read by id: [response] or [] when no situation
+ * has that id. A list so it rides the same worker payload as the list route.
+ * Same corpus, baselines and batched reads as a list build, so a situation
+ * maps byte-for-byte the same here as it does on a board.
+ */
+export function getCanonicalSituationApiResponse(situationId: string): CanonicalSituationApiResponse[] {
+  const record = getCanonicalSituationRecord(situationId);
+  if (!record) return [];
+  const sig = situationsDataSignature();
+  return [mapCanonicalSituationToApiResponse(
+    record,
+    cachedComparableCorpus(sig),
+    cachedConfidenceBaselines(sig),
+    prefetchSituationApiReads([record.situation_id]),
+  )];
 }
 
 /**
