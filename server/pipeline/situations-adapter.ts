@@ -131,21 +131,47 @@ export function playerJerseyFromRaw(raw: RawEvent): string | null {
   return raw.player_candidate ? (raw.player_candidate_jersey ?? null) : null;
 }
 
+const OFFICIAL_SOURCE_TYPES = /^(official|official_source|team_official|league_official)$/i;
+const OFFICIAL_SOURCE_NAME = /\bofficial\b|\bstats ?api\b/i;
+const NEVER_OFFICIAL_SOURCE_NAME = /\bespn\b/i;
+
+/**
+ * Whether one of the event's own sources is official: a team or league source (typed official, or named
+ * "... Official", e.g. the team-site RSS feeds) or MLB StatsAPI. ESPN never counts, by name, whatever
+ * its type. Read per source, so an ESPN entry cannot lend its type to another entry's name.
+ */
+/** One named source: official by the rule above. */
+export function isOfficialSourceEntry(sourceId: string | null | undefined, name: string | null | undefined, type?: string | null): boolean {
+  if (sourceId === "mlb_statsapi") return true;
+  const n = name ?? "";
+  if (NEVER_OFFICIAL_SOURCE_NAME.test(n)) return false;
+  return OFFICIAL_SOURCE_TYPES.test(type ?? "") || OFFICIAL_SOURCE_NAME.test(n);
+}
+
+export function eventHasOfficialSource(raw: RawEvent, signal?: Pick<LiveSignal, "sources"> | null): boolean {
+  const payload = (raw.payload ?? {}) as Record<string, any>;
+  if (raw.source_id === "mlb_statsapi") return true;
+  const entries: Array<{ name: string; type: string }> = [];
+  const push = (name: unknown, type: unknown) => entries.push({ name: typeof name === "string" ? name : "", type: typeof type === "string" ? type : "" });
+  for (const source of Array.isArray(payload.sources) ? payload.sources : []) push(source?.name, source?.type);
+  for (const source of signal?.sources ?? []) push((source as any)?.name, (source as any)?.type);
+  const labels: unknown[] = Array.isArray(payload.source_labels) ? payload.source_labels : [];
+  const types: unknown[] = Array.isArray(payload.source_types) ? payload.source_types : [];
+  for (let i = 0; i < Math.max(labels.length, types.length); i++) push(labels[i], types[i]);
+  if (typeof payload.author === "string") push(payload.author, "");
+  return entries.some(({ name, type }) => isOfficialSourceEntry(null, name, type));
+}
+
 export function confidenceInputFromRawEvent(raw: RawEvent, signal: LiveSignal, validatorAgreement = 0): SituationConfidenceInput {
   const payload = raw.payload as Record<string, any>;
   const sourceCount = Math.max(signal.source_count, Number(payload.source_count ?? 1));
   const confirmation = String(signal.confirmation_strength ?? payload.confirmation ?? "").toLowerCase();
-  const sourceTypes = Array.isArray(payload.source_types) ? payload.source_types.map(String) : signal.sources.map((source) => source.type);
   const consensus = confirmation.includes("consensus");
-  // League-tier official data (league_api, team/official feeds, MLB StatsAPI, ESPN NBA) — weight 3.0 in scorer.ts.
-  const leagueTierOfficial =
-    sourceTypes.some((source) => /official|league|team|statsapi|espn/i.test(source)) ||
-    consensus ||
-    signal.verdict === "confirmed";
-  // sports_api-tagged feeds (ESPN structured NFL/CFB injuries + transactions) are verified-official too,
-  // but weighted 2.0 vs league_api's 3.0 in scorer.ts — credit them at a lower cap so the trust tier is
-  // preserved instead of erased. Previously these matched nothing here and earned official_confirmation: 0.
-  const sportsApiOfficial = sourceTypes.some((source) => /sports_api/i.test(source));
+  // official_confirmation is credited only when a source on this event is itself official: a team or
+  // league account/feed, or MLB StatsAPI. Nothing else stands in for one — not the processor's verdict
+  // (every transaction is marked "confirmed"), not a "Consensus" confirmation label, not ESPN (its
+  // designation is not official, DECIDED 2026-12-03), not our league_api/sports_api feed type.
+  const officialSource = eventHasOfficialSource(raw, signal);
   const lineDelta = signal.line_movement?.delta ?? Number(payload.line_delta ?? 0);
   const freshness = freshnessScore(raw.received_at, new Date(raw.received_at).toISOString());
   const confidenceBase = Math.max(0, Math.min(100, signal.confidence));
@@ -156,11 +182,7 @@ export function confidenceInputFromRawEvent(raw: RawEvent, signal: LiveSignal, v
     independent_confirmations: Math.min(18, Math.max(0, (sourceCount - 1) * 6 + (confirmation.includes("corroborated") ? 4 : 0))),
     market_alignment: Math.min(16, Math.abs(lineDelta) * 4 + (signal.betting_relevance ? 2 : 0)),
     validator_agreement: validatorAgreement,
-    official_confirmation: leagueTierOfficial
-      ? Math.min(20, consensus ? 18 : 12)
-      : sportsApiOfficial
-        ? Math.min(14, consensus ? 12 : 8)
-        : 0,
+    official_confirmation: officialSource ? Math.min(20, consensus ? 18 : 12) : 0,
     freshness,
     contradiction_penalty: signal.verdict === "contradicted" ? 30 : Number(payload.contradiction_penalty ?? 0),
     computed_at: raw.received_at,

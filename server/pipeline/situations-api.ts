@@ -8,6 +8,7 @@ import type {
   SituationSnapshot,
   SituationStateHistory,
 } from "./situations-contract";
+import { isOfficialSourceEntry } from "./situations-adapter";
 import { deriveSituationHistoricalCalibration } from "./situations-calibration";
 import {
   buildConfidenceBaselines,
@@ -444,7 +445,9 @@ export function mapCanonicalSituationToApiResponse(
     lifecycleExplanation: explainLifecycleState(lifecycleState),
     confidence,
     confidenceLabel: confidenceLabel(confidence),
-    confidenceFactors: explainConfidenceFactors(snapshot?.confidence.factors ?? emptyFactors(), confidenceHistory),
+    confidenceFactors: explainConfidenceFactors(snapshot?.confidence.factors ?? emptyFactors(), confidenceHistory, {
+      officialSourceInEvidence: sourceTrail.some((entry) => isOfficialSourceEntry(entry.source_id, entry.source_name)),
+    }),
     severity: severityLabel(escalationScore),
     escalationScore,
     timingPressure: snapshot?.timing_pressure ?? "inactive",
@@ -475,6 +478,9 @@ export function mapCanonicalSituationToApiResponse(
 export function explainConfidenceFactors(
   factors: SituationConfidenceFactorBreakdown,
   history: readonly SituationConfidenceHistory[] = [],
+  // Rows scored before official_confirmation required an official source still carry the factor (every
+  // transaction got it). The sentence is printed only when the story's sources include an official one.
+  context: { officialSourceInEvidence?: boolean } = {},
 ): CanonicalSituationConfidenceFactors {
   const latest = [...history].sort((left, right) => compareDesc(left.created_at, right.created_at, left.history_id, right.history_id))[0];
   const delta = latest && latest.previous_confidence != null
@@ -486,7 +492,7 @@ export function explainConfidenceFactors(
   const uncertain: string[] = [];
 
   if (delta != null && delta > 0) increased.push(`Confidence increased by ${Math.round(delta)} points as newer evidence strengthened the read.`);
-  if (factors.official_confirmation > 0) increased.push("Official confirmation is now part of the evidence set.");
+  if (factors.official_confirmation > 0 && context.officialSourceInEvidence) increased.push("Official confirmation is now part of the evidence set.");
   if (factors.independent_confirmations >= 10) increased.push("Independent confirmations support the same situation.");
   if (factors.market_alignment >= 8) increased.push("Market movement aligns with the reported development.");
   if (factors.validator_agreement >= 8) increased.push("Validator agreement supports the current read.");
