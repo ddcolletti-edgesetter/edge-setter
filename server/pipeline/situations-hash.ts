@@ -43,6 +43,30 @@ export function generateCanonicalSituationId(input: {
   return `sit_${canonicalSituationFingerprint(input).slice(0, 24)}`;
 }
 
+/**
+ * Id for a new episode of an existing identity: an event that misses matching
+ * and lands more than the episode gap away from every row of its family (rows
+ * sharing canonical_hash). Pure and deterministic: the same founding event
+ * always yields the same id, so replays land where they landed the first time.
+ *
+ * The base id and canonical_hash are untouched: an episode row stores the base
+ * fingerprint as its canonical_hash, which is what makes it findable as family.
+ */
+export function generateEpisodeSituationId(input: {
+  readonly sport: string;
+  readonly league: League;
+  readonly teams: readonly string[];
+  readonly players: readonly string[];
+  readonly situation_type: SituationType;
+  readonly semantic_fingerprint: string;
+}, foundingNormalizedEventId: string): string {
+  const hash = computeCanonicalHash({
+    base_fingerprint: canonicalSituationFingerprint(input),
+    founding_normalized_event_id: foundingNormalizedEventId,
+  });
+  return `sit_${hash.slice(0, 24)}`;
+}
+
 export function normalizedEventReplayHash(event: NormalizedEvent): string {
   return computeCanonicalHash({
     normalized_event_id: event.normalized_event_id,

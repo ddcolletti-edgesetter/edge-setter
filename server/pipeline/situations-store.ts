@@ -85,6 +85,11 @@ export function ensureSituationSchema(db: Database.Database = getPipelineDb()): 
     CREATE INDEX IF NOT EXISTS idx_situations_game
       ON situations(game_id, created_at DESC);
 
+    -- Family lookup for the engine's miss-path episode resolver
+    -- (situations-engine.ts): every row sharing one base identity fingerprint.
+    CREATE INDEX IF NOT EXISTS idx_situations_canonical_hash
+      ON situations(canonical_hash, created_at);
+
     CREATE TABLE IF NOT EXISTS situation_events (
       event_id                TEXT PRIMARY KEY,
       situation_id            TEXT NOT NULL,
@@ -1073,6 +1078,41 @@ export function summarizeSituationEvidence(
   const current = startMs == null ? rows : rows.filter((row) => (timeOf(row) ?? -Infinity) >= startMs);
   const sources = new Set(current.map(row => row.source_id ?? "unknown"));
   return { evidenceCount: current.length, distinctSourceCount: sources.size };
+}
+
+/**
+ * Every situation row sharing one base identity (canonical_hash), with each
+ * row's evidence times. Read only on the engine's miss path, to decide whether
+ * a missed event belongs to an existing row or founds a new episode.
+ *
+ * Family rows come off idx_situations_canonical_hash. Evidence per row is the
+ * summarizeSituationEvidence query shape: situation_id = ? through
+ * idx_situation_events_situation, scalar columns only (payload_json is never
+ * read). Bounded per situation, never a scan across situations. No LIMIT: a
+ * cap would make "nearest" wrong for a large row.
+ */
+export function listSituationFamilyEvidence(
+  canonicalHash: string,
+  db: Database.Database = getPipelineDb(),
+): { situation_id: string; created_at: string; evidence: { observed_at: string | null; recorded_at: string }[] }[] {
+  ensureSituationSchema(db);
+  const family = db.prepare(`
+    SELECT situation_id, created_at
+    FROM situations
+    WHERE canonical_hash = ?
+  `).all(canonicalHash) as { situation_id: string; created_at: string }[];
+  if (family.length === 0) return [];
+  const evidenceQ = db.prepare(`
+    SELECT observed_at, recorded_at
+    FROM situation_events
+    WHERE situation_id = ?
+      AND kind IN ('situation_created', 'situation_matched')
+  `);
+  return family.map((row) => ({
+    situation_id: row.situation_id,
+    created_at: row.created_at,
+    evidence: evidenceQ.all(row.situation_id) as { observed_at: string | null; recorded_at: string }[],
+  }));
 }
 
 export function listSituationConfidenceHistory(

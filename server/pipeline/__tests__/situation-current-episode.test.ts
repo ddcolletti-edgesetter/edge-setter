@@ -19,6 +19,12 @@ import { boardSituationQualifiesToLead } from "../../../client/src/lib/leadEligi
  *
  * Real DB and the real engine (processCanonicalSituationSafe), so the fold-in
  * here is the real id collision, not a fixture.
+ *
+ * Since the miss-path episode resolver (situations-engine.ts), the engine no
+ * longer folds a missed event into a row more than 72h away; it mints an
+ * episode row instead. Prod still holds rows folded before it, and this view is
+ * what reads them, so these fixtures are built the legacy way: ingest() runs
+ * with SITUATION_EPISODE_IDS=off, the kill switch that restores the old ids.
  */
 
 const TMP_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "es-sit-episode-"));
@@ -88,10 +94,19 @@ function signalFor(raw: Types["RawEvent"]): Types["LiveSignal"] {
   } as unknown as Types["LiveSignal"];
 }
 
-function ingest(raws: Types["RawEvent"][]): void {
-  for (const raw of raws) {
-    store.insertRawEvent?.(raw);
-    processor.processCanonicalSituationSafe(raw, signalFor(raw), 0);
+/** Ingest the legacy way (time-free id, so a missed event folds in), as prod's pre-resolver rows were built. */
+function ingest(raws: Types["RawEvent"][], episodeIds: "off" | "on" = "off"): void {
+  const previous = process.env.SITUATION_EPISODE_IDS;
+  if (episodeIds === "off") process.env.SITUATION_EPISODE_IDS = "off";
+  else delete process.env.SITUATION_EPISODE_IDS;
+  try {
+    for (const raw of raws) {
+      store.insertRawEvent?.(raw);
+      processor.processCanonicalSituationSafe(raw, signalFor(raw), 0);
+    }
+  } finally {
+    if (previous === undefined) delete process.env.SITUATION_EPISODE_IDS;
+    else process.env.SITUATION_EPISODE_IDS = previous;
   }
 }
 
@@ -196,6 +211,15 @@ describe("a bucket folded across weeks reads its current episode only", () => {
     // may lead). That rule is not changed here.
     expect(boardSituationQualifiesToLead(boardRow({ ...client, distinctRealSources: 2 }))).toBe(true);
     expect(boardSituationQualifiesToLead(boardRow(client))).toBe(true);
+  });
+
+  it("with episode ids on (the default) the same three weeks land in three rows instead", () => {
+    ingest([
+      insider("raw-sea-1", "SEA", "RapSheet", "Ian Rapoport", NOW - 15 * DAY),
+      insider("raw-sea-2", "SEA", "AdamSchefter", "Adam Schefter", NOW - 8 * DAY),
+      insider("raw-sea-3", "SEA", "AlbertBreer", "Albert Breer", NOW - 1 * HOUR),
+    ], "on");
+    expect(situationIdsFor("SEA")).toHaveLength(3);
   });
 
   it("3 insiders within 72h still get 3 sources", () => {

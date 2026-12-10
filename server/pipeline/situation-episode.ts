@@ -23,6 +23,76 @@
 /** One constant today. A per-type map can replace it later. */
 export const EPISODE_GAP_MS = 72 * 60 * 60_000;
 
+/**
+ * The episode gap for a situation type. Every type uses EPISODE_GAP_MS today;
+ * this is the seam a per-type map would replace. Read by the engine's miss-path
+ * episode resolver only; the read-time split above keeps EPISODE_GAP_MS.
+ */
+export function episodeGapMsForType(_situationType: string): number {
+  return EPISODE_GAP_MS;
+}
+
+export interface EpisodeFamilyRow {
+  readonly situation_id: string;
+  readonly created_at: string;
+  /** Evidence times on the episode clock (episodeTimeMs), any order. */
+  readonly evidence_ms: readonly number[];
+}
+
+export interface EpisodeTargetChoice {
+  /** The family row to reuse, or null to mint a new episode id. */
+  readonly reuse_id: string | null;
+  /** The family row nearest the event, whether reused or not. */
+  readonly nearest_id: string | null;
+  /** |event - nearest evidence| in ms, or null with no family/timed evidence. */
+  readonly distance_ms: number | null;
+}
+
+/**
+ * Which existing family row, if any, a missed event belongs to. Pure.
+ *
+ * Nearest, not latest: the family row with evidence nearest in absolute time
+ * to the event. Re-processing an old event finds its own evidence at distance
+ * 0 and lands where it landed the first time; a late or out-of-order event
+ * joins the episode it falls inside instead of founding a spurious one.
+ *
+ * A distance of exactly gapMs reuses the row: the same comparator as
+ * currentEpisodeStartMs, which breaks only on a gap strictly over gapMs.
+ * Ties on distance: older created_at, then the lexicographically smaller id.
+ *
+ * A family row with no timed evidence is placed at its created_at (the
+ * founding event's received_at), so a row we cannot read is never skipped.
+ */
+export function chooseEpisodeTarget(
+  family: readonly EpisodeFamilyRow[],
+  eventMs: number,
+  gapMs: number,
+): EpisodeTargetChoice {
+  let best: { id: string; createdAt: string; distance: number } | null = null;
+  for (const row of family) {
+    let times = row.evidence_ms.filter((t) => Number.isFinite(t));
+    if (times.length === 0) {
+      const created = toMs(row.created_at);
+      times = created == null ? [] : [created];
+    }
+    if (times.length === 0) continue;
+    let distance = Infinity;
+    for (const t of times) distance = Math.min(distance, Math.abs(eventMs - t));
+    if (
+      best == null
+      || distance < best.distance
+      || (distance === best.distance && (
+        row.created_at < best.createdAt
+        || (row.created_at === best.createdAt && row.situation_id < best.id)
+      ))
+    ) {
+      best = { id: row.situation_id, createdAt: row.created_at, distance };
+    }
+  }
+  if (best == null) return { reuse_id: null, nearest_id: null, distance_ms: null };
+  return { reuse_id: best.distance <= gapMs ? best.id : null, nearest_id: best.id, distance_ms: best.distance };
+}
+
 export const EVIDENCE_KINDS: ReadonlySet<string> = new Set(["situation_created", "situation_matched"]);
 
 export interface EpisodeEvent {

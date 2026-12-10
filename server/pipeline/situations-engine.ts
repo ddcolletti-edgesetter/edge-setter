@@ -11,7 +11,8 @@ import type {
   SituationSnapshot,
   SituationStateHistory,
 } from "./situations-contract";
-import { canonicalSituationFingerprint, generateCanonicalSituationId } from "./situations-hash";
+import { canonicalSituationFingerprint, generateCanonicalSituationId, generateEpisodeSituationId } from "./situations-hash";
+import { chooseEpisodeTarget, episodeGapMsForType, episodeTimeMs } from "./situation-episode";
 import { matchSituation, type SituationMatchResult } from "./situations-matching";
 import { createSituationSnapshot } from "./situations-snapshot";
 import { buildSituationEvidenceLineage } from "./situations-lineage";
@@ -24,6 +25,7 @@ import {
   createHistoryId,
   getLatestSituationSnapshot,
   insertSituation,
+  listSituationFamilyEvidence,
   listSituationsForMatching,
   summarizeSituationEvidence,
 } from "./situations-store";
@@ -65,10 +67,23 @@ export function evolveCanonicalSituation(input: CanonicalSituationEvolutionInput
     limit: 150,
   });
   const match = matchSituation(input.event, candidates);
-  const situation = match.matched_situation ?? buildSituationFromNormalizedEvent(input.event, input.player_espn_id ?? null, input.player_jersey ?? null);
   const matched = Boolean(match.matched_situation);
-
-  if (!matched) insertSituation(situation);
+  let situation: Situation;
+  if (match.matched_situation) {
+    situation = match.matched_situation;
+  } else {
+    const built = buildSituationFromNormalizedEvent(input.event, input.player_espn_id ?? null, input.player_jersey ?? null);
+    const resolved = resolveMissSituationId(input.event, built);
+    situation = resolved.situation_id === built.situation_id ? built : { ...built, situation_id: resolved.situation_id };
+    insertSituation(situation);
+    if (resolved.minted) {
+      console.log(
+        `[situations] episode_minted league=${input.event.league} type=${input.event.situation_type}` +
+        ` family=${built.canonical_hash.slice(0, 8)} prev=${resolved.minted.prev_id}` +
+        ` gap_h=${Math.round(resolved.minted.distance_ms / 360_000) / 10}`,
+      );
+    }
+  }
 
   const previousSnapshot = getLatestSituationSnapshot(situation.situation_id);
 
@@ -197,6 +212,75 @@ export function evolveCanonicalSituation(input: CanonicalSituationEvolutionInput
     confidence_history: confidenceHistory,
     state_history: stateHistory,
     snapshot,
+  };
+}
+
+/** Env kill switch: SITUATION_EPISODE_IDS=off restores the time-free base id on every miss. Read per call. */
+export function situationEpisodeIdsEnabled(): boolean {
+  return String(process.env.SITUATION_EPISODE_IDS ?? "").trim().toLowerCase() !== "off";
+}
+
+const EPISODE_RESOLVER_WARN_MS = 250;
+
+/**
+ * Miss path only (matchSituation found nothing): which situation id a new
+ * event's row goes under.
+ *
+ * The base id has no time in it, so before this a missed event with a known
+ * identity folded into that identity's row however old it was (INSERT OR
+ * IGNORE). Now:
+ *   - no family row (no row with this canonical_hash): the base id, unchanged;
+ *   - else the family row whose evidence is nearest the event's time
+ *     (occurred_at, else received_at) is reused when within the type's episode
+ *     gap (exactly the gap still joins), otherwise a new episode id is minted
+ *     from the base fingerprint and this event's normalized_event_id.
+ *
+ * `minted` is set only when the returned id has no row yet, i.e. this event
+ * founds it. A replay of a founding event finds its own evidence at distance 0
+ * and reuses the row, so it never logs. The match path is untouched: a score
+ * >= 0.62 still joins whatever row it matched, however old.
+ */
+export function resolveMissSituationId(
+  event: NormalizedEvent,
+  base: Situation,
+): { situation_id: string; minted: { prev_id: string; distance_ms: number } | null } {
+  const baseResult = { situation_id: base.situation_id, minted: null };
+  if (!situationEpisodeIdsEnabled()) return baseResult;
+
+  const startedAt = performance.now();
+  const family = listSituationFamilyEvidence(base.canonical_hash);
+  if (family.length === 0) return baseResult;
+
+  const eventMs = episodeTimeMs({ observed_at: event.occurred_at, recorded_at: event.received_at });
+  const evidenceRows = family.reduce((n, row) => n + row.evidence.length, 0);
+  const choice = eventMs == null ? null : chooseEpisodeTarget(
+    family.map((row) => ({
+      situation_id: row.situation_id,
+      created_at: row.created_at,
+      evidence_ms: row.evidence.map(episodeTimeMs).filter((t): t is number => t != null),
+    })),
+    eventMs,
+    episodeGapMsForType(event.situation_type),
+  );
+
+  const elapsed = performance.now() - startedAt;
+  if (elapsed > EPISODE_RESOLVER_WARN_MS) {
+    console.warn(
+      `[situations] episode_resolver_slow ms=${Math.round(elapsed)} league=${event.league} type=${event.situation_type}` +
+      ` family=${base.canonical_hash.slice(0, 8)} family_rows=${family.length} evidence_rows=${evidenceRows}`,
+    );
+  }
+
+  // An event with no usable time, or a family none of whose rows can be
+  // placed in time, keeps the old behaviour rather than guessing.
+  if (choice == null || choice.nearest_id == null || choice.distance_ms == null) return baseResult;
+  if (choice.reuse_id != null) return { situation_id: choice.reuse_id, minted: null };
+
+  const episodeId = generateEpisodeSituationId(base, event.normalized_event_id);
+  const exists = family.some((row) => row.situation_id === episodeId);
+  return {
+    situation_id: episodeId,
+    minted: exists ? null : { prev_id: choice.nearest_id, distance_ms: choice.distance_ms },
   };
 }
 
