@@ -10,7 +10,8 @@
 //   before this note. That page takes its candidate pool from
 //   homepageLeadPool and its ages from homepageLeadAgeIso, both below, so the
 //   rules that decide what may lead live here even though the scorer does not.
-// selectFeaturedSituation — board pages, re-exported from boardSituations
+// selectFeaturedSituation — board pages: boardSituations' selector with the
+//   fact gate (situationHasStoryFact) applied
 //
 // Both surfaces agree on which situation leads because they share the same
 // compareLeadRank comparator (via boardSituations).
@@ -24,9 +25,19 @@ import { gameProximityScore } from "./gameProximityScore";
 import { ageHoursFrom } from "./storyAge";
 import { dropStoriesNoLongerLive, type StoryGameRow } from "./boardStoryGame";
 import { opponentFromMatchup } from "./signalsApi";
-import { kickoffIsTrustedForLeague } from "../components/board/boardAdapters";
+import { kickoffIsTrustedForLeague, situationHasStoryFact } from "../components/board/boardAdapters";
+import { selectFeaturedSituation as selectFeaturedFromPool } from "./boardSituations";
 
-export { selectFeaturedSituation } from "./boardSituations";
+/**
+ * The board lead: boardSituations' selector, with stories whose card prints no
+ * fact demoted below those whose card prints one. See FeaturedSelectionOptions.
+ */
+export function selectFeaturedSituation(
+  situations: BoardSituation[],
+  referenceTime: number = Date.now(),
+): BoardSituation | null {
+  return selectFeaturedFromPool(situations, referenceTime, { hasStoryFact: situationHasStoryFact });
+}
 
 /** Hard cap: situations older than this never lead the homepage. */
 export const LEAD_MAX_AGE_HOURS = 7 * 24;

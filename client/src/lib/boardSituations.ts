@@ -617,9 +617,23 @@ function featuredAgeHours(situation: BoardSituation, referenceTime: number): num
   return Number.isFinite(hours) ? hours : null;
 }
 
+/** Options for {@link selectFeaturedSituation}. */
+export interface FeaturedSelectionOptions {
+  /**
+   * Whether the story has at least one line of real fact (who, what or
+   * status). Stories without one are demoted below every story with one: they
+   * lead only when no candidate has a fact. Passed in rather than imported,
+   * because the test builds the card (components/board/boardAdapters), which
+   * imports this module. leadRanker's selectFeaturedSituation, the one every
+   * board calls, passes situationHasStoryFact.
+   */
+  hasStoryFact?: (situation: BoardSituation) => boolean;
+}
+
 export function selectFeaturedSituation(
   situations: BoardSituation[],
   referenceTime: number = Date.now(),
+  options: FeaturedSelectionOptions = {},
 ): BoardSituation | null {
   // Age gate: drop situations we can prove are older than the board cap. Unknown-age
   // situations are kept (see featuredAgeHours). If nothing survives, callers fall back
@@ -637,8 +651,14 @@ export function selectFeaturedSituation(
   const nonBackground = candidates.length > 0
     ? candidates
     : withinAge.filter(s => !isCooling(s));
-  const base = nonBackground.length > 0 ? nonBackground : withinAge;
-  if (base.length === 0) return null;
+  const eligible = nonBackground.length > 0 ? nonBackground : withinAge;
+  if (eligible.length === 0) return null;
+
+  // Fact gate: a story whose card would print no fact (on prod 2026-12-10 the
+  // NFL lead's whole body was "official update") goes below every story that
+  // has one. Ranking among the survivors is unchanged.
+  const factual = options.hasStoryFact ? eligible.filter(options.hasStoryFact) : eligible;
+  const base = factual.length > 0 ? factual : eligible;
 
   // Fresh-pool preference (mirrors selectHomepageLead): once anything under 24h old is
   // available, older-but-within-cap situations can't lead the board.

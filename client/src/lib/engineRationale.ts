@@ -49,6 +49,21 @@ const ENGINE_RATIONALE: readonly RegExp[] = [
   // client-side score movement
   /confidence (?:building|cooling) [+-−]?\d+/i,
   /\b\d+ evidence events tracked\b/i,
+  // server/pipeline/situations-confidence.ts: the reasons on
+  // confidenceHistoryPreview[].reasons. On the NFL lead of 2026-12-09 (Saquon
+  // Barkley, PHI) these were the only "why" the story carried.
+  /materially supports the situation/i,
+  /convergence beyond a single source/i,
+  /confidence remains low and watch-only/i,
+  /confidence is supported by moderate evidence/i,
+  /evidence strengthened the read/i,
+  // explainLifecycleState transitions: stateHistoryPreview[].reason
+  /moved situation to earned finality/i,
+  /lifecycle advanced to \w+ from evidence/i,
+  // confirmationSignals / historical-pattern basis
+  /official confirmation attached/i,
+  /official lifecycle state/i,
+  /confidence increased on latest evidence/i,
 ];
 
 /** Whether the text carries any engine-rationale sentence. */
@@ -72,6 +87,82 @@ export function withoutEngineRationale(value?: string | null): string | undefine
     .flatMap((segment) => splitSentences(segment))
     .map((piece) => piece.trim())
     .filter((piece) => piece && !isEngineRationale(piece));
+  return kept.length ? kept.join(" ") : undefined;
+}
+
+/**
+ * Lines that are, in full, a word for where the engine's lifecycle or timing
+ * machine stands, not a fact about the story: the canonical timing stage
+ * (boardAdapters timingStageLabel) and the evidence stage, in their raw form and
+ * after publicStoryText rewrote them ("official confirmation" → "official
+ * update", "source agreement" → "Reports aligned").
+ *
+ * Whole-line only. "Eagles say the update is official" is a sentence about the
+ * story; "official update" on its own is the lifecycle state "official".
+ */
+const ENGINE_STAGE_LINE = new RegExp(
+  "^(?:" + [
+    "official (?:confirmation|update)s?",
+    "public confirmation",
+    "confirmed update",
+    "market (?:moving|reacting)",
+    "market is reacting",
+    "developing window",
+    "new (?:signal|development)",
+    "quiet board",
+    "cooling story",
+    "fully priced",
+    "consensus forming",
+    "reports aligned",
+    "source agreement",
+    "(?:still )?forming",
+    "needs more confirmation",
+    "(?:timing|source) check (?:pending|complete)",
+  ].join("|") + ")\\.?$",
+  "i",
+);
+
+/**
+ * The pipeline's category line: a subject and the signal's type, "PHI: injury
+ * update" (situation summary) or "Eyioma Uwazurike — injury report". It names
+ * a category, and the headline already names it better. The subject may be a
+ * team code or a name; a hyphen counts as the separator only with spaces round
+ * it, so "Smith-Njigba" is not cut.
+ */
+const CATEGORY_LINE = /^[^:—–]{2,60}?(?:\s*:\s*|\s+[—–-]\s+)(?:injury|lineup|roster|transaction|coaching|depth chart|availability|status)(?:\s+(?:update|report|change|move|news))?\.?$/i;
+
+/** Whether this one piece (a sentence or " / " segment) is engine state. */
+function isEngineStatePiece(piece: string): boolean {
+  const text = piece.trim();
+  return Boolean(text) && (isEngineRationale(text) || ENGINE_STAGE_LINE.test(text) || CATEGORY_LINE.test(text));
+}
+
+/**
+ * Whether any part of the text is engine state: a rationale sentence, a stage
+ * word standing as the whole line, or the pipeline's category line.
+ */
+export function isEngineStateText(value?: string | null): boolean {
+  const text = String(value ?? "").trim();
+  if (!text) return false;
+  if (isEngineStatePiece(text)) return true;
+  return text.split(/\s+\/\s+/).flatMap((segment) => splitSentences(segment)).some(isEngineStatePiece);
+}
+
+/**
+ * Story text with every engine-state piece removed, or undefined when nothing
+ * is left. Every board card's story lines (deck, What happened, Why it matters,
+ * Watch next, the lead's related items) pass through this, so none of them can
+ * print the engine describing itself.
+ */
+export function withoutEngineState(value?: string | null): string | undefined {
+  const text = String(value ?? "").trim();
+  if (!text) return undefined;
+  if (!isEngineStateText(text)) return text;
+  const kept = text
+    .split(/\s+\/\s+/)
+    .flatMap((segment) => splitSentences(segment))
+    .map((piece) => piece.trim())
+    .filter((piece) => piece && !isEngineStatePiece(piece));
   return kept.length ? kept.join(" ") : undefined;
 }
 

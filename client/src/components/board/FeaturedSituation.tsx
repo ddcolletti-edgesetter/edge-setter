@@ -6,6 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { evidenceVerificationLabel, printedReportCount, reportCountText } from "@/lib/reportCount";
 import { cn } from "@/lib/utils";
+import { withoutEngineState } from "@/lib/engineRationale";
 import { lineRepeatsTitle, plainStoryTitle } from "@/lib/plainTitle";
 import { EvidenceChain, SportsIdentityLine, SportsIdentityMark, type SituationEvidenceStep, type SituationMetric, type SituationRowData, type SituationSportsIdentity } from "./SituationRow";
 import { SportsStoryVisual } from "@/components/SportsMedia";
@@ -261,7 +262,11 @@ function EditorialLeadBlock({ story, onOpen }: { story: SituationStoryCardData; 
   const relatedItems = (story.relatedItems?.length
     ? story.relatedItems
     : [story.whatHappened, story.whyItMatters, story.watchNext].filter(Boolean)
-  ).filter((item) => !isEvidencePhrase(item) && item !== story.timing);
+  )
+    // Backstop: the adapter already strips engine state from these, but a
+    // story built elsewhere reaches this block too.
+    .map((item) => withoutEngineState(item))
+    .filter((item): item is string => Boolean(item) && !isEvidencePhrase(item) && item !== story.timing);
 
   return (
     <article className="editorial-lead-block overflow-hidden rounded-md border border-border bg-card/90 shadow-[0_18px_46px_rgba(0,0,0,0.22)]">
