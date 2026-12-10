@@ -286,7 +286,7 @@ app.use((req, res, next) => {
       }
       try {
         const result = await trackJob("daily-ops", () => runDailyOps({ sendEmailReport: true }));
-        console.log(`[daily-ops] Completed for ${result.date}: site=${result.site_health.last_status} email=${result.email_sent}`);
+        console.log(`[daily-ops] Completed for ${result.date}: site=${result.site_health.last_status} ${result.email_status}`);
       } catch (e: any) {
         console.error("[daily-ops] Scheduled run failed:", e.message);
       }
