@@ -345,7 +345,7 @@ const BIG10_SOURCES: SchoolSource[] = [
     tier: "P4",
     sidTwitter: "@OhioStateFB",
     pressReleaseFeed: "https://ohiostatebuckeyes.com/sports/football",
-    beatWriters: ["@PeteSampson_", "@TomMcCulloughKFJ"],
+    beatWriters: ["@PeteSampson_"],
   },
   {
     school: "Penn State",
@@ -354,7 +354,7 @@ const BIG10_SOURCES: SchoolSource[] = [
     tier: "P4",
     sidTwitter: "@PennStateFball",
     pressReleaseFeed: "https://gopsusports.com/sports/football",
-    beatWriters: ["@RyanMcFadden_PSU", "@Greg_Pickel"],
+    beatWriters: ["@Greg_Pickel"],
   },
   {
     school: "USC",
@@ -530,7 +530,7 @@ const ACC_SOURCES: SchoolSource[] = [
     tier: "P4",
     sidTwitter: "@TarHeelFootball",
     pressReleaseFeed: "https://goheels.com/sports/football",
-    beatWriters: ["@JimKreager_DHill", "@Steve_Wiseman_DNT"],
+    beatWriters: ["@Steve_Wiseman_DNT"],
   },
   {
     school: "NC State",

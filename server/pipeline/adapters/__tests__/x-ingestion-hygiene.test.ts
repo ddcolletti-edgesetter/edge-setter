@@ -9,7 +9,9 @@
  *  3. Tier2 does at most X_TIER2_FIRST_READS_PER_RUN first-read accounts a run
  *     (one run read ~213 posts, then X answered 402).
  *  4. Chris_Lowenstein (16 chars, HTTP 400 every poll) is out of the manifest;
- *     a startup check logs any invalid handle.
+ *     a startup check logs any invalid handle. The four other 16-character
+ *     handles (WilsonAlexander_, TomMcCulloughKFJ, RyanMcFadden_PSU,
+ *     JimKreager_DHill) are removed too; no handle anywhere may be invalid.
  *  5. The USAGE_CAP alert carries an ERROR token (Render showed it as info).
  */
 
@@ -306,16 +308,25 @@ describe("X handles", () => {
     expect(tierHandles("tier1")).toHaveLength(18);
   });
 
-  // Four tier2 handles are 16 characters too. They were not part of this
-  // change's scope (only Chris_Lowenstein was removed); the startup check logs
-  // them. Take each off this list once its handle is fixed or removed, and
-  // keep the list from growing.
-  const KNOWN_INVALID = ["WilsonAlexander_", "TomMcCulloughKFJ", "RyanMcFadden_PSU", "JimKreager_DHill"];
+  // Every handle that is polled or startup-checked: the manifest and each
+  // school's SID account. No allow-list: any handle over 15 characters or with
+  // characters X does not allow fails here.
+  // Not included: cfb-school-sources' beatWriters lists. No code reads them
+  // (nothing polls or checks them), and 33 of them are over 15 characters,
+  // waiting on correct handles from the owner.
+  const polledHandles = () => [
+    ...ALL_SOURCES.map(s => s.handle),
+    ...POWER4_SOURCES.map(s => s.sidTwitter),
+  ];
 
-  it("no manifest or SID handle is invalid beyond the four known tier2 ones", () => {
-    const bad = invalidXHandles([...ALL_SOURCES.map(s => s.handle), ...POWER4_SOURCES.map(s => s.sidTwitter)]);
-    expect(bad.map(b => b.handle).sort()).toEqual([...KNOWN_INVALID].sort());
-    expect(bad.every(b => b.reason === "16 characters (X allows at most 15)")).toBe(true);
+  it("no manifest or SID handle is invalid", () => {
+    expect(invalidXHandles(polledHandles())).toEqual([]);
+  });
+
+  it("the four 16-character handles are gone from the manifest and cfb-school-sources (beatWriters included)", () => {
+    const removed = ["wilsonalexander_", "tommcculloughkfj", "ryanmcfadden_psu", "jimkreager_dhill"];
+    const present = [...polledHandles(), ...POWER4_SOURCES.flatMap(s => s.beatWriters)].map(h => h.replace(/^@/, "").toLowerCase());
+    expect(present.filter(h => removed.includes(h))).toEqual([]);
   });
 
   it("invalidXHandles flags more than 15 characters and bad characters; 15 is fine", () => {
@@ -327,36 +338,25 @@ describe("X handles", () => {
 
   it("the startup check logs each invalid handle at error level", () => {
     const err = vi.spyOn(console, "error").mockImplementation(() => {});
-    const log = vi.spyOn(console, "log").mockImplementation(() => {});
-    expect(checkXHandlesAtStartup()).toBe(KNOWN_INVALID.length);
+    vi.spyOn(console, "log").mockImplementation(() => {});
     const lines = () => err.mock.calls.map(c => String(c[0]));
-    for (const h of KNOWN_INVALID) {
-      expect(lines()).toContain(
-        `[x-twitter] ERROR invalid X handle "${h}": 16 characters (X allows at most 15) — X answers HTTP 400 for it; fix x-source-manifest.ts / cfb-school-sources.ts`,
-      );
-    }
-
-    err.mockClear();
     ALL_SOURCES.push({ ...ALL_SOURCES[0], handle: "Chris_Lowenstein" });
+    ALL_SOURCES.push({ ...ALL_SOURCES[0], handle: "bad-handle" });
     try {
-      expect(checkXHandlesAtStartup()).toBe(KNOWN_INVALID.length + 1);
+      expect(checkXHandlesAtStartup()).toBe(2);
     } finally {
-      ALL_SOURCES.pop();
+      ALL_SOURCES.splice(ALL_SOURCES.length - 2, 2);
     }
-    expect(lines().some(l => l.startsWith('[x-twitter] ERROR invalid X handle "Chris_Lowenstein": 16 characters'))).toBe(true);
-    expect(log).not.toHaveBeenCalled(); // the "handles OK" line only when there are none
+    expect(lines()).toContain(
+      `[x-twitter] ERROR invalid X handle "Chris_Lowenstein": 16 characters (X allows at most 15) — X answers HTTP 400 for it; fix x-source-manifest.ts / cfb-school-sources.ts`,
+    );
+    expect(lines().some(l => l.startsWith('[x-twitter] ERROR invalid X handle "bad-handle": characters outside'))).toBe(true);
   });
 
-  it("with no invalid handle the startup check logs one OK line and no error", () => {
+  it("with the shipped manifest the startup check logs one OK line and no error", () => {
     const err = vi.spyOn(console, "error").mockImplementation(() => {});
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
-    const saved = ALL_SOURCES.slice();
-    ALL_SOURCES.splice(0, ALL_SOURCES.length, ...saved.filter(s => !KNOWN_INVALID.includes(s.handle)));
-    try {
-      expect(checkXHandlesAtStartup()).toBe(0);
-    } finally {
-      ALL_SOURCES.splice(0, ALL_SOURCES.length, ...saved);
-    }
+    expect(checkXHandlesAtStartup()).toBe(0);
     expect(err).not.toHaveBeenCalled();
     expect(logLines(log).filter(l => /^\[x-twitter\] handle check: \d+ handles OK$/.test(l))).toHaveLength(1);
   });
