@@ -43,6 +43,7 @@ import {
 } from "./situations-store";
 import type { SituationPublicConfirmation } from "./situations-contract";
 import { getPipelineDb } from "./store";
+import { withholdUnreadableCfbMarketSituations } from "./cfb-unreadable-codes";
 import {
   deriveSourceTiming,
   deriveSourceTrail,
@@ -262,7 +263,7 @@ export function listCanonicalSituationApiResponses(query: CanonicalSituationApiQ
   // by operationalVisibilityScore in JS, then slice to the requested limit.
   const isVisibilityOrder = query.orderBy === "operational_visibility_score";
   const requestedLimit = sanitizeLimit(query.limit);
-  const records = listCanonicalSituations({
+  const candidateRecords = listCanonicalSituations({
     league: normalizeUpper(query.league),
     sport: query.sport?.toLowerCase(),
     situation_type: query.situationType,
@@ -272,6 +273,10 @@ export function listCanonicalSituationApiResponses(query: CanonicalSituationApiQ
     limit: isVisibilityOrder ? Math.max(requestedLimit, CANDIDATE_POOL_SIZE) : query.limit,
   });
 
+  // Stopgap (cfb-unreadable-codes.ts): CFB market rows whose team codes a reader
+  // cannot read (legacy mascot slices, FCS slices like BIS) are not delivered on
+  // the list. The by-id route above is untouched.
+  const records = withholdUnreadableCfbMarketSituations(candidateRecords);
   if (records.length === 0) return [];
 
   const sig = situationsDataSignature();

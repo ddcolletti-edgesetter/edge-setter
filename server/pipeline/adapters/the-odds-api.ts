@@ -796,7 +796,7 @@ export async function ingestOdds(league: League): Promise<{ games: number; event
 
 /* ─── Team name → short code ──────────────────────────────── */
 
-const NAME_TO_CODE: Record<string, string> = {
+export const NAME_TO_CODE: Record<string, string> = {
   // NBA
   "Boston Celtics": "BOS", "Miami Heat": "MIA", "New York Knicks": "NYK",
   "Golden State Warriors": "GSW", "Los Angeles Lakers": "LAL",
