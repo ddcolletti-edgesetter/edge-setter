@@ -15,7 +15,7 @@ Edge Setter is a fully autonomous sports intelligence platform at **edgesetter.n
 - Email: Resend (**domain now verified as of May 3**)
 - Stack: TypeScript/Node.js backend, React/Tailwind/shadcn frontend
 - Admin base URL: https://edge-setter.onrender.com (not edgesetter.net)
-- Admin password: edgesetter-admin-2026
+- Admin password: set via the ADMIN_PASSWORD environment variable in Render (never commit it).
 - Pro test account: ddcolletti@gmail.com
 
 ---
