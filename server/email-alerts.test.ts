@@ -93,6 +93,29 @@ describe("alert email safety guard", () => {
     expect(getConfiguredAlertRecipients()).not.toContain(PERSONAL_EMAIL);
   });
 
+  // Pins today's behavior, unchanged on purpose: with RESEND_API_KEY unset,
+  // sendEmail logs "would send" and returns true. The admin Daily Ops page
+  // reads that value (summary.email_sent) and shows "Email: sent" in its run
+  // toast and an "Email Sent" badge, so changing the return here changes what
+  // that page tells the admin. Fix both together; this test will then flip.
+  it("without RESEND_API_KEY, an enabled alert reports sent (true) and never calls Resend", async () => {
+    delete process.env.RESEND_API_KEY;
+    process.env.EMAIL_ALERTS_ENABLED = "true";
+    const fetchMock = mockSuccessfulFetch();
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    const { sendAlertEmail } = await loadEmailModule();
+
+    const sent = await sendAlertEmail({
+      to: "ops@example.com",
+      subject: "Daily Ops",
+      html: "<p>test</p>",
+    });
+
+    expect(sent).toBe(true);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(logSpy).toHaveBeenCalledWith(expect.stringContaining("RESEND_API_KEY not set — would send"));
+  });
+
   it("suppresses enabled alert email when recipients are empty", async () => {
     process.env.EMAIL_ALERTS_ENABLED = "true";
     const fetchMock = mockSuccessfulFetch();

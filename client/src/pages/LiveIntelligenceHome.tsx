@@ -495,8 +495,9 @@ function situationToStoryCard(
     timingAdvantageLead: null,
     timingAdvantageKind: null,
     headline: slot === "lead" ? headline : shortHeadline,
-    // "Developing now": age and source count, not "NFL / KC / Trey Smith /
-    // Availability watch" (the kicker already says the league and type).
+    // "Developing now": the age, not "NFL / KC / Trey Smith / Availability
+    // watch" (the kicker already says the league and type). The source count
+    // is in the card's Source support cell.
     ...(slot === "rail" ? { contextLine: railContextLine(situation) } : {}),
     dek: slot === "rail" ? shortDeck : deck,
     label: slot === "lead" ? "Top story" : storyType,
@@ -1188,11 +1189,14 @@ export function selectHomepageLead(
   return selectHomepageHero(selectBoardLeadLinks(situations, gamesTable, now), gamesTable, now)?.situation ?? null;
 }
 
-/** "22h ago · Single report": the story's age and its distinct-source count. */
+/**
+ * "22h ago": the story's age. The distinct-source count used to follow it
+ * ("22h ago · Single report"), but the card's Source support cell prints the
+ * same count from the same field (sourceSummary.count =
+ * liveSignalDistinctSources), so every Developing-now card said it twice.
+ */
 function railContextLine(situation: IntelligenceSituation): string {
-  const age = situation.timing.freshnessLabel;
-  const count = liveSignalDistinctSources(situation.raw);
-  return [age, count ? reportCountText(count) : null].filter(Boolean).join(" · ");
+  return situation.timing.freshnessLabel;
 }
 
 /**

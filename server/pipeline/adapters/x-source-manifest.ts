@@ -178,7 +178,6 @@ export const CFB_RECRUITING: XSourceAccount[] = [
   { handle: "EvanHulbert_",    name: "Evan Hulbert",    outlet: "On3",           tier: "tier3", league: "CFB", domain: ["transfer","portal"],                    confidenceFloor: 72, notes: "On3 transfer portal specialist." },
   { handle: "JoeTipton",       name: "Joe Tipton",      outlet: "On3",           tier: "tier2", league: "CFB", domain: ["transfer","recruiting","commitment"],    confidenceFloor: 80, notes: "On3. Transfer portal and commitment breaking news." },
   { handle: "TaliaGoodman_",   name: "Talia Goodman",   outlet: "On3",           tier: "tier2", league: "CFB", domain: ["recruiting","transfer"],                 confidenceFloor: 78, notes: "On3 recruiting reporter." },
-  { handle: "WilsonAlexander_", name: "Wilson Alexander", outlet: "On3 / Rivals", tier: "tier2", league: "CFB", domain: ["recruiting","commitment"],              confidenceFloor: 78, notes: "On3/Rivals recruiting." },
   { handle: "SamSpiegelman",   name: "Sam Spiegelman",  outlet: "247Sports",     tier: "tier2", league: "CFB", domain: ["recruiting","commitment","SEC"],         confidenceFloor: 78, notes: "247Sports. SEC recruiting specialist." },
   { handle: "AriWasserman",    name: "Ari Wasserman",   outlet: "The Athletic",  tier: "tier2", league: "CFB", domain: ["transfer","coaching","Big10"],           confidenceFloor: 80, notes: "The Athletic. Big Ten focus." },
 ];
@@ -206,9 +205,7 @@ export const CFB_BEATS: XSourceAccount[] = [
 
   // ── Big Ten ──────────────────────────────────────────────────────────────────
   { handle: "PeteSampson_",    name: "Pete Sampson",    outlet: "The Athletic",  tier: "tier2", league: "CFB", teams: ["OSU"], domain: ["roster","coaching","injury"],    confidenceFloor: 82, notes: "Ohio State primary for The Athletic." },
-  { handle: "TomMcCulloughKFJ", name: "Tom McCullough", outlet: "Lettermen Row", tier: "tier2", league: "CFB", teams: ["OSU"], domain: ["roster","recruiting","injury"],  confidenceFloor: 78, notes: "Ohio State backup. Lettermen Row." },
   { handle: "nicklang247",     name: "Nick Baumgardner", outlet: "The Athletic", tier: "tier2", league: "CFB", teams: ["MICH"], domain: ["roster","injury","recruiting"], confidenceFloor: 80, notes: "Michigan primary for The Athletic." },
-  { handle: "RyanMcFadden_PSU", name: "Ryan McFadden",  outlet: "Penn Live",     tier: "tier2", league: "CFB", teams: ["PSU"], domain: ["roster","injury","recruiting"],  confidenceFloor: 78, notes: "Penn State primary." },
   { handle: "Greg_Pickel",     name: "Greg Pickel",     outlet: "Penn Live",     tier: "tier2", league: "CFB", teams: ["PSU"], domain: ["roster","injury"],             confidenceFloor: 76, notes: "Penn State backup." },
   { handle: "LindseyThiry",    name: "Lindsey Thiry",   outlet: "ESPN",          tier: "tier2", league: "CFB", teams: ["USC"], domain: ["roster","coaching","recruiting"], confidenceFloor: 80, notes: "USC primary for ESPN." },
   { handle: "TomTeleshow",     name: "Tom Teleshow",    outlet: "UCLA beat",     tier: "tier2", league: "CFB", teams: ["UCLA"], domain: ["roster","injury"],            confidenceFloor: 76, notes: "UCLA primary." },
@@ -228,7 +225,6 @@ export const CFB_BEATS: XSourceAccount[] = [
   { handle: "TimKiblerHerald", name: "Tim Kibler",      outlet: "Greenville Herald", tier: "tier2", league: "CFB", teams: ["CLEM"], domain: ["roster","injury","recruiting"], confidenceFloor: 78, notes: "Clemson primary." },
   { handle: "TomDNBC6",        name: "Tom D'Angelo",    outlet: "Palm Beach Post", tier: "tier2", league: "CFB", teams: ["FSU"], domain: ["roster","injury"],          confidenceFloor: 78, notes: "Florida State primary." },
   { handle: "CraigMissSun",    name: "Craig Davis",     outlet: "Miami Herald",  tier: "tier2", league: "CFB", teams: ["MIA"], domain: ["roster","injury","recruiting"], confidenceFloor: 76, notes: "Miami primary." },
-  { handle: "JimKreager_DHill", name: "Jim Kreager",   outlet: "Durham Herald Sun", tier: "tier2", league: "CFB", teams: ["UNC"], domain: ["roster","injury"],         confidenceFloor: 76, notes: "North Carolina primary." },
   { handle: "MattFortuna",     name: "Matt Fortuna",    outlet: "The Athletic",  tier: "tier2", league: "CFB", teams: ["CLEM","FSU","MIA","UNC"], domain: ["coaching","transfer","roster"], confidenceFloor: 80, notes: "The Athletic ACC coverage." },
 ];
 

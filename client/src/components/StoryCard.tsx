@@ -18,8 +18,8 @@ export interface StoryCardData {
   league: string;
   headline: string;
   /**
-   * The line under the headline, when the caller built one ("22h ago · Single
-   * report"). Without it the card prints its league / team / player / type.
+   * The line under the headline, when the caller built one (the homepage
+   * rail: "22h ago"). Without it the card prints its league / team / player / type.
    */
   contextLine?: string;
   dek?: string;

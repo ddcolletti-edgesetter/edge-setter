@@ -15,8 +15,9 @@ import { RENDERED_TEXT_WORD_LIMIT, wordCount } from "@/lib/sourceText";
  *    to say "single report" five ways: the "Single report / Needs more
  *    confirmation" sub-line, Evidence strength, Reports, Evidence, the chain's
  *    Reports/Evidence/Confidence steps and the "View evidence" tooltip.
- *  - Homepage "Developing now" cards: "22h ago · Single report" under the
- *    headline, not "NFL / KC / Trey Smith / Availability watch".
+ *  - Homepage "Developing now" cards: "22h ago" under the headline, not
+ *    "NFL / KC / Trey Smith / Availability watch". The source count prints
+ *    once, in the Source support cell (it used to follow the age as well).
  *  - "Stories to Watch" names the source: "… — OUT, per ESPN".
  */
 
@@ -105,7 +106,7 @@ describe("homepage: Developing now and Stories to Watch", () => {
     ...over,
   } as LiveSignal);
 
-  it("rail cards print age and source count; the watch tile names the source", async () => {
+  it("rail cards print the age under the headline and the source count once; the watch tile names the source", async () => {
     vi.mocked(useAuth).mockReturnValue({ email: null, user: null, isPro: false, authLoading: false, login: vi.fn(), logout: vi.fn() } as never);
     vi.mocked(fetchSignals).mockResolvedValue([
       story("lead", "Stephon Castle", "SAS", 2),
@@ -118,9 +119,15 @@ describe("homepage: Developing now and Stories to Watch", () => {
     await waitFor(() => expect(document.querySelectorAll(".story-card-rail").length).toBeGreaterThan(0));
 
     const contexts = Array.from(document.querySelectorAll(".story-card-rail .story-card-context")).map((el) => el.textContent);
-    expect(contexts).toContain("16h ago · Single report");
-    expect(contexts).toContain("20h ago · 2 reports");
+    expect(contexts).toContain("16h ago");
+    expect(contexts).toContain("20h ago");
     for (const line of contexts) expect(line).not.toMatch(/ \/ /);
+    // One count per card, in the Source support cell.
+    for (const rail of Array.from(document.querySelectorAll(".story-card-rail"))) {
+      const text = rail.textContent ?? "";
+      expect(text.match(/Source support/g) ?? []).toHaveLength(1);
+      expect(text.match(/Single report|\d+ reports?\b/g) ?? []).toHaveLength(1);
+    }
 
     const support = screen.getByTestId("homepage-lead-support-stack").textContent ?? "";
     expect(support).toMatch(/Stories to Watch.*— OUT, per (ESPN|Rotowire, Beat writer)/);
