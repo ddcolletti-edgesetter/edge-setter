@@ -12,3 +12,4 @@ server.log
 check-db.*
 *.patch.md
 qa-dark.*
+.claude/settings.local.json
