@@ -1,6 +1,6 @@
 /**
  * Transactional email via Resend.
- * Falls back to console log if RESEND_API_KEY is not set.
+ * Without RESEND_API_KEY nothing is sent: sendEmail warns and returns false.
  */
 import type { Signal } from "@shared/schema";
 import type { LiveSignal } from "./pipeline/types";
@@ -57,10 +57,21 @@ export async function sendAlertEmail(opts: AlertEmailOptions): Promise<boolean> 
 // Rate-limit guard: after a 429/403, skip all sends until this timestamp
 let _rateLimitedUntil = 0;
 
+/** Whether an email provider key is set. Without one, sendEmail sends nothing. */
+export function emailProviderConfigured(): boolean {
+  return RESEND_API_KEY.length > 0;
+}
+
+/**
+ * Returns true only when the provider accepted the message. With no provider
+ * key nothing is sent, so it returns false (it used to log "would send" and
+ * return true, which the Daily Ops page reported as "Email: sent").
+ */
 export async function sendEmail(opts: SendEmailOptions): Promise<boolean> {
   if (!RESEND_API_KEY) {
-    console.log(`[email] RESEND_API_KEY not set — would send to ${opts.to}: ${opts.subject}`);
-    return true;
+    const recipientCount = normalizeEmailRecipients(opts.to).length;
+    console.warn(`[email] not sent: no email provider configured (RESEND_API_KEY unset); subject="${opts.subject}"; recipient_count=${recipientCount}`);
+    return false;
   }
   if (Date.now() < _rateLimitedUntil) return false;
   try {

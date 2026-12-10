@@ -20,7 +20,7 @@
  */
 
 import { storage } from "./storage";
-import { getConfiguredAlertRecipients, sendAlertEmail } from "./email";
+import { emailAlertsEnabled, emailProviderConfigured, getConfiguredAlertRecipients, sendAlertEmail } from "./email";
 
 const BASE_URL  = process.env.BASE_URL ?? "https://edgesetter.net";
 
@@ -76,6 +76,27 @@ export interface DailyOpsSummary {
   funnel: FunnelSummary;
   top_actions: string[];
   email_sent: boolean;
+  /** "Email: sent" only when a send happened; otherwise "Email: not sent (<why>)". Not persisted. */
+  email_status: string;
+}
+
+/**
+ * The Daily Ops email line. "sent" only when the provider accepted the send;
+ * otherwise the first reason that applies, in the order sendAlertEmail checks.
+ */
+export function dailyOpsEmailStatus(input: {
+  readonly requested: boolean;
+  readonly sent: boolean;
+  readonly alertsEnabled: boolean;
+  readonly recipientCount: number;
+  readonly providerConfigured: boolean;
+}): string {
+  if (!input.requested) return "Email: not requested";
+  if (input.sent) return "Email: sent";
+  if (!input.alertsEnabled) return "Email: not sent (alerts disabled)";
+  if (input.recipientCount === 0) return "Email: not sent (no recipients configured)";
+  if (!input.providerConfigured) return "Email: not sent (no provider configured)";
+  return "Email: not sent (send failed)";
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -365,6 +386,7 @@ export async function runDailyOps(options: { sendEmailReport?: boolean } = {}): 
     funnel,
     top_actions,
     email_sent:   false,
+    email_status: "Email: not requested",
   };
 
   // Persist to DB
@@ -378,8 +400,15 @@ export async function runDailyOps(options: { sendEmailReport?: boolean } = {}): 
   // Email (optional — on by default if sendEmailReport not false)
   const shouldEmail = options.sendEmailReport !== false;
   if (shouldEmail) {
+    const recipients = getConfiguredAlertRecipients();
+    const statusFor = (sent: boolean) => dailyOpsEmailStatus({
+      requested: true,
+      sent,
+      alertsEnabled: emailAlertsEnabled(),
+      recipientCount: recipients.length,
+      providerConfigured: emailProviderConfigured(),
+    });
     try {
-      const recipients = getConfiguredAlertRecipients();
       const sent = await sendAlertEmail({
         to:      recipients,
         subject: `Edge Setter Daily Ops — ${date} [${site_health.last_status.toUpperCase()}]`,
@@ -387,15 +416,17 @@ export async function runDailyOps(options: { sendEmailReport?: boolean } = {}): 
         text:    formatEmailBody(summary),
       });
       summary.email_sent = sent;
+      summary.email_status = statusFor(sent);
       if (sent) {
-        agentLog("Email", runId, runId, `Daily ops email sent to ${recipients.length} configured recipient(s)`);
+        agentLog("Email", runId, runId, `${summary.email_status} to ${recipients.length} configured recipient(s)`);
         // Update email_sent in DB
         try { (storage as any).markDailyOpsSummaryEmailSent(runId); } catch {}
       } else {
-        agentLog("Email", runId, runId, `Daily ops email suppressed`);
+        agentLog("Email", runId, runId, summary.email_status);
       }
     } catch (e: any) {
-      agentLog("Email", runId, runId, `Email delivery failed`, e.message);
+      summary.email_status = statusFor(false);
+      agentLog("Email", runId, runId, summary.email_status, e.message);
       console.error("[daily-ops] Email failed:", e.message);
     }
   }
@@ -403,11 +434,11 @@ export async function runDailyOps(options: { sendEmailReport?: boolean } = {}): 
   console.log(
     `[daily-ops] Run ${runId}: date=${date} site=${site_health.last_status} ` +
     `ingested=${signal_pipeline.total_ingested} queue=${content_queue.pending_review} ` +
-    `drafts_pending=${content_queue.distribution_drafts_pending} email=${summary.email_sent}`,
+    `drafts_pending=${content_queue.distribution_drafts_pending} ${summary.email_status}`,
   );
 
   agentLog("Complete", runId, runId,
-    `Daily ops complete — date=${date} email=${summary.email_sent}`);
+    `Daily ops complete — date=${date} ${summary.email_status}`);
 
   return summary;
 }
