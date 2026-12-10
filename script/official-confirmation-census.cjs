@@ -26,6 +26,17 @@
  * set" (the PR now drops it at read time) and whose stored confidence still
  * includes the factor (not rewritten). "would_drop" = the confidence with the
  * factor removed (raw score; the API may cap it further).
+ *
+ * lifecycle_official (second section): how situations reached lifecycle state
+ * "official". situation_state_history stores metadata_json.trigger
+ * ("official_confirmation") but not the confirmation reason, so each such row's
+ * trigger_event_id → situation_events.raw_event_id → raw_events.payload is
+ * re-classified with a copy of public-confirmation.ts matchConfirmationSource
+ * (official / tier1_wire / no_match_now). It is TODAY's matcher on the stored
+ * payload: rows written before a later gate (own-RSS, sports_api) may classify
+ * differently from what fired at the time. "entries" = rows whose previous
+ * state was not official; "currently_official" = latest snapshot is official,
+ * classified by its most recent entry row.
  */
 const Database = require("better-sqlite3");
 
@@ -41,7 +52,7 @@ const EXAMPLES = Number(flag("examples") ?? 15);
 
 const db = new Database(dbPath, { readonly: true, fileMustExist: true });
 db.pragma("query_only = ON");
-for (const t of ["situations", "situation_snapshots", "situation_events", "raw_events"]) {
+for (const t of ["situations", "situation_snapshots", "situation_events", "situation_state_history", "raw_events"]) {
   if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(t)) {
     console.error(`missing table ${t}: is this pipeline.db?`);
     process.exit(2);
@@ -126,4 +137,69 @@ for (const row of latestSnap.iterate()) {
     });
   }
 }
+// ── lifecycle_official: which source drove each entry into "official" ──
+const WIRES = ["adam schefter", "ian rapoport", "shams charania", "adrian wojnarowski", "ken rosenthal",
+  "jeff passan", "jon heyman", "tom pelissero", "jay glazer", "jeremy fowler", "espn nfl", "espn nba",
+  "espn mlb", "ap sports", "nfl network"];
+function confirmationReason(sourceId, payloadText) {
+  let p = {};
+  try { p = JSON.parse(payloadText || "{}") || {}; } catch { p = {}; }
+  const entries = Array.isArray(p.sources) ? p.sources : [];
+  const names = [p.author, ...entries.map((s) => s && s.name), ...(Array.isArray(p.source_labels) ? p.source_labels : [])]
+    .filter((v) => typeof v === "string" && v.trim().length > 0);
+  const types = [...(Array.isArray(p.source_types) ? p.source_types : []), ...entries.map((s) => s && s.type)]
+    .filter((v) => typeof v === "string");
+  if (types.some((t) => /^official$|^official_source$|^team_official$|^league_official$/i.test(t)) ||
+      names.some((n) => /\bofficial\b/i.test(n))) return "official";
+  if (types.some((t) => t.toLowerCase() === "league_api" || t.toLowerCase() === "sports_api")) return "no_match_now";
+  if ((typeof sourceId === "string" && sourceId.startsWith("rss_")) ||
+      (typeof p.rss_feed === "string" && p.rss_feed.trim().length > 0) ||
+      entries.some((s) => s && typeof s.id === "string" && s.id.startsWith("rss_"))) return "no_match_now";
+  const tier = String(p.source_tier ?? p.tier ?? p.trust_tier ?? "");
+  if (tier && tier !== "tier1") return "no_match_now";
+  return names.some((n) => WIRES.some((w) => n.toLowerCase().includes(w))) ? "tier1_wire" : "no_match_now";
+}
+const lc = {
+  official_confirmation_rows: 0, entries: 0,
+  entries_by_reason: {}, entries_by_league_type: {},
+  currently_official: 0, currently_official_by_reason: {},
+  wire_examples: [],
+};
+const historyRows = db.prepare(`
+  SELECT h.situation_id, h.previous_state, h.new_state, h.trigger_event_id, h.created_at,
+         s.league, s.situation_type, e.raw_event_id, r.source_id, r.payload
+  FROM situation_state_history h
+  JOIN situations s ON s.situation_id = h.situation_id
+  LEFT JOIN situation_events e ON e.event_id = h.trigger_event_id
+  LEFT JOIN raw_events r ON r.id = e.raw_event_id
+  WHERE h.new_state = 'official' AND json_extract(h.metadata_json, '$.trigger') = 'official_confirmation'
+  ORDER BY h.situation_id, h.created_at ASC, h.history_id ASC`);
+const lastEntry = new Map();
+for (const h of historyRows.iterate()) {
+  lc.official_confirmation_rows++;
+  if (h.previous_state === "official") continue;
+  lc.entries++;
+  const reason = !h.raw_event_id ? "trigger_event_missing" : h.payload == null ? "raw_row_missing" : confirmationReason(h.source_id, h.payload);
+  lc.entries_by_reason[reason] = (lc.entries_by_reason[reason] || 0) + 1;
+  const key = `${h.league}/${h.situation_type}/${reason}`;
+  lc.entries_by_league_type[key] = (lc.entries_by_league_type[key] || 0) + 1;
+  lastEntry.set(h.situation_id, { reason, at: h.created_at, league: h.league, type: h.situation_type, source_id: h.source_id });
+}
+const latestState = db.prepare(`
+  SELECT s.situation_id,
+         (SELECT lifecycle_state FROM situation_snapshots ss WHERE ss.situation_id = s.situation_id
+            ORDER BY ss.created_at DESC, ss.snapshot_id ASC LIMIT 1) AS lifecycle_state
+  FROM situations s`);
+for (const row of latestState.iterate()) {
+  if (row.lifecycle_state !== "official") continue;
+  lc.currently_official++;
+  const entry = lastEntry.get(row.situation_id);
+  const reason = entry ? entry.reason : "no_official_confirmation_row";
+  lc.currently_official_by_reason[reason] = (lc.currently_official_by_reason[reason] || 0) + 1;
+  if (reason === "tier1_wire" && lc.wire_examples.length < EXAMPLES) {
+    lc.wire_examples.push({ situation_id: row.situation_id, league: entry.league, type: entry.type, entered_official_at: entry.at, source_id: entry.source_id });
+  }
+}
+out.lifecycle_official = lc;
+
 console.log(JSON.stringify(out, null, 2));

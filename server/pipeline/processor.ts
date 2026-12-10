@@ -849,19 +849,34 @@ export function processCanonicalSituationSafe(raw: RawEvent, signal: LiveSignal,
   }
 }
 
+/**
+ * The lifecycle trigger a confirmation-source match earns. "official" only;
+ * a tier1 wire earns none. Kill switch: LIFECYCLE_WIRE_OFFICIAL=on (read per
+ * call) restores the old behavior, where any match, wire included, did.
+ */
+export function officialLifecycleTrigger(
+  match: ReturnType<typeof matchConfirmationSource>,
+): "official_confirmation" | undefined {
+  if (!match) return undefined;
+  if (match.reason === "official") return "official_confirmation";
+  return process.env.LIFECYCLE_WIRE_OFFICIAL === "on" ? "official_confirmation" : undefined;
+}
+
 function evolveAndConfirmSituation(
   raw: RawEvent,
   signal: LiveSignal,
   normalized: ReturnType<typeof rawEventToNormalizedEvent>,
   validatorAgreement: number,
 ): void {
-  // Confirmation sources (official feeds, tier1 wires) close the verification
-  // loop — drive the lifecycle to "official" instead of generic evidence_added.
+  // Only a real official source (team/league feed, "... Official") drives the
+  // lifecycle to "official". A tier1 wire report (Schefter, Rapoport, ...) is a
+  // public pickup, not an official confirmation: it takes the normal evidence
+  // path, and still records publicConfirmation below exactly as before.
   const confirmationSource = matchConfirmationSource(raw);
   const evolution = evolveCanonicalSituation({
     event: normalized,
     confidence_input: confidenceInputFromRawEvent(raw, signal, validatorAgreement),
-    lifecycle_trigger: confirmationSource ? "official_confirmation" : undefined,
+    lifecycle_trigger: officialLifecycleTrigger(confirmationSource),
     player_espn_id: playerEspnIdFromRaw(raw),
     player_jersey: playerJerseyFromRaw(raw),
   });
