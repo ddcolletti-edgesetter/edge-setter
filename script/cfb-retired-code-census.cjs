@@ -3,6 +3,14 @@
  * READ-ONLY census: CFB situations still carrying a retired mascot-slice team code.
  *
  *   node script/cfb-retired-code-census.cjs <pipeline.db> [--now=ISO]
+ *   node script/cfb-retired-code-census.cjs <pipeline.db> --upcoming-unreadable [--days=45] [--now=ISO]
+ *
+ * --upcoming-unreadable: CFB games kicking off in (now, now + --days] with a
+ *   code a reader cannot read, the rule server/pipeline/cfb-unreadable-codes.ts
+ *   withholds on (stopgap): a side's code must equal NAME_TO_CODE[name], else
+ *   ESPN's abbreviation (letters and digits), computed from that side's stored
+ *   NAME. No name, or only the mascot-slice fallback, is unreadable. A token is
+ *   never mapped by itself. Lists each game with both sides.
  *
  * Run from anywhere; the code tables are read from this repo's source (see
  * below), so the script must sit in a checkout of the deployed commit (Render:
@@ -63,6 +71,8 @@ Prints JSON to stdout, including the retired list it derived.
 
   <pipeline.db>  path to the pipeline database (Render: /var/data/pipeline.db)
   --now=ISO      evaluate "upcoming" against this time instead of the clock
+  --upcoming-unreadable  list upcoming CFB games with an unreadable code instead
+  --days=N       window for --upcoming-unreadable (default 45)
   --help         show this help`;
 
 const args = process.argv.slice(2);
@@ -161,6 +171,16 @@ function currentCode(name) {
   const code = team ? cleanAbbr(team.abbr) : "";
   return code || mascotSlice(name);
 }
+/** Mirror of cfb-unreadable-codes.ts readableCfbCode: the #152 code without the mascot-slice fallback. */
+function readableCode(name) {
+  const trimmed = typeof name === "string" ? name.trim() : "";
+  if (!trimmed) return null;
+  const mapped = T.handMap.get(trimmed);
+  if (mapped) return mapped;
+  const team = cfbTeamFor(T.aliases.get(trimmed) ?? trimmed);
+  const code = team ? cleanAbbr(team.abbr) : "";
+  return code || null;
+}
 /** Mirror of odds-team-codes.ts legacyTeamCode. */
 const legacyCode = (name) => T.handMap.get(name) ?? mascotSlice(name);
 
@@ -204,6 +224,50 @@ const hasNames = gameCols.has("home_team_name") && gameCols.has("away_team_name"
 const hasResolution = tableExists("situation_game_resolution");
 
 log(`reading ${dbPath} (readonly, query_only); ${RETIRED.size} retired tokens`);
+
+if (args.includes("--upcoming-unreadable")) {
+  const days = Number(flag("days") ?? 45);
+  if (!Number.isFinite(days) || days <= 0) {
+    console.error(`--days must be a positive number: ${flag("days")}`);
+    process.exit(2);
+  }
+  const until = NOW + days * 86_400_000;
+  const rows = db
+    .prepare(
+      `SELECT id, home_team, away_team, game_time, ${hasNames ? "home_team_name, away_team_name" : "NULL AS home_team_name, NULL AS away_team_name"}
+         FROM games WHERE league = 'CFB' ORDER BY game_time, id`,
+    )
+    .all();
+  const side = (code, name) => {
+    const token = String(code ?? "").trim().toUpperCase();
+    const readable = readableCode(name);
+    const reason = !token ? "no_code" : !name || !String(name).trim() ? "no_name" : readable == null ? "slice_only" : readable !== token ? "not_current_code" : null;
+    return { code: token || null, name: name ?? null, readable_code: readable, unreadable: reason };
+  };
+  const games = [];
+  let upcoming = 0;
+  for (const g of rows) {
+    const t = Date.parse(g.game_time ?? "");
+    if (!Number.isFinite(t) || t <= NOW || t > until) continue;
+    upcoming++;
+    const away = side(g.away_team, g.away_team_name);
+    const home = side(g.home_team, g.home_team_name);
+    if (away.unreadable || home.unreadable) games.push({ id: g.id, game_time: g.game_time, away, home });
+  }
+  console.log(JSON.stringify({
+    generated_at: new Date().toISOString(),
+    now: new Date(NOW).toISOString(),
+    database: { file: path.basename(dbPath), readonly: true, query_only: true, games_have_name_columns: hasNames },
+    mode: "upcoming-unreadable",
+    window_days: days,
+    rule: "side readable iff code == NAME_TO_CODE[name] ?? ESPN abbr(name); no name or slice-only = unreadable; never by token alone",
+    upcoming_cfb_games: upcoming,
+    unreadable_games: games.length,
+    games,
+  }, null, 2));
+  db.close();
+  process.exit(0);
+}
 
 const situations = db
   .prepare(

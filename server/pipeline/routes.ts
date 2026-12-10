@@ -44,6 +44,7 @@ import {
 import { processRawEvents, processOne } from "./processor";
 import { runIngestionCycle } from "./ingestion";
 import { type CanonicalSituationOrderBy } from "./situations-api";
+import { withholdUnreadableCfbLineMoves } from "./cfb-unreadable-codes";
 import { getSituationById, getSituationsPayload } from "./situations-cache";
 import { ingestNFLInjuries } from "./adapters/espn-nfl";
 import { ingestCFBInjuries } from "./adapters/espn-cfb";
@@ -260,6 +261,9 @@ export function registerPipelineRoutes(app: Express) {
     if (band) signals = signals.filter((s) => s.score_band === band);
     if (type) signals = signals.filter((s) => s.signal_type === type);
     if (needsPostFilter) signals = signals.slice(0, limit);
+    // Stopgap (cfb-unreadable-codes.ts): CFB line moves whose team codes a reader
+    // cannot read are not delivered. Stored rows untouched; /:id below unchanged.
+    signals = withholdUnreadableCfbLineMoves(signals);
     // Recompute urgency at delivery so a finished/aged game never reads as
     // URGENT/WATCH (stored rows unchanged).
     // line_move_first_received_at: see attachLineMoveFirstReceivedAt.
