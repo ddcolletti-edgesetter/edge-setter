@@ -5,7 +5,7 @@ import type { Sport } from "@/lib/leagueModifiers";
 import type { CanonicalSituation } from "@/lib/situationsApi";
 import { hasCleanPublicTeamIdentity, hasCleanPublicText, hasMalformedPublicMatchup, isValidTeamToken, publicFallbackLabel, storyTitleHasValidPlayerName } from "@/lib/publicDisplayHygiene";
 import { deriveSignalVerificationState } from "@/lib/signalVerification";
-import { withoutEngineRationale } from "@/lib/engineRationale";
+import { withoutEngineRationale, withoutEngineState } from "@/lib/engineRationale";
 import { evidenceCountText, humanizeSignalType, marketFocusHeadline, publicConfidenceLabel, publicLifecycleLabel, publicStoryText, publicTimingLabel, publicUrgencyLabel, isGenericUncertaintyLine, verifiedClaimIsBacked } from "@/lib/storyLanguage";
 import { toTeamAbbr } from "@/components/v2/SportVisuals";
 import { cfbGamesSchool, storedGameNames, teamDisplayLabel, teamDisplayName } from "@/lib/teamDisplayNames";
@@ -649,12 +649,15 @@ export function toSituationStoryCardData(
 const mappedVerification = rawVerification === "monitoring" ? "Developing" : rawVerification;
 const verification = publicStoryText(mappedVerification, row.league);
   const headline = editorialHeadline(row, matchup);
-  const whatHappened = storyWhatHappened(row);
+  // Every story line below passes through withoutEngineState: a card's story
+  // text says what happened to the team or player, never where the engine's
+  // lifecycle or confidence machine stands. See withoutEngineState in lib/engineRationale.
+  const whatHappened = withoutEngineState(storyWhatHappened(row));
   // Both are built from row.subtitle, so on most cards the deck printed the
   // exact sentence the "What happened" tile printed a few pixels below it.
   // The deck is plain too, and says nothing the headline already said.
-  const dek = dedupeAgainst(dedupeAgainst(plainLine(editorialDeck(row, headline)), whatHappened), headline);
-  const whyItMatters = storyWhyItMatters(row);
+  const dek = withoutEngineState(dedupeAgainst(dedupeAgainst(plainLine(editorialDeck(row, headline)), whatHappened), headline));
+  const whyItMatters = withoutEngineState(storyWhyItMatters(row));
   // No placeholder: when none of the three parts resolved there is nothing we
   // know about this story that we did not know about every other one, and a
   // tile reading "EdgeSetter is monitoring source support, timing, confidence,
@@ -674,7 +677,7 @@ const verification = publicStoryText(mappedVerification, row.league);
   // "Timing check pending" placeholder, which is not a thing we know.
   if (timing && (row.timingStageLabel ?? row.timingAdvantage ?? row.marketMove)) knownParts.push(timing);
   const edgeSetterKnows = knownParts.length ? cleanStoryLine(knownParts.join(" / ")) : undefined;
-  const watchNext = storyWatchNext(row);
+  const watchNext = withoutEngineState(storyWatchNext(row));
 
   return {
     id: row.id,
@@ -770,6 +773,53 @@ function storyTimingLabel(row: SituationRowData, gameMatch: StoryGameMatch | und
 
 export function toSituationStoryCards(rows: SituationRowData[], games?: readonly AnyBoardGame[]) {
   return rows.map((row) => toSituationStoryCardData(row, games));
+}
+
+/**
+ * A report count or evidence stage on its own ("2 reports", "Single report /
+ * Needs more confirmation"). True of the evidence, not a fact about the story.
+ */
+const EVIDENCE_COUNT_LINE = /^(?:single (?:report|source)|\d+ (?:reports?|sources?)|needs more confirmation|source check pending)\b/i;
+
+export function isEvidenceCountLine(text?: string | null): boolean {
+  return EVIDENCE_COUNT_LINE.test(String(text ?? "").trim());
+}
+
+/**
+ * Whether a card has at least one line of real fact: who, what or status.
+ *
+ * A status is the designation badge the card is allowed to print. Otherwise a
+ * fact is a story line (deck, What happened, Why it matters, Watch next, or a
+ * related item) that is still there after engine state is removed
+ * (withoutEngineState), and that is not a report count, a bare designation word
+ * or the headline said again.
+ *
+ * The headline does not count on its own. "Saquon Barkley injury" names a
+ * player and a category; with nothing under it, the card says only that an
+ * injury story exists.
+ */
+export function storyCardHasFact(card: SituationStoryCardData): boolean {
+  if (card.injuryDesignation) return true;
+  const lines = [card.dek, card.whatHappened, card.whyItMatters, card.watchNext, ...(card.relatedItems ?? [])];
+  return lines.some((line) => {
+    const text = withoutEngineState(line);
+    if (!text || isEvidenceCountLine(text) || BARE_DESIGNATION.test(text)) return false;
+    return !lineRepeatsTitle(card.headline, text) && text.toLowerCase() !== card.headline.toLowerCase();
+  });
+}
+
+/**
+ * storyCardHasFact for a board situation, through the card every board builds
+ * for it. A row the card builder cannot read counts as having a fact: this only
+ * ever demotes, and a malformed row must not change who leads or break the
+ * board's lead selection.
+ */
+export function situationHasStoryFact(situation: BoardSituation): boolean {
+  try {
+    return storyCardHasFact(toSituationStoryCardData(toSituationRowData(situation)));
+  } catch {
+    return true;
+  }
 }
 
 export function toQuietLeagueLeadStory(league: "MLB" | "NBA"): SituationStoryCardData {
@@ -1616,14 +1666,18 @@ function situationDek(row: SituationRowData): string | undefined {
 function relatedWatchItems(row: SituationRowData, lines: { headline: string; whatHappened?: string; whyItMatters: string; watchNext: string }) {
   // The headline is not one of them. The lead block prints this list directly
   // under the headline, and its first entry used to be the headline again.
+  //
+  // The timing stage is not one of them either. It is always a lifecycle word
+  // ("official confirmation", "public confirmation", "Market moving"), and the
+  // Timing pill prints the card's timing already. On prod (2026-12-10) the NFL
+  // lead, Saquon Barkley (PHI), had no other line, so cleanStoryLine's
+  // "official confirmation" → "official update" was the lead's entire body.
   const items = [
     lines.watchNext,
     row.sourceProgressLabel ? cleanStoryLine(row.sourceProgressLabel) : undefined,
-    // "public confirmation" used to be rewritten to "ES Agents verified" here.
-    // It is the canonical lifecycle word, not a check anyone named, so it is
-    // printed as itself. See verifiedTimingStage.
-    row.timingStageLabel ? cleanStoryLine(row.timingStageLabel) : undefined,
-  ].filter((item): item is string => Boolean(item) && !isSameClaim(item, lines.headline));
+  ]
+    .map((item) => withoutEngineState(item))
+    .filter((item): item is string => Boolean(item) && !isSameClaim(item as string, lines.headline));
   return Array.from(new Set(items.map((item) => tightenSentence(item)))).slice(0, 4);
 }
 
