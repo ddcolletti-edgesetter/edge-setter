@@ -17,6 +17,11 @@ vi.mock("./storage", () => ({
   }),
 }));
 
+// The X line reads x_usage_daily through the adapter; keep the test off pipeline.db.
+vi.mock("./pipeline/adapters/x-twitter", () => ({
+  getXUsageToday: () => ({ day: "2026-12-11", posts_read: 42, requests: 7, unit_price_usd: 0.005, est_cost_usd: 0.21 }),
+}));
+
 async function loadDailyOps() {
   vi.resetModules();
   return import("./daily-ops");
@@ -67,6 +72,13 @@ describe("runDailyOps email wording", () => {
     expect(agentLogs.join("\n")).not.toMatch(/Email: sent/);
   });
 
+  it("carries one X line: posts read today / X_DAILY_POST_BUDGET", async () => {
+    delete process.env.X_DAILY_POST_BUDGET;
+    const { runDailyOps } = await loadDailyOps();
+    const summary = await runDailyOps({ sendEmailReport: false });
+    expect(summary.x_posts_read).toBe("X posts read today: 42 / 500");
+  });
+
   it("provider accepted the send: email_sent true and 'Email: sent'", async () => {
     process.env.RESEND_API_KEY = "test_resend_key";
     process.env.EMAIL_ALERTS_ENABLED = "true";
@@ -81,6 +93,8 @@ describe("runDailyOps email wording", () => {
     expect(summary.email_sent).toBe(true);
     expect(summary.email_status).toBe("Email: sent");
     expect(agentLogs.some((m) => m.startsWith("Email: sent to 1 configured recipient"))).toBe(true);
+    const sentBody = JSON.parse((fetchMock.mock.calls[0] as any)[1].body);
+    expect(sentBody.text).toContain("X posts read today: 42 / 500");
   });
 
   it("provider rejected the send: 'Email: not sent (send failed)', never 'sent'", async () => {
