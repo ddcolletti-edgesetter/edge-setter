@@ -78,6 +78,22 @@ export interface DailyOpsSummary {
   email_sent: boolean;
   /** "Email: sent" only when a send happened; otherwise "Email: not sent (<why>)". Not persisted. */
   email_status: string;
+  /** "X posts read today: N / budget" from the persisted x_usage_daily row. Not persisted. */
+  x_posts_read: string;
+}
+
+/** The Daily Ops X line. Loaded lazily so this module does not open pipeline.db
+ *  at import time; a failure prints "unavailable" instead of failing the run. */
+async function buildXPostsReadLine(): Promise<string> {
+  try {
+    const [{ getXUsageToday }, { xDailyBudgetConfig, formatXPostsReadLine }] = await Promise.all([
+      import("./pipeline/adapters/x-twitter"),
+      import("./pipeline/adapters/x-daily-budget"),
+    ]);
+    return formatXPostsReadLine(getXUsageToday().posts_read, xDailyBudgetConfig());
+  } catch (e: any) {
+    return `X posts read today: unavailable (${e?.message ?? "error"})`;
+  }
 }
 
 /**
@@ -320,6 +336,7 @@ Review required:  ${p.review_required}
 Rejected:         ${p.rejected}
 Pending:          ${p.pending}
 Last signal at:   ${p.last_signal_at ?? "N/A"}
+${summary.x_posts_read}
 
 ━━━━━━━━━━━━━━━━━━━━━━━━
 CONTENT QUEUE
@@ -387,6 +404,7 @@ export async function runDailyOps(options: { sendEmailReport?: boolean } = {}): 
     top_actions,
     email_sent:   false,
     email_status: "Email: not requested",
+    x_posts_read: await buildXPostsReadLine(),
   };
 
   // Persist to DB

@@ -28,6 +28,10 @@
  *     (default 48), and older posts are dropped by their own published time
  *   - Tier2 does at most X_TIER2_FIRST_READS_PER_RUN (default 8) first reads a run
  *   - Every run logs reads / matched / created / dropped by reason (also the SID batch)
+ *   - Daily post budget (x-daily-budget.ts): X_DAILY_POST_BUDGET posts read per UTC
+ *     day (default 500, "off" disables), counted in the persisted x_usage_daily row.
+ *     Tier2 + SID stop at X_NON_TIER1_BUDGET_PCT (default 70) of it; tier1 polls to
+ *     100%. Spent budget logs one warning per UTC day and never touches the 402 path.
  */
 
 import {
@@ -51,6 +55,7 @@ import {
 } from "./x-source-manifest";
 import { XRateBudget, type XPool, type XRateBudgetSnapshot } from "./x-rate-budget";
 import { POWER4_SOURCES } from "./cfb-school-sources";
+import { xDailyBudgetConfig, xBudgetAllows, xPoolPostLimit, type XDailyBudgetConfig } from "./x-daily-budget";
 
 const BEARER_TOKEN = process.env.TWITTER_BEARER_TOKEN;
 const X_API_BASE   = "https://api.twitter.com/2";
@@ -82,7 +87,7 @@ const _budget = new XRateBudget({
 /** Budget check for the CFB school SID X polling, which fetches through this
  *  module but has its own pool. */
 export function xSearchRateLimited(pool: XPool = "sid"): boolean {
-  return !BEARER_TOKEN || isXUsageCapped() || !_budget.canSpend(pool);
+  return !BEARER_TOKEN || isXUsageCapped() || !_budget.canSpend(pool) || xDailyBudgetBlocks(pool);
 }
 
 function rateHeaders(res: Response) {
@@ -178,6 +183,7 @@ export interface XFetchStats {
   auth_error: number;     // 401 / 403 — token rejected / forbidden
   usage_cap: number;      // 402 — credits depleted / billing
   usage_cap_skipped: number; // not sent because a 402 is still in effect
+  daily_budget_skipped: number; // not sent because the day's post budget is spent (not a 402)
   http_error: number;     // other non-2xx
   network_error: number;  // fetch threw
   last_error?: string;    // most recent classified failure + body snippet
@@ -185,7 +191,7 @@ export interface XFetchStats {
 
 const _fetchStats: XFetchStats = {
   ok: 0, empty: 0, no_token: 0, rate_limited: 0,
-  auth_error: 0, usage_cap: 0, usage_cap_skipped: 0, http_error: 0, network_error: 0,
+  auth_error: 0, usage_cap: 0, usage_cap_skipped: 0, daily_budget_skipped: 0, http_error: 0, network_error: 0,
 };
 
 export function getXFetchStats(): XFetchStats { return { ..._fetchStats }; }
@@ -336,6 +342,54 @@ function recordUsage(posts: number): void {
   try { addXUsage(_usage.day, posts, 1); } catch { /* the log line still has the in-memory count */ }
 }
 
+// ─── Daily post budget ────────────────────────────────────────────────────────
+// A hard cap on posts read per UTC day (see x-daily-budget.ts). It reads the
+// same persisted counter as the cost estimate, so a deploy does not reset it.
+// Spent budget is not an outage: it never sets _usageCap, logs one warning per
+// UTC day per stage, and polling resumes by itself when the day rolls over.
+
+/** search/recent page size for a request, as sent (minimum 10, maximum 100). */
+function pageSizeFor(maxResults?: number): number {
+  return Math.max(10, Math.min(maxResults ?? 10, 100));
+}
+
+const _budgetWarned = { day: "", nonTier1: false, tier1: false };
+
+function noteDailyBudgetSpent(cfg: XDailyBudgetConfig, pool: XPool): void {
+  if (_budgetWarned.day !== _usage.day) {
+    _budgetWarned.day = _usage.day;
+    _budgetWarned.nonTier1 = false;
+    _budgetWarned.tier1 = false;
+  }
+  const stage = pool === "tier1" ? "tier1" : "nonTier1";
+  if (_budgetWarned[stage]) return;
+  _budgetWarned[stage] = true;
+  const limit = xPoolPostLimit(cfg, pool);
+  if (stage === "tier1") {
+    console.warn(
+      `[x-twitter] WARN daily post budget spent: ${_usage.posts} of ${cfg.budget} posts read on ${_usage.day} UTC ` +
+      `(X_DAILY_POST_BUDGET) — all X polling stopped until 00:00 UTC. Not a 402; no outage alert.`,
+    );
+  } else {
+    console.warn(
+      `[x-twitter] WARN daily post budget: tier-2 and SID stopped for the rest of ${_usage.day} UTC — ` +
+      `${_usage.posts} posts read, their limit is ${limit} (${cfg.nonTier1Pct}% of ${cfg.budget}, X_NON_TIER1_BUDGET_PCT). ` +
+      `Tier-1 keeps polling up to ${cfg.budget}.`,
+    );
+  }
+}
+
+/** True when the day's post budget leaves no room for a `pageSize` request from
+ *  this pool. Logs the one warning for the day when it first says so. */
+export function xDailyBudgetBlocks(pool: XPool, pageSize = 10): boolean {
+  const cfg = xDailyBudgetConfig();
+  if (cfg.budget === null) return false;
+  syncUsageDay();
+  if (xBudgetAllows(cfg, pool, _usage.posts, pageSize)) return false;
+  noteDailyBudgetSpent(cfg, pool);
+  return true;
+}
+
 export function getXUsageToday(): { day: string; posts_read: number; requests: number; unit_price_usd: number; est_cost_usd: number } {
   syncUsageDay();
   return {
@@ -423,6 +477,7 @@ export async function fetchRecentTweetsDetailed(
   if (!BEARER_TOKEN) { _fetchStats.no_token++; return NOT_SENT(); }
   if (isXUsageCapped()) { _fetchStats.usage_cap_skipped++; return NOT_SENT(); }
   if (!_budget.canSpend(pool)) { _fetchStats.rate_limited++; return NOT_SENT(); }
+  if (xDailyBudgetBlocks(pool, pageSizeFor(opts.maxResults))) { _fetchStats.daily_budget_skipped++; return NOT_SENT(); }
 
   ensureXStateLoaded();
   const handleKey = handleKeyOf(username);
@@ -436,7 +491,7 @@ export async function fetchRecentTweetsDetailed(
       query: `from:${username} -is:retweet -is:reply`,
       // search/recent's minimum is 10, so a first read cannot ask for a smaller
       // page; start_time below bounds it by age instead.
-      max_results: String(Math.max(10, Math.min(opts.maxResults ?? 10, 100))),
+      max_results: String(pageSizeFor(opts.maxResults)),
       "tweet.fields": "created_at,author_id",
     });
     if (sinceId) params.set("since_id", sinceId);
@@ -882,6 +937,8 @@ export interface XIngestResult {
   rate_limited: boolean;
   /** Stopped because X answered 402 (credits depleted). */
   usage_capped: boolean;
+  /** Stopped (or skipped) because the day's post budget is spent for this pool. Not a 402. */
+  daily_budget_spent: boolean;
   polled: number;
   accounts: number;
   /** Posts X returned (billed), and how each one ended. */
@@ -906,7 +963,7 @@ function sourcesFor(tier: "tier1" | "tier2", league?: "NFL" | "CFB"): XSourceAcc
 }
 
 const EMPTY_RESULT = (accounts: number): XIngestResult => ({
-  created: 0, skipped: 0, noise: 0, rate_limited: false, usage_capped: false, polled: 0, accounts,
+  created: 0, skipped: 0, noise: 0, rate_limited: false, usage_capped: false, daily_budget_spent: false, polled: 0, accounts,
   tally: newXReadTally(), first_reads: 0, first_reads_deferred: 0,
 });
 
@@ -942,6 +999,13 @@ async function runPool(
     console.warn(`[x-twitter] ${label}: skipped — X usage cap (402) in effect until ${getXUsageCapState().retry_at}`);
     return result;
   }
+  if (xDailyBudgetBlocks(pool)) {
+    // The warning is logged once per UTC day by xDailyBudgetBlocks; this line is
+    // the ordinary per-run status at info level.
+    result.daily_budget_spent = true;
+    console.log(`[x-twitter] ${label}: skipped — daily post budget spent for ${pool} (${getXUsageToday().posts_read} posts read today)`);
+    return result;
+  }
   ensureXStateLoaded();
 
   let cap = Math.min(unique.length, _budget.runCap(pool, X_POOL_CADENCE_MS[pool]));
@@ -965,6 +1029,7 @@ async function runPool(
   for (let j = 0; j < unique.length && result.polled < cap; j++) {
     if (isXUsageCapped()) { result.usage_capped = true; break; }
     if (!_budget.canSpend(pool)) { result.rate_limited = true; break; }
+    if (xDailyBudgetBlocks(pool)) { result.daily_budget_spent = true; break; }
     visited = j + 1;
     const source = unique[(start + j) % unique.length];
     const firstRead = isFirstReadHandle(source.handle);
@@ -995,7 +1060,7 @@ async function runPool(
   console.log(
     `[x-twitter] ${label}: polled ${result.polled}/${unique.length} accounts from #${start + 1} (run cap ${cap}) — ` +
     `${result.created} created, ${result.skipped} skipped, ${result.noise} noise filtered` +
-    `${result.usage_capped ? " [USAGE CAP 402 — cycle stopped]" : ""}${result.rate_limited ? " [BUDGET SPENT]" : ""} · ` +
+    `${result.usage_capped ? " [USAGE CAP 402 — cycle stopped]" : ""}${result.rate_limited ? " [BUDGET SPENT]" : ""}${result.daily_budget_spent ? " [DAILY POST BUDGET SPENT]" : ""} · ` +
     `pool ${b.pools[pool].used}/${b.pools[pool].allowance} of window limit ${b.limit} (${b.limit_source}), endpoint remaining ${b.endpoint_remaining ?? "?"}`,
   );
   const capNote = Number.isFinite(firstReadCap) ? ` of cap ${firstReadCap}, ${result.first_reads_deferred} deferred` : "";
@@ -1046,6 +1111,7 @@ export function __resetXStateForTests(): void {
   _cursor.tier1 = 0;
   _cursor.tier2 = 0;
   _usage.day = ""; _usage.posts = 0; _usage.requests = 0;
+  _budgetWarned.day = ""; _budgetWarned.nonTier1 = false; _budgetWarned.tier1 = false;
   Object.assign(_usageCap, { active: false, firstSeenAt: 0, lastSeenAt: 0, retryAt: 0, hits: 0, lastLoggedAt: 0, detail: null });
   for (const k of Object.keys(_fetchStats) as (keyof XFetchStats)[]) {
     if (k === "last_error") delete _fetchStats.last_error; else (_fetchStats as any)[k] = 0;
