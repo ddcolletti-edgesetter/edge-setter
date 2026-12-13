@@ -1,0 +1,316 @@
+/**
+ * Pure builder for the replay demo snapshot (shared/demo-snapshot.ts).
+ *
+ * Takes rows already read from pipeline.db and returns the snapshot. No DB, no
+ * clock of its own, no app store import: the export script does the reading.
+ *
+ * Rules (each one is a test in __tests__/build-snapshot.test.ts):
+ *   - Nothing after the clock. A row counts only when spottedAt (our ingest
+ *     time) <= clock, and an X/RSS post only when its postedAt <= clock too.
+ *   - Timestamps are copied unchanged. postedAt is payload.published_at only
+ *     when it is valid (parses, has a clock time, not > 5 min after ingest);
+ *     otherwise null and the row prints "Spotted" only.
+ *   - ESPN rows: only a designation that differs from the same player+team's
+ *     previous ESPN row (any time before) is a status change.
+ *   - X/RSS rows: status from the text (statusFromText), player and team as
+ *     stored. Posts published before the window start are old news re-read and
+ *     are left out. The same source repeating the same status for the same
+ *     player is kept once.
+ *   - No third-party text leaves this function: summary is our status word plus
+ *     a body-part tag.
+ *   - Chip: Official only when the row's own source is official (the #179
+ *     rule: official type/name; ESPN never). "N sources" when >= 2 distinct
+ *     source ids gave this player this status by the row's spotted time (no
+ *     independence test, so never called "Corroborated"). Else Reported for
+ *     X/RSS and null for ESPN ("Seen" only).
+ */
+import {
+  DEMO_SNAPSHOT_VERSION,
+  NFL_TEAM_NAMES,
+  canonicalNflCode,
+  demoPlayerId,
+  type DemoGame,
+  type DemoItem,
+  type DemoItemKind,
+  type DemoLifecycle,
+  type DemoPlayer,
+  type DemoSnapshot,
+  type DemoSource,
+  type DemoSourceType,
+  type DemoTeam,
+} from "../../shared/demo-snapshot";
+import { shortInjuryTag, UNDISCLOSED } from "../pipeline/adapters/injury-tag";
+import { getSourceByHandle } from "../pipeline/adapters/x-source-manifest";
+import { statusFromEspnDesignation, statusFromText, type DemoStatus } from "./status-from-text";
+
+export interface DemoGameRow {
+  id: string;
+  home_team: string;
+  away_team: string;
+  home_team_name: string | null;
+  away_team_name: string | null;
+  game_time: string;
+  created_at: string;
+}
+
+/** ESPN NFL injury_update rows, ALL history at or before the clock, any order. */
+export interface DemoEspnRow {
+  id: string;
+  player: string;
+  team: string | null;
+  received_at: string;
+  designation: string | null;
+  body_part: string | null;
+}
+
+/** X and RSS NFL rows received in [windowStart, clock]. payload already parsed. */
+export interface DemoNewsRow {
+  id: string;
+  source_id: string;
+  team: string | null;
+  player: string | null;
+  player_candidate: string | null;
+  received_at: string;
+  payload: Record<string, unknown>;
+}
+
+export interface BuildDemoSnapshotInput {
+  week: number;
+  windowStart: string;
+  windowEnd: string;
+  clock: string;
+  generatedAt: string;
+  games: DemoGameRow[];
+  espnRows: DemoEspnRow[];
+  newsRows: DemoNewsRow[];
+}
+
+const MIN = 60_000;
+const ms = (v: unknown): number | null => {
+  if (typeof v !== "string" || !v.trim()) return null;
+  const t = Date.parse(v);
+  return Number.isFinite(t) ? t : null;
+};
+const str = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null);
+
+/** payload.published_at when valid for display, else null. Value unchanged. */
+export function validPostedAt(published: unknown, receivedAt: string): string | null {
+  const s = str(published);
+  if (!s) return null;
+  const pub = ms(s);
+  const rec = ms(receivedAt);
+  if (pub == null || !/\d{1,2}:\d{2}/.test(s)) return null;
+  if (rec != null && pub - rec > 5 * MIN) return null;
+  return s;
+}
+
+/* ── official rule (#179, scripts/official-confirmation-census.cjs) ─────── */
+const OFFICIAL_TYPES = /^(official|official_source|team_official|league_official)$/i;
+const OFFICIAL_NAME = /\bofficial\b|\bstats ?api\b/i;
+function entryOfficial(name: unknown, type: unknown): boolean {
+  const n = typeof name === "string" ? name : "";
+  const t = typeof type === "string" ? type : "";
+  if (/\bespn\b/i.test(n)) return false;
+  return OFFICIAL_TYPES.test(t) || OFFICIAL_NAME.test(n);
+}
+export function payloadIsOfficial(sourceId: string, p: Record<string, unknown>): boolean {
+  if (sourceId === "espn") return false;
+  if (sourceId === "mlb_statsapi") return true;
+  for (const s of Array.isArray(p.sources) ? (p.sources as any[]) : []) if (entryOfficial(s?.name, s?.type)) return true;
+  const labels = Array.isArray(p.source_labels) ? (p.source_labels as unknown[]) : [];
+  const types = Array.isArray(p.source_types) ? (p.source_types as unknown[]) : [];
+  for (let i = 0; i < Math.max(labels.length, types.length); i++) if (entryOfficial(labels[i], types[i])) return true;
+  return entryOfficial(p.author, "");
+}
+
+/* ── source identity and type ───────────────────────────────────────────── */
+/** Team-scoped news sites (sports-rss.ts beat-writer feeds). */
+const LOCAL_RSS = /^(kc_star_nfl|inquirer_eagles|lockedon_)/;
+
+function newsKind(sourceId: string): DemoItemKind | null {
+  if (sourceId.startsWith("x_")) return "x";
+  if (sourceId.startsWith("rss_")) return "rss";
+  return null;
+}
+
+function newsSource(row: DemoNewsRow, official: boolean): Omit<DemoSource, "storyCount"> {
+  const p = row.payload;
+  if (row.source_id.startsWith("x_")) {
+    const handle = str(p.author_handle) ?? row.source_id.slice(2);
+    const account = getSourceByHandle(handle);
+    const type: DemoSourceType = official ? "team_official" : account?.teams?.length ? "local" : "wire";
+    return { id: row.source_id, name: str(p.author) ?? account?.name ?? `@${handle}`, handle, type };
+  }
+  const label = row.source_id.slice(4);
+  const labels = Array.isArray(p.source_labels) ? p.source_labels : [];
+  const name = str(labels[0]) ?? str((Array.isArray(p.sources) ? (p.sources as any[])[0] : null)?.name) ?? label;
+  const type: DemoSourceType = official ? "team_official" : LOCAL_RSS.test(label) ? "local" : "wire";
+  return { id: row.source_id, name, handle: null, type };
+}
+
+const ESPN_SOURCE: Omit<DemoSource, "storyCount"> = { id: "espn", name: "ESPN injury list", handle: null, type: "espn_structured" };
+
+function summaryOf(status: DemoStatus, bodyPartSource: string | null): string {
+  const tag = shortInjuryTag(bodyPartSource);
+  return tag === UNDISCLOSED ? status.label : `${status.label} (${tag.toLowerCase()})`;
+}
+
+/* ── builder ────────────────────────────────────────────────────────────── */
+interface Draft extends Omit<DemoItem, "lifecycle" | "statusSourceCount" | "playerSourceCount" | "playerId"> {
+  official: boolean;
+  spottedMs: number;
+}
+
+export function buildDemoSnapshot(input: BuildDemoSnapshotInput): DemoSnapshot {
+  const clock = ms(input.clock);
+  const start = ms(input.windowStart);
+  const end = ms(input.windowEnd);
+  if (clock == null || start == null || end == null) throw new Error("bad clock or window");
+
+  const drafts: Draft[] = [];
+  const sources = new Map<string, Omit<DemoSource, "storyCount">>();
+
+  // ESPN: designation changes. Team seen for a name helps place X/RSS rows.
+  const espnTeamsByName = new Map<string, Set<string>>();
+  const lastDesignation = new Map<string, string | null>();
+  const espnSorted = input.espnRows
+    .map((r) => ({ r, t: ms(r.received_at) }))
+    .filter((x): x is { r: DemoEspnRow; t: number } => x.t != null && x.t <= clock)
+    .sort((a, b) => a.t - b.t || a.r.id.localeCompare(b.r.id));
+  for (const { r, t } of espnSorted) {
+    const team = canonicalNflCode(r.team);
+    if (!team || !r.player) continue;
+    const nameKey = r.player.toLowerCase();
+    if (!espnTeamsByName.has(nameKey)) espnTeamsByName.set(nameKey, new Set());
+    espnTeamsByName.get(nameKey)!.add(team);
+    const key = `${nameKey}|${team}`;
+    const changed = !lastDesignation.has(key) || lastDesignation.get(key) !== r.designation;
+    lastDesignation.set(key, r.designation);
+    if (!changed || t < start) continue;
+    const status = statusFromEspnDesignation(r.designation);
+    if (!status) continue;
+    sources.set("espn", ESPN_SOURCE);
+    drafts.push({
+      id: r.id, kind: "espn", player: r.player, team, status: status.key, statusLabel: status.label,
+      summary: summaryOf(status, r.body_part), sourceId: "espn", postedAt: null, spottedAt: r.received_at,
+      link: null, official: false, spottedMs: t,
+    });
+  }
+
+  // X and RSS: status from text, one row per source+player+status.
+  const seenNews = new Set<string>();
+  const newsSorted = input.newsRows
+    .map((r) => ({ r, t: ms(r.received_at) }))
+    .filter((x): x is { r: DemoNewsRow; t: number } => x.t != null && x.t >= start && x.t <= clock)
+    .sort((a, b) => a.t - b.t || a.r.id.localeCompare(b.r.id));
+  for (const { r, t } of newsSorted) {
+    const kind = newsKind(r.source_id);
+    if (!kind) continue;
+    const p = r.payload ?? {};
+    const player = str(r.player) ?? str(r.player_candidate);
+    if (!player) continue;
+    let team = canonicalNflCode(r.team);
+    if (!team) {
+      const espnTeams = espnTeamsByName.get(player.toLowerCase());
+      if (espnTeams?.size === 1) team = [...espnTeams][0];
+    }
+    if (!team) continue;
+    const text = kind === "x" ? str(p.notes) ?? str(p.headline) : str(p.headline);
+    const status = statusFromText(text);
+    if (!status) continue;
+    const postedAt = validPostedAt(p.published_at, r.received_at);
+    const postedMs = ms(postedAt);
+    if (postedMs != null && (postedMs > clock || postedMs < start)) continue;
+    const dedupe = `${r.source_id}|${player.toLowerCase()}|${team}|${status.key}`;
+    if (seenNews.has(dedupe)) continue;
+    seenNews.add(dedupe);
+    const official = payloadIsOfficial(r.source_id, p);
+    sources.set(r.source_id, newsSource(r, official));
+    drafts.push({
+      id: r.id, kind, player, team, status: status.key, statusLabel: status.label,
+      summary: summaryOf(status, text), sourceId: r.source_id, postedAt, spottedAt: r.received_at,
+      link: str(p.source_url), official, spottedMs: t,
+    });
+  }
+
+  // Lifecycle and source counts, in spotted order.
+  drafts.sort((a, b) => a.spottedMs - b.spottedMs || a.id.localeCompare(b.id));
+  const byPlayerStatus = new Map<string, Set<string>>();
+  const byPlayer = new Map<string, Set<string>>();
+  const items: DemoItem[] = drafts.map((d) => {
+    const playerId = demoPlayerId(d.player, d.team);
+    const psKey = `${playerId}|${d.status}`;
+    if (!byPlayerStatus.has(psKey)) byPlayerStatus.set(psKey, new Set());
+    byPlayerStatus.get(psKey)!.add(d.sourceId);
+    if (!byPlayer.has(playerId)) byPlayer.set(playerId, new Set());
+    byPlayer.get(playerId)!.add(d.sourceId);
+    const statusSourceCount = byPlayerStatus.get(psKey)!.size;
+    const lifecycle: DemoLifecycle | null = d.official
+      ? "Official"
+      : statusSourceCount >= 2
+        ? "Sources"
+        : d.kind === "espn" ? null : "Reported";
+    const { official: _o, spottedMs: _s, ...rest } = d;
+    return { ...rest, playerId, lifecycle, statusSourceCount, playerSourceCount: byPlayer.get(playerId)!.size };
+  });
+  items.reverse(); // newest first
+
+  // Games known at the clock, one per matchup.
+  const pairs = new Map<string, DemoGameRow>();
+  for (const g of input.games) {
+    const t = ms(g.game_time);
+    const created = ms(g.created_at);
+    if (t == null || t < start || t >= end || created == null || created > clock) continue;
+    const home = canonicalNflCode(g.home_team);
+    const away = canonicalNflCode(g.away_team);
+    if (!home || !away) continue;
+    const key = [home, away].sort().join("|");
+    const prev = pairs.get(key);
+    if (!prev || (ms(prev.created_at) ?? Infinity) > created) pairs.set(key, g);
+  }
+  const teamName = (code: string, stored: string | null) => NFL_TEAM_NAMES[code] ?? stored ?? code;
+  const games: DemoGame[] = [...pairs.values()]
+    .map((g) => {
+      const home = canonicalNflCode(g.home_team)!;
+      const away = canonicalNflCode(g.away_team)!;
+      return {
+        id: g.id,
+        home: { code: home, name: teamName(home, g.home_team_name) },
+        away: { code: away, name: teamName(away, g.away_team_name) },
+        kickoff: g.game_time,
+        statusChangeCount: items.filter((i) => i.team === home || i.team === away).length,
+      };
+    })
+    .sort((a, b) => (ms(a.kickoff)! - ms(b.kickoff)!) || a.id.localeCompare(b.id));
+
+  const teamCodes = new Set<string>([...games.flatMap((g) => [g.home.code, g.away.code]), ...items.map((i) => i.team)]);
+  const teams: DemoTeam[] = [...teamCodes].sort().map((code) => ({ code, name: NFL_TEAM_NAMES[code] ?? code }));
+
+  const players: DemoPlayer[] = [];
+  for (const item of items) {
+    const existing = players.find((p) => p.id === item.playerId);
+    if (existing) existing.itemCount++;
+    else players.push({ id: item.playerId, name: item.player, team: item.team, latestItemId: item.id, itemCount: 1 });
+  }
+
+  const storyCounts = new Map<string, number>();
+  for (const item of items) storyCounts.set(item.sourceId, (storyCounts.get(item.sourceId) ?? 0) + 1);
+  const sourceList: DemoSource[] = [...sources.values()]
+    .map((s) => ({ ...s, storyCount: storyCounts.get(s.id) ?? 0 }))
+    .sort((a, b) => b.storyCount - a.storyCount || a.name.localeCompare(b.name));
+
+  return {
+    version: DEMO_SNAPSHOT_VERSION,
+    league: "NFL",
+    week: input.week,
+    windowStart: input.windowStart,
+    windowEnd: input.windowEnd,
+    clock: input.clock,
+    generatedAt: input.generatedAt,
+    teams,
+    games,
+    sources: sourceList,
+    players,
+    items,
+  };
+}

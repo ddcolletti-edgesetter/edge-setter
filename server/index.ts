@@ -8,6 +8,7 @@ import { runDailyOps } from "./daily-ops";
 import { archiveOldLiveSignals } from "./pipeline/store";
 import { runDistributionDraft } from "./distribution-draft";
 import { registerPipelineRoutes } from "./pipeline/routes";
+import { registerDemoRoutes } from "./demo/routes";
 import { startIngestionScheduler, bootDelayMs, whenInitialIngestionSettled } from "./pipeline/ingestion";
 import { runSettlementBacklogMigration } from "./pipeline/settlement";
 import { startEventLoopMonitor, trackJob, trackRequest } from "./event-loop-monitor";
@@ -165,6 +166,10 @@ app.use((req, res, next) => {
       `${idxMs < 0 ? "FAILED" : `${idxMs}ms`})`,
     );
   }
+
+  // Replay demo (/api/demo/*): read-only, reads one snapshot file, off unless
+  // DEMO_MODE=on. First, so no other handler sees a demo request.
+  registerDemoRoutes(app);
 
   await registerRoutes(httpServer, app);
 
