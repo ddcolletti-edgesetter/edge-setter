@@ -108,6 +108,15 @@ async function buildAll() {
     outfile: "dist/team-story-trigger-census.cjs",
   });
 
+  // Replay demo: export one NFL week to the snapshot file /demo reads.
+  // Read-only on pipeline.db; writes one file on the persistent disk.
+  console.log("building demo snapshot export...");
+  await esbuild({
+    ...serverBundle,
+    entryPoints: ["server/scripts/export-demo-snapshot.ts"],
+    outfile: "dist/export-demo-snapshot.cjs",
+  });
+
   // CFB legacy-id backfill (dry run by default; --apply backs up first).
   console.log("building cfb id backfill script...");
   await esbuild({

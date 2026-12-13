@@ -20,4 +20,12 @@ function normalizeLegacyHashRoute() {
 
 normalizeLegacyHashRoute();
 
-createRoot(document.getElementById("root")!).render(<App />);
+const root = createRoot(document.getElementById("root")!);
+
+// The replay demo is a separate app: none of the live providers, caches or
+// write paths are mounted under /demo.
+if (/^\/demo(\/|$)/.test(window.location.pathname)) {
+  import("./demo/DemoApp").then(({ default: DemoApp }) => root.render(<DemoApp />));
+} else {
+  root.render(<App />);
+}

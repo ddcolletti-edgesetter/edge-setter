@@ -1,0 +1,168 @@
+/**
+ * Replay demo snapshot: one completed NFL week, frozen at a fixed clock.
+ *
+ * Written by server/scripts/export-demo-snapshot.ts to the persistent disk
+ * (/var/data/demo/…), read by server/demo/routes.ts. Never committed: it is
+ * built from third-party news. It holds NO third-party text — no tweet text,
+ * no RSS headline or description. Every summary is our own short phrase built
+ * from a status word and a body-part tag, plus a link out to the original.
+ *
+ * Timestamps are copied from stored rows unchanged:
+ *   postedAt  = payload.published_at as the source stored it (X/RSS only)
+ *   spottedAt = raw_events.received_at, when our ingest stored the row
+ * ESPN injury-list rows have no publish time, so they carry spottedAt only and
+ * print "Seen".
+ */
+
+export const DEMO_SNAPSHOT_VERSION = 1 as const;
+
+/** Fan-facing source types. No reliability score exists yet. */
+export type DemoSourceType = "team_official" | "wire" | "espn_structured" | "local";
+
+export const DEMO_SOURCE_TYPE_LABEL: Record<DemoSourceType, string> = {
+  team_official: "Team official",
+  wire: "Wire",
+  espn_structured: "ESPN structured",
+  local: "Local",
+};
+
+/**
+ * Lifecycle chip on one status row.
+ *   Official     the row's own source is a team/league official source
+ *   Corroborated two or more distinct sources gave this player this status by
+ *                the row's spotted time
+ *   Reported     one X or RSS source
+ *   null         a lone ESPN injury-list row: it prints "Seen" only
+ * "Verified" and "Strong" are never produced.
+ */
+export type DemoLifecycle = "Reported" | "Corroborated" | "Official";
+
+export type DemoItemKind = "espn" | "x" | "rss";
+
+export interface DemoTeam {
+  code: string;
+  name: string;
+}
+
+export interface DemoGame {
+  id: string;
+  home: DemoTeam;
+  away: DemoTeam;
+  /** Stored game_time, unchanged. */
+  kickoff: string;
+  /** Status rows for either team at or before the clock. */
+  statusChangeCount: number;
+}
+
+export interface DemoSource {
+  id: string;
+  name: string;
+  /** X handle without "@", when the source is an X account. */
+  handle: string | null;
+  type: DemoSourceType;
+  /** Status rows from this source in the snapshot. */
+  storyCount: number;
+}
+
+export interface DemoItem {
+  id: string;
+  kind: DemoItemKind;
+  playerId: string;
+  player: string;
+  team: string;
+  /** Canonical status key, e.g. "out", "questionable". */
+  status: string;
+  /** Fan-facing status, e.g. "Questionable". */
+  statusLabel: string;
+  /** Our own short summary. Never source text. */
+  summary: string;
+  sourceId: string;
+  /** Source publish time as stored. null for ESPN rows. */
+  postedAt: string | null;
+  /** When our ingest stored the row. */
+  spottedAt: string;
+  /** Link to the original post or article. null for ESPN rows. */
+  link: string | null;
+  lifecycle: DemoLifecycle | null;
+  /** Distinct sources with any status row on this player by spottedAt. */
+  playerSourceCount: number;
+}
+
+export interface DemoPlayer {
+  id: string;
+  name: string;
+  team: string;
+  latestItemId: string;
+  itemCount: number;
+}
+
+export interface DemoSnapshot {
+  version: typeof DEMO_SNAPSHOT_VERSION;
+  league: "NFL";
+  week: number;
+  /** Replay week window [start, end). */
+  windowStart: string;
+  windowEnd: string;
+  /** The demo's fixed "now". Nothing after it is in the file. */
+  clock: string;
+  generatedAt: string;
+  teams: DemoTeam[];
+  games: DemoGame[];
+  sources: DemoSource[];
+  players: DemoPlayer[];
+  /** Newest spottedAt first. */
+  items: DemoItem[];
+}
+
+/** A status row with its source attached, as the first screen prints it. */
+export interface DemoHomeRow extends DemoItem {
+  source: Omit<DemoSource, "storyCount">;
+}
+
+/** GET /api/demo/home */
+export interface DemoHomeResponse {
+  week: number;
+  windowStart: string;
+  windowEnd: string;
+  clock: string;
+  games: DemoGame[];
+  /** Newest first, at most DEMO_LATEST_LIMIT (server/demo/routes.ts). */
+  latest: DemoHomeRow[];
+  /** Small index for the search box: every player and team in the snapshot. */
+  search: {
+    players: Array<{ id: string; name: string; team: string }>;
+    teams: DemoTeam[];
+  };
+}
+
+/** NFL team names by the codes games and ESPN rows use. */
+export const NFL_TEAM_NAMES: Record<string, string> = {
+  ARI: "Arizona Cardinals", ATL: "Atlanta Falcons", BAL: "Baltimore Ravens", BUF: "Buffalo Bills",
+  CAR: "Carolina Panthers", CHI: "Chicago Bears", CIN: "Cincinnati Bengals", CLE: "Cleveland Browns",
+  DAL: "Dallas Cowboys", DEN: "Denver Broncos", DET: "Detroit Lions", GB: "Green Bay Packers",
+  HOU: "Houston Texans", IND: "Indianapolis Colts", JAX: "Jacksonville Jaguars", KC: "Kansas City Chiefs",
+  LAC: "Los Angeles Chargers", LAR: "Los Angeles Rams", LV: "Las Vegas Raiders", MIA: "Miami Dolphins",
+  MIN: "Minnesota Vikings", NE: "New England Patriots", NO: "New Orleans Saints", NYG: "New York Giants",
+  NYJ: "New York Jets", PHI: "Philadelphia Eagles", PIT: "Pittsburgh Steelers", SEA: "Seattle Seahawks",
+  SF: "San Francisco 49ers", TB: "Tampa Bay Buccaneers", TEN: "Tennessee Titans", WSH: "Washington Commanders",
+};
+
+/** Codes some feeds use for the same team. */
+const NFL_CODE_ALIASES: Record<string, string> = { WAS: "WSH", JAC: "JAX", LA: "LAR", LVR: "LV", OAK: "LV", SD: "LAC", STL: "LAR" };
+
+/** One code per NFL team, or null when the input is not an NFL team code. */
+export function canonicalNflCode(code: string | null | undefined): string | null {
+  if (!code) return null;
+  const c = code.trim().toUpperCase();
+  const canon = NFL_CODE_ALIASES[c] ?? c;
+  return NFL_TEAM_NAMES[canon] ? canon : null;
+}
+
+/** U+0300..U+036F, built from char codes so no editor turns the escape into literal marks. */
+const COMBINING_MARKS = new RegExp(`[${String.fromCharCode(0x300)}-${String.fromCharCode(0x36f)}]`, "g");
+
+/** URL-safe id for a player: name + team. */
+export function demoPlayerId(name: string, team: string): string {
+  const slug = name.toLowerCase().normalize("NFKD").replace(COMBINING_MARKS, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  return `${slug}-${team.toLowerCase()}`;
+}
