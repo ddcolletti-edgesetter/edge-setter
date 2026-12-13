@@ -11,6 +11,12 @@
  * status ("has not been ruled out") and an in-game status ("questionable to
  * return") all yield null and the row is left out: a wrong answer to "is he
  * playing" is worse than none.
+ *
+ * Per player (explainStatusForPlayer, what the demo builder uses): a text that
+ * names more than one player gives a player only the status phrase that sits
+ * next to that player's name ("49ers Rule Out Mike Evans; Christian Kirk
+ * Questionable": Evans Out, Kirk Questionable). No phrase next to the name in
+ * such a text → null.
  */
 
 export interface DemoStatus {
@@ -61,14 +67,15 @@ const P = (re: RegExp, status: DemoStatus, negated?: true): Pattern => ({ re, st
 const GAME_PATTERNS: Pattern[] = [
   P(/\b(?:will not|won't|wont|is not going to|isn't going to|not going to)\s+play\b/gi, STATUS.out, true),
   P(/\b(?:not|isn't|is not)\s+(?:expected|set)\s+to\s+play\b/gi, STATUS.out, true),
-  P(/\bruled out\b/gi, STATUS.out),
+  P(/\b(?:ruled|rules?) out\b/gi, STATUS.out),
   P(/\b(?:is|been|listed|declared|downgraded to|downgraded him to)\s+out\b(?!\s+(?:of|for practice|with|there|here))/gi, STATUS.out),
   P(/\binactive\b/gi, STATUS.out),
   P(/\bdoubtful\b/gi, STATUS.doubtful),
   P(/\bquestionable\b/gi, STATUS.questionable),
   P(/\bgame[- ]time decision\b/gi, STATUS.gtd),
   P(/\b(?:placed|placing|place|put|going|moved|landed|lands|heading|headed)\s+(?:\w+\s+){0,2}(?:on|to)\s+(?:injured reserve|IR)\b/gi, STATUS.ir),
-  P(/\bactivated\s+(?:\w+\s+){0,2}(?:from|off)\s+(?:injured reserve|IR|the PUP|PUP)\b/gi, STATUS.activated),
+  // "activated/activates/activate [WR Mike Evans] from IR": the name can sit inside the phrase.
+  P(/\bactivat(?:ed|es?)\s+(?:[\w.'-]+\s+){0,4}(?:from|off)\s+(?:the\s+)?(?:injured reserve|reserve\/injured|IR|PUP)\b/gi, STATUS.activated),
   P(/\bdesignated (?:\w+\s+){0,2}(?:to|for) return\b/gi, STATUS.activated),
   P(/\b(?:expected|set|cleared|good|going) to play\b/gi, STATUS.expected),
   P(/\bwill play\b/gi, STATUS.expected),
@@ -107,7 +114,10 @@ function scan(text: string, patterns: Pattern[]): Match[] {
  * play") belongs to it and is ignored.
  */
 function decide(text: string, patterns: Pattern[]): DemoStatus | null | "negated" | "conflicting" {
-  const matches = scan(text, patterns);
+  return decideMatches(text, scan(text, patterns));
+}
+
+function decideMatches(text: string, matches: Match[]): DemoStatus | null | "negated" | "conflicting" {
   const negatedSpans = matches.filter((m) => m.negated);
   const found = new Map<string, DemoStatus>();
   for (const m of matches) {
@@ -123,7 +133,7 @@ function decide(text: string, patterns: Pattern[]): DemoStatus | null | "negated
 }
 
 /** Why a text did or did not yield a status. Audit only; the rules are statusFromText's. */
-export type StatusTextReason = "ok" | "no_text" | "no_status" | "in_game" | "negated" | "conflicting";
+export type StatusTextReason = "ok" | "no_text" | "no_status" | "in_game" | "negated" | "conflicting" | "multi_player";
 
 /** statusFromText with its reason. statusFromText is exactly explainStatusFromText(text).status. */
 export function explainStatusFromText(text: string | null | undefined): { status: DemoStatus | null; reason: StatusTextReason } {
@@ -141,4 +151,90 @@ export function explainStatusFromText(text: string | null | undefined): { status
 /** Status from post text, or null when none, more than one, a negated or an in-game status is stated. */
 export function statusFromText(text: string | null | undefined): DemoStatus | null {
   return explainStatusFromText(text).status;
+}
+
+/* ── per player ─────────────────────────────────────────────────────────── */
+
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const SUFFIX = /^(?:jr|sr|ii|iii|iv|v)\.?$/i;
+
+/** A name as a regex over whole words, any whitespace between its parts. */
+function nameRe(name: string): RegExp | null {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return null;
+  return new RegExp(`(?<![\\w'])${parts.map(escapeRe).join("\\s+")}(?![\\w])`, "gi");
+}
+
+type Span = { start: number; end: number };
+function spansOf(text: string, re: RegExp | null): Span[] {
+  if (!re) return [];
+  return [...text.matchAll(re)].map((m) => ({ start: m.index ?? 0, end: (m.index ?? 0) + m[0].length }));
+}
+
+/** Where the text names this player: full name, else the last name alone (3+ letters). */
+function playerSpans(text: string, player: string): Span[] {
+  const full = spansOf(text, nameRe(player));
+  if (full.length) return full;
+  const parts = player.trim().split(/\s+/).filter((w) => !SUFFIX.test(w));
+  const last = parts.length >= 2 ? parts[parts.length - 1] : null;
+  return last && last.replace(/[^a-z]/gi, "").length >= 3 ? spansOf(text, nameRe(last)) : [];
+}
+
+/** Between a status phrase and the name after it: "Rule Out [WR ]Mike Evans", "ruled out: Evans". */
+const GAP_BEFORE_NAME = /^[\s:,–—-]*(?:(?:QB|RB|FB|WR|TE|OL|OT|OG|DL|DE|DT|NT|LB|ILB|OLB|EDGE|CB|DB|FS|SS|K|P|LS|rookie|veteran|starting|starter|star)\.?\s+){0,2}$/i;
+/** Between the name and a status phrase after it: "Kirk Questionable", "Evans (hamstring) is listed as doubtful". */
+const GAP_AFTER_NAME = /^(?:'s?)?\s*(?:\([^()]{0,40}\)\s*)?(?:[,:–—-]\s*)?(?:(?:is|was|has|had|have|been|being|will|be|now|also|officially|again|listed|as|remains|remained|still)\s+){0,4}$/i;
+
+function nextToName(text: string, m: Match, names: Span[]): boolean {
+  return names.some((n) =>
+    (m.start <= n.start && m.end >= n.end) // the name sits inside the phrase: "placed Evans on IR"
+    || (m.end <= n.start && GAP_BEFORE_NAME.test(text.slice(m.end, n.start)))
+    || (n.end <= m.start && GAP_AFTER_NAME.test(text.slice(n.end, m.start))));
+}
+
+/** "list four questionable", "three others": the text speaks about players it does not name. */
+const UNNAMED_GROUP = /\b(?:two|three|four|five|six|seven|eight|nine|ten|\d+|several|multiple)\s+(?:others?|players|starters|more|questionable|doubtful|out|inactives?)\b|\b(?:and|,)\s+others\b/i;
+
+/**
+ * Status for one player from a text. When the text names another player (any
+ * name in knownNames other than this one) or an unnamed group ("list four
+ * questionable"), only a status phrase next to this player's name counts, and
+ * none → "multi_player". A text about this player alone reads as
+ * explainStatusFromText.
+ *
+ * knownNames: full player names (rosters, injury lists, other rows' players).
+ */
+export function explainStatusForPlayer(
+  text: string | null | undefined,
+  player: string | null | undefined,
+  knownNames: Iterable<string> = [],
+): { status: DemoStatus | null; reason: StatusTextReason } {
+  if (!text) return { status: null, reason: "no_text" };
+  const t = text.replace(/\s+/g, " ");
+  if (IN_GAME.test(t)) return { status: null, reason: "in_game" };
+  const names = player ? playerSpans(t, player) : [];
+  const own = (player ?? "").trim().toLowerCase();
+  const lower = t.toLowerCase();
+  let others = UNNAMED_GROUP.test(t);
+  if (!others) {
+    for (const k of knownNames) {
+      const key = k.trim().toLowerCase();
+      if (!key.includes(" ") || key === own || !lower.includes(key)) continue;
+      // a known name overlapping this player's own mention is the same person ("Kirk" in "Christian Kirk")
+      if (spansOf(t, nameRe(k)).some((s) => !names.some((n) => s.start < n.end && n.start < s.end))) { others = true; break; }
+    }
+  }
+  if (!others) return explainStatusFromText(text);
+
+  const game = scan(t, GAME_PATTERNS);
+  const practice = scan(t, PRACTICE_PATTERNS);
+  if (!game.length && !practice.length) return { status: null, reason: "no_status" };
+  for (const matches of [game, practice]) {
+    const near = matches.filter((m) => nextToName(t, m, names));
+    if (!near.length) continue;
+    const d = decideMatches(t, near);
+    if (d === "negated" || d === "conflicting") return { status: null, reason: d };
+    if (d) return { status: d, reason: "ok" };
+  }
+  return { status: null, reason: "multi_player" };
 }
