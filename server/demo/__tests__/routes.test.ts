@@ -66,13 +66,25 @@ describe("demo routes", () => {
     expect(res.status).toBe(503);
   });
 
-  it("off unless DEMO_MODE is on", () => {
+  it("off unless DEMO_MODE is on; X-Robots-Tag on /demo and /api/demo either way", async () => {
     expect(isDemoEnabled({})).toBe(false);
     expect(isDemoEnabled({ DEMO_MODE: "off" })).toBe(false);
     expect(isDemoEnabled({ DEMO_MODE: "on" })).toBe(true);
     const app = express();
-    const before = (app as any)._router?.stack?.length ?? 0;
     registerDemoRoutes(app, {});
-    expect((app as any)._router?.stack?.length ?? 0).toBe(before);
+    app.use((_req, res) => res.status(404).send("fallthrough"));
+    const s = http.createServer(app);
+    await new Promise<void>((r) => s.listen(0, "127.0.0.1", () => r()));
+    const at = `http://127.0.0.1:${(s.address() as any).port}`;
+    const api = await fetch(`${at}/api/demo/home`);
+    const page = await fetch(`${at}/demo/players/x`);
+    const live = await fetch(`${at}/nfl`);
+    const lookalike = await fetch(`${at}/demonstration`);
+    s.close();
+    expect(await api.text()).toBe("fallthrough"); // no demo route mounted
+    expect(api.headers.get("x-robots-tag")).toBe("noindex, nofollow, noarchive");
+    expect(page.headers.get("x-robots-tag")).toBe("noindex, nofollow, noarchive");
+    expect(live.headers.get("x-robots-tag")).toBeNull();
+    expect(lookalike.headers.get("x-robots-tag")).toBeNull();
   });
 });

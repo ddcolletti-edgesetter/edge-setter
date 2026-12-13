@@ -100,3 +100,38 @@
 
 .demo-note { background: var(--d-surface); border: 1px solid var(--d-line); border-radius: 10px; padding: 16px; color: var(--d-ink-2); }
 .demo-footer { max-width: 1040px; margin: 0 auto; padding: 0 16px 32px; font-size: 12px; color: var(--d-ink-3); }
+
+/* ── Pages (step 4) ─────────────────────────────────────────────────────── */
+.demo-pagehead { margin-bottom: 16px; }
+.demo-pagehead h1 { font-size: clamp(22px, 4vw, 28px); line-height: 1.2; font-weight: 800; letter-spacing: -0.01em; margin: 2px 0 0; }
+.demo-kicker { font-size: 13px; font-weight: 700; color: var(--d-ink-3); }
+.demo-sub { margin: 6px 0 0; color: var(--d-ink-2); font-size: 14px; }
+.demo-root .demo-inline-link { color: var(--d-accent); font-weight: 600; }
+.demo-root .demo-inline-link:hover { text-decoration: underline; }
+.demo-grid-even { grid-template-columns: 1fr; }
+@media (min-width: 880px) { .demo-grid-even { grid-template-columns: 1fr 1fr; } }
+.demo-stack { display: grid; gap: 20px; align-content: start; }
+.demo-grid { align-items: start; }
+.demo-games-grid { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+.demo-status-inline { margin-top: 0; }
+.demo-more { font-size: 13px; color: var(--d-ink-2); margin: 8px 2px 0; }
+
+.demo-answer { background: var(--d-surface); border: 1px solid var(--d-line); border-left: 4px solid var(--d-accent); border-radius: 10px; padding: 14px 16px; margin-bottom: 20px; }
+.demo-answer h2 { font-size: 13px; font-weight: 800; color: var(--d-ink-3); margin: 0; text-transform: uppercase; letter-spacing: 0.05em; }
+.demo-answer-status { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 22px; font-weight: 800; margin: 4px 0 6px; }
+.demo-answer-status .demo-chip { margin-left: 0; font-size: 12px; }
+.demo-answer-note { font-size: 13px; color: var(--d-ink-3); margin: 8px 0 0; }
+
+.demo-tiles { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
+.demo-tile { display: flex; flex-direction: column; background: var(--d-surface); border: 1px solid var(--d-line); border-radius: 10px; padding: 10px 12px; }
+.demo-tile:hover { border-color: #9ca3af; }
+.demo-tile-name { font-weight: 800; }
+.demo-tile-meta { font-size: 13px; color: var(--d-ink-3); }
+
+.demo-prose { background: var(--d-surface); border: 1px solid var(--d-line); border-radius: 10px; padding: 4px 18px; max-width: 680px; }
+.demo-prose p { margin: 12px 0; }
+
+/* ── Was this clear? (step 5) ───────────────────────────────────────────── */
+.demo-clear { margin-top: 28px; display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--d-ink-2); }
+.demo-clear button { font: inherit; font-weight: 700; padding: 5px 14px; border: 1px solid #d1d5db; border-radius: 999px; background: var(--d-surface); color: var(--d-ink); cursor: pointer; min-height: 0; }
+.demo-clear button:hover { border-color: var(--d-accent); color: var(--d-accent); }

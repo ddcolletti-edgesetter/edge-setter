@@ -146,6 +146,71 @@ export interface DemoHomeResponse {
   };
 }
 
+/** Snapshot header every page needs for the banner. */
+export interface DemoMeta {
+  week: number;
+  windowStart: string;
+  windowEnd: string;
+  clock: string;
+}
+
+/** One player's newest row plus how many rows they have. */
+export interface DemoPlayerLine {
+  playerId: string;
+  player: string;
+  team: string;
+  latest: DemoHomeRow;
+  changeCount: number;
+}
+
+/** GET /api/demo/players/:id */
+export interface DemoPlayerView extends DemoMeta {
+  player: { id: string; name: string; team: DemoTeam };
+  game: DemoGame | null;
+  latest: DemoHomeRow;
+  /** Newest first. */
+  timeline: DemoHomeRow[];
+  sourceCount: number;
+}
+
+/** GET /api/demo/games */
+export interface DemoGamesIndex extends DemoMeta {
+  games: DemoGame[];
+}
+
+/** GET /api/demo/games/:id */
+export interface DemoGameView extends DemoMeta {
+  game: DemoGame;
+  /** Away team first, then home. */
+  sides: Array<{ team: DemoTeam; players: DemoPlayerLine[]; rows: DemoHomeRow[] }>;
+}
+
+/** GET /api/demo/teams */
+export interface DemoTeamsIndex extends DemoMeta {
+  teams: Array<DemoTeam & { changeCount: number; gameId: string | null }>;
+}
+
+/** GET /api/demo/teams/:code */
+export interface DemoTeamView extends DemoMeta {
+  team: DemoTeam;
+  game: DemoGame | null;
+  players: DemoPlayerLine[];
+  /** Newest first. */
+  rows: DemoHomeRow[];
+}
+
+/** GET /api/demo/sources */
+export interface DemoSourcesIndex extends DemoMeta {
+  sources: DemoSource[];
+}
+
+/** GET /api/demo/sources/:id */
+export interface DemoSourceView extends DemoMeta {
+  source: DemoSource;
+  /** Newest first. */
+  rows: DemoHomeRow[];
+}
+
 /** NFL team names by the codes games and ESPN rows use. */
 export const NFL_TEAM_NAMES: Record<string, string> = {
   ARI: "Arizona Cardinals", ATL: "Atlanta Falcons", BAL: "Baltimore Ravens", BUF: "Buffalo Bills",

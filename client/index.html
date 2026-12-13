@@ -18,7 +18,9 @@
     <script>
       window.plausible = window.plausible || function(){(plausible.q = plausible.q || []).push(arguments)};
       plausible.init = plausible.init || function(i){plausible.o = i || {}};
-      plausible.init();
+      // Replay demo pages (/demo/*) tag every event, pageviews included, with
+      // demo=true. Live pages keep the plain init() they had before.
+      plausible.init(/^\/demo(\/|$)/.test(location.pathname) ? { customProperties: { demo: "true" } } : undefined);
     </script>
     <link rel="icon" type="image/png" href="/brand/edgesetter-emblem.png" />
     <link rel="apple-touch-icon" href="/brand/edgesetter-emblem.png" />

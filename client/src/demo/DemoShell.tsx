@@ -1,7 +1,8 @@
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import { Link, useLocation } from "wouter";
 import { useDemoHome } from "./api";
 import { weekRange } from "./format";
+import { WasThisClear } from "./components";
 
 const NAV = [
   { href: "/", label: "Home" },
@@ -20,7 +21,28 @@ export function ReplayBanner() {
   return <div className="demo-banner" role="note" data-testid="demo-banner">{text}</div>;
 }
 
+/** Adds <meta name="robots" content="noindex, nofollow"> while the demo is mounted. */
+function useNoIndex() {
+  useEffect(() => {
+    const meta = document.createElement("meta");
+    meta.name = "robots";
+    meta.content = "noindex, nofollow, noarchive";
+    meta.setAttribute("data-demo", "true");
+    document.head.appendChild(meta);
+    return () => { meta.remove(); };
+  }, []);
+}
+
+/** The route pattern for analytics: ids are not sent, only the page kind. */
+export function demoPageKind(location: string): string {
+  const first = location.split("/").filter(Boolean)[0];
+  if (!first) return "home";
+  const isIndex = location.split("/").filter(Boolean).length === 1;
+  return isIndex ? first : first.replace(/s$/, "");
+}
+
 export function DemoShell({ children }: { children: ReactNode }) {
+  useNoIndex();
   const [location] = useLocation();
   const current = (href: string) => (href === "/" ? location === "/" || location === "" : location.startsWith(href));
   return (
@@ -37,7 +59,10 @@ export function DemoShell({ children }: { children: ReactNode }) {
           </nav>
         </div>
       </header>
-      <main className="demo-main">{children}</main>
+      <main className="demo-main">
+        {children}
+        <WasThisClear page={demoPageKind(location)} />
+      </main>
       <footer className="demo-footer">
         Replay of stored reports. Times are shown as they were stored, in Eastern time. No account, alerts or
         payments in the replay.
@@ -53,13 +78,4 @@ export function DemoUnavailable({ code }: { code: number | null }) {
       ? "The replay week has not been loaded on this server yet."
       : "The replay data could not be loaded. Try again in a moment.";
   return <p className="demo-note" role="status">{text}</p>;
-}
-
-/** Temporary: pages built in the next step (player, game, team, source, about). */
-export function DemoNextStep() {
-  return (
-    <p className="demo-note" role="status" data-testid="demo-next-step">
-      This page is part of the next build step. Use Home for now.
-    </p>
-  );
 }

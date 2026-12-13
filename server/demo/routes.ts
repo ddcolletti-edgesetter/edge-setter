@@ -5,20 +5,30 @@
  * server/scripts/export-demo-snapshot.ts) and nothing else: no pipeline.db, no
  * storage, no live-page cache. Any method other than GET/HEAD gets 405.
  *
- * Off unless DEMO_MODE is "on" (or "1"/"true"): then every /api/demo path is a
- * 404, the same as before this module existed.
+ * Off unless DEMO_MODE is "on" (or "1"/"true"): then no /api/demo route is
+ * mounted. The X-Robots-Tag header on /demo and /api/demo is set either way.
  *
  *   DEMO_MODE=on
- *   DEMO_SNAPSHOT_PATH=/var/data/demo/nfl-week-7.json   (default below)
+ *   DEMO_SNAPSHOT_PATH=/var/data/demo/nfl-demo-snapshot.json   (default below)
  */
 import fs from "fs";
 import express, { type Express, type Request, type Response, type Router } from "express";
 import {
   DEMO_SNAPSHOT_VERSION,
   type DemoHomeResponse,
-  type DemoHomeRow,
   type DemoSnapshot,
 } from "../../shared/demo-snapshot";
+import {
+  buildGameView,
+  buildGamesIndex,
+  buildPlayerView,
+  buildSourceView,
+  buildSourcesIndex,
+  buildTeamView,
+  buildTeamsIndex,
+  demoMeta,
+  demoRows,
+} from "./views";
 
 export const DEFAULT_DEMO_SNAPSHOT_PATH = "/var/data/demo/nfl-demo-snapshot.json";
 export const DEMO_LATEST_LIMIT = 10;
@@ -56,28 +66,20 @@ export function createSnapshotLoader(path: string) {
 }
 
 export function buildDemoHome(snapshot: DemoSnapshot): DemoHomeResponse {
-  const sources = new Map(snapshot.sources.map((s) => [s.id, s]));
-  const latest: DemoHomeRow[] = [];
-  for (const item of snapshot.items) {
-    const s = sources.get(item.sourceId);
-    if (!s) continue; // a row whose source is unknown is not printed
-    const { storyCount: _c, ...source } = s;
-    latest.push({ ...item, source });
-    if (latest.length >= DEMO_LATEST_LIMIT) break;
-  }
   return {
-    week: snapshot.week,
-    windowStart: snapshot.windowStart,
-    windowEnd: snapshot.windowEnd,
-    clock: snapshot.clock,
+    ...demoMeta(snapshot),
     games: snapshot.games,
-    latest,
+    latest: demoRows(snapshot).slice(0, DEMO_LATEST_LIMIT),
     search: {
       players: snapshot.players.map((p) => ({ id: p.id, name: p.name, team: p.team })),
       teams: snapshot.teams,
     },
   };
 }
+
+/** Demo pages and API are never indexed. Matches /demo, /demo/..., /api/demo, /api/demo/... */
+export const DEMO_PATH = /^\/(?:api\/)?demo(?:\/|$)/;
+export const DEMO_ROBOTS = "noindex, nofollow, noarchive";
 
 export function createDemoRouter(loadSnapshot: () => DemoSnapshot | null): Router {
   const router = express.Router();
@@ -94,17 +96,34 @@ export function createDemoRouter(loadSnapshot: () => DemoSnapshot | null): Route
     next();
   });
 
-  router.get("/home", (_req, res) => {
+  // Each view: 503 when the snapshot is missing, 404 when the id is not in it.
+  const view = <T>(build: (s: DemoSnapshot, req: Request) => T | null) => (req: Request, res: Response) => {
     const snapshot = loadSnapshot();
     if (!snapshot) return res.status(503).json({ error: "demo_snapshot_unavailable" });
-    res.json(buildDemoHome(snapshot));
-  });
+    const body = build(snapshot, req);
+    if (body == null) return res.status(404).json({ error: "not_in_replay" });
+    res.json(body);
+  };
+
+  router.get("/home", view((s) => buildDemoHome(s)));
+  router.get("/games", view((s) => buildGamesIndex(s)));
+  router.get("/games/:id", view((s, req) => buildGameView(s, String(req.params.id))));
+  router.get("/teams", view((s) => buildTeamsIndex(s)));
+  router.get("/teams/:code", view((s, req) => buildTeamView(s, String(req.params.code))));
+  router.get("/players/:id", view((s, req) => buildPlayerView(s, String(req.params.id))));
+  router.get("/sources", view((s) => buildSourcesIndex(s)));
+  router.get("/sources/:id", view((s, req) => buildSourceView(s, String(req.params.id))));
 
   router.use((_req, res) => res.status(404).json({ error: "not_found" }));
   return router;
 }
 
 export function registerDemoRoutes(app: Express, env: NodeJS.ProcessEnv = process.env): void {
+  // Always on, demo or not: nothing under /demo may be indexed.
+  app.use((req, res, next) => {
+    if (DEMO_PATH.test(req.path)) res.setHeader("X-Robots-Tag", DEMO_ROBOTS);
+    next();
+  });
   if (!isDemoEnabled(env)) return;
   const path = env.DEMO_SNAPSHOT_PATH?.trim() || DEFAULT_DEMO_SNAPSHOT_PATH;
   app.use("/api/demo", createDemoRouter(createSnapshotLoader(path)));

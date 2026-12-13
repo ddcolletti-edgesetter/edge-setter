@@ -1,8 +1,9 @@
 import { useMemo, useState } from "react";
 import { Link } from "wouter";
-import { DEMO_SOURCE_TYPE_LABEL, demoChipLabel, type DemoGame } from "@shared/demo-snapshot";
+import type { DemoGame } from "@shared/demo-snapshot";
 import { useDemoHome, type DemoHomeResponse, type DemoHomeRow } from "./api";
-import { clockLabel, dayTime, plural, timeAfter } from "./format";
+import { clockLabel } from "./format";
+import { GameCard, RowList, Section } from "./components";
 import { DemoUnavailable } from "./DemoShell";
 
 export const PURPOSE_LINE = "NFL news with who reported it, when, and how reliable they are.";
@@ -81,71 +82,20 @@ function PlayerSearch({ index }: { index: DemoHomeResponse["search"] }) {
   );
 }
 
-/* ── Latest status changes ──────────────────────────────────────────────── */
+/* ── Latest status changes and the week's games ────────────────────────── */
 
 function LatestChanges({ rows }: { rows: DemoHomeRow[] }) {
   return (
-    <section className="demo-section" aria-labelledby="demo-latest">
-      <h2 id="demo-latest">Latest status changes</h2>
-      <ul className="demo-rows">
-        {rows.map((r) => <StatusRow key={r.id} row={r} />)}
-      </ul>
-    </section>
+    <Section id="demo-latest" title="Latest status changes">
+      <RowList rows={rows} />
+    </Section>
   );
 }
-
-export function StatusRow({ row }: { row: DemoHomeRow }) {
-  const sourceName = row.source.handle ? `@${row.source.handle}` : row.source.name;
-  return (
-    <li className="demo-row" data-testid="demo-status-row">
-      <Link href={`/players/${row.playerId}`} className="demo-row-link" aria-hidden="true" tabIndex={-1} />
-      <div className="demo-row-top">
-        <Link href={`/players/${row.playerId}`} className="demo-player">{row.player}</Link>
-        <Link href={`/teams/${row.team}`} className="demo-teamlink">{row.team}</Link>
-        {row.lifecycle && (
-          <span className={`demo-chip demo-chip-${row.lifecycle}`} data-testid="demo-lifecycle">{demoChipLabel(row)}</span>
-        )}
-      </div>
-      <div className="demo-status">{row.summary}</div>
-      <div className="demo-meta">
-        <Link href={`/sources/${row.source.id}`} className="demo-src">{sourceName}</Link>
-        <span className="demo-type">{DEMO_SOURCE_TYPE_LABEL[row.source.type]}</span>
-        {row.lifecycle !== "Sources" && <span className="demo-type">{plural(row.statusSourceCount, "source")}</span>}
-        {row.link && (
-          <a className="demo-out" href={row.link} target="_blank" rel="noopener noreferrer nofollow">
-            View {row.kind === "x" ? "post" : "article"} ↗
-          </a>
-        )}
-      </div>
-      <div className="demo-times" data-testid="demo-times">
-        {row.postedAt
-          ? <>Posted {dayTime(row.postedAt)} · Spotted {timeAfter(row.spottedAt, row.postedAt)}</>
-          : row.kind === "espn"
-            ? <>Seen {dayTime(row.spottedAt)}</>
-            : <>Spotted {dayTime(row.spottedAt)} · posted time unknown</>}
-      </div>
-    </li>
-  );
-}
-
-/* ── The week's games ───────────────────────────────────────────────────── */
 
 function WeekBoard({ week, games }: { week: number; games: DemoGame[] }) {
   return (
-    <section className="demo-section" aria-labelledby="demo-board">
-      <h2 id="demo-board">Week {week} games</h2>
-      <div className="demo-games">
-        {games.map((g) => (
-          <Link key={g.id} href={`/games/${encodeURIComponent(g.id)}`} className="demo-game" data-testid="demo-game-card">
-            <div className="demo-game-teams">{g.away.code} at {g.home.code}</div>
-            <div className="demo-game-names">{g.away.name} at {g.home.name}</div>
-            <div className="demo-game-meta">
-              <span>{dayTime(g.kickoff)}</span>
-              <span className="demo-game-count">{g.statusChangeCount === 0 ? "No status changes" : plural(g.statusChangeCount, "status change")}</span>
-            </div>
-          </Link>
-        ))}
-      </div>
-    </section>
+    <Section id="demo-board" title={`Week ${week} games`}>
+      <div className="demo-games">{games.map((g) => <GameCard key={g.id} game={g} />)}</div>
+    </Section>
   );
 }
