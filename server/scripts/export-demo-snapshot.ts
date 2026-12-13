@@ -15,16 +15,13 @@
  */
 import fs from "fs";
 import path from "path";
-import Database from "better-sqlite3";
 import { DEFAULT_DEMO_SNAPSHOT_PATH } from "../demo/routes";
-import { buildDemoSnapshot, type DemoEspnRow, type DemoGameRow, type DemoNewsRow } from "../demo/build-snapshot";
+import { buildDemoSnapshot } from "../demo/build-snapshot";
+import { readDemoInputs } from "../demo/read-inputs";
 
 function arg(args: string[], name: string): string | undefined {
   return args.find((a) => a.startsWith(`--${name}=`))?.split("=").slice(1).join("=");
 }
-
-/** String compare margin: stored ISO strings differ in precision ("…00.000Z" vs "…00Z"). The builder re-filters exactly. */
-const widen = (iso: string, minutes: number) => new Date(Date.parse(iso) + minutes * 60_000).toISOString();
 
 function main(): void {
   const args = process.argv.slice(2);
@@ -49,41 +46,7 @@ function main(): void {
     process.exit(2);
   }
 
-  const db = new Database(dbPath, { readonly: true, fileMustExist: true });
-  db.pragma("query_only = ON");
-  const cols = (table: string) => new Set((db.prepare(`PRAGMA table_info(${table})`).all() as any[]).map((c) => c.name));
-  const gameCols = cols("games");
-  const rawCols = cols("raw_events");
-  const nameCol = (c: string) => (gameCols.has(c) ? c : `NULL AS ${c}`);
-
-  const games = db.prepare(
-    `SELECT id, home_team, away_team, ${nameCol("home_team_name")}, ${nameCol("away_team_name")}, game_time, created_at
-       FROM games WHERE league = 'NFL' AND game_time >= ? AND game_time < ?`,
-  ).all(widen(start, -1), widen(end, 1)) as DemoGameRow[];
-
-  const espnRows = db.prepare(
-    `SELECT id, player, team, received_at,
-            CASE WHEN json_valid(payload) THEN json_extract(payload, '$.designation') END AS designation,
-            CASE WHEN json_valid(payload) THEN json_extract(payload, '$.body_part') END AS body_part
-       FROM raw_events
-      WHERE league = 'NFL' AND source_id = 'espn' AND event_type = 'injury_update'
-        AND player IS NOT NULL AND received_at <= ?`,
-  ).all(widen(clock, 1)) as DemoEspnRow[];
-
-  const candidate = rawCols.has("player_candidate") ? "player_candidate" : "NULL AS player_candidate";
-  const newsRaw = db.prepare(
-    `SELECT id, source_id, team, player, ${candidate}, received_at, payload
-       FROM raw_events
-      WHERE league = 'NFL' AND (source_id LIKE 'x\\_%' ESCAPE '\\' OR source_id LIKE 'rss\\_%' ESCAPE '\\')
-        AND received_at >= ? AND received_at <= ?`,
-  ).all(widen(start, -1), widen(clock, 1)) as Array<Omit<DemoNewsRow, "payload"> & { payload: string }>;
-  db.close();
-
-  const newsRows: DemoNewsRow[] = newsRaw.map((r) => {
-    let payload: Record<string, unknown> = {};
-    try { payload = JSON.parse(r.payload) ?? {}; } catch { payload = {}; }
-    return { ...r, payload };
-  });
+  const { games, espnRows, newsRows } = readDemoInputs(dbPath, start, end, clock);
 
   const snapshot = buildDemoSnapshot({
     week, windowStart: start, windowEnd: end, clock, generatedAt: new Date().toISOString(),

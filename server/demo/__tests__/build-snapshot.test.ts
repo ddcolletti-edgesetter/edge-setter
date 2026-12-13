@@ -219,3 +219,40 @@ describe("buildDemoSnapshot", () => {
     expect(JSON.stringify(s)).not.toMatch(/verified|strong|corroborat/i);
   });
 });
+
+describe("audit hook (onNewsDrop)", () => {
+  const espnRows = [espn("e1", "Dak Prescott", "DAL", "2026-10-22T20:00:00Z", "QUESTIONABLE")];
+  const newsRows: DemoNewsRow[] = [
+    x("n1", "Wire", "Dak Prescott", "DAL", "2026-10-23T12:00:00Z", "Prescott (ankle) is questionable"),
+    x("n2", "Wire", "Dak Prescott", "DAL", "2026-10-23T13:00:00Z", "Prescott (ankle) is questionable"), // duplicate
+    x("n3", "Wire", "Dak Prescott", "DAL", "2026-10-23T14:00:00Z", "Prescott talks about the offense"), // no status
+    x("n4", "Wire", "Dak Prescott", "DAL", "2026-10-23T15:00:00Z", "Questionable, may be ruled out"), // conflicting
+    x("n5", "Wire", "Unknown Guy", null, "2026-10-23T16:00:00Z", "Unknown Guy ruled out"), // no team
+    x("n6", "Wire", "Dak Prescott", "DAL", "2026-10-23T17:00:00Z", "Prescott ruled out", "2026-10-10T12:00:00Z"), // before start
+    x("n7", "Wire", null, "DAL", "2026-10-23T18:00:00Z", "Someone ruled out"), // no player
+    x("n8", "Wire", "Dak Prescott", "DAL", "2026-10-23T19:00:00Z", "Prescott has not been ruled out"), // negated
+    x("n9", "Wire", "Dak Prescott", "DAL", "2026-10-23T20:00:00Z", "Prescott questionable to return"), // in game
+  ];
+
+  it("reports every left-out row once, with the reason, and changes nothing", () => {
+    const drops: Array<{ id: string; reason: string; textReason: string }> = [];
+    const withHook = build({ espnRows, newsRows, onNewsDrop: (d) => drops.push({ id: d.row.id, reason: d.reason, textReason: d.textReason }) });
+    const without = build({ espnRows, newsRows });
+    expect(withHook).toEqual(without);
+    expect(Object.fromEntries(drops.map((d) => [d.id, d.reason]))).toEqual({
+      n2: "duplicate", n3: "no_status", n4: "conflicting", n5: "no_team",
+      n6: "posted_before_start", n7: "no_player", n8: "negated", n9: "in_game",
+    });
+    expect(drops.find((d) => d.id === "n5")?.textReason).toBe("ok"); // its text did state a status
+    expect(withHook.items.filter((i) => i.kind !== "espn").length + drops.length).toBe(newsRows.length);
+  });
+
+  it("statusFromText is explainStatusFromText().status", async () => {
+    const { explainStatusFromText } = await import("../status-from-text");
+    for (const r of newsRows) {
+      const t = String(r.payload.notes);
+      expect(explainStatusFromText(t).status).toEqual(statusFromText(t));
+    }
+    expect(explainStatusFromText(null).reason).toBe("no_text");
+  });
+});

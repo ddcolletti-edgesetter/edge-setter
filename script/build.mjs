@@ -117,6 +117,14 @@ async function buildAll() {
     outfile: "dist/export-demo-snapshot.cjs",
   });
 
+  // Replay demo audit: why X/RSS rows were left out. Read-only, writes nothing.
+  console.log("building demo snapshot audit...");
+  await esbuild({
+    ...serverBundle,
+    entryPoints: ["server/scripts/audit-demo-snapshot.ts"],
+    outfile: "dist/audit-demo-snapshot.cjs",
+  });
+
   // CFB legacy-id backfill (dry run by default; --apply backs up first).
   console.log("building cfb id backfill script...");
   await esbuild({
