@@ -41,7 +41,7 @@ import {
 } from "../../shared/demo-snapshot";
 import { shortInjuryTag, UNDISCLOSED } from "../pipeline/adapters/injury-tag";
 import { getSourceByHandle } from "../pipeline/adapters/x-source-manifest";
-import { statusFromEspnDesignation, statusFromText, type DemoStatus } from "./status-from-text";
+import { explainStatusFromText, statusFromEspnDesignation, type DemoStatus, type StatusTextReason } from "./status-from-text";
 
 export interface DemoGameRow {
   id: string;
@@ -83,6 +83,29 @@ export interface BuildDemoSnapshotInput {
   games: DemoGameRow[];
   espnRows: DemoEspnRow[];
   newsRows: DemoNewsRow[];
+  /** Audit only: told about every X/RSS row left out, and why. Changes nothing. */
+  onNewsDrop?: (drop: DemoNewsDrop) => void;
+}
+
+/** Why an X/RSS row was left out, in the order the builder checks. */
+export type DemoNewsDropReason =
+  | "received_outside_window"
+  | "not_x_or_rss"
+  | "no_player"
+  | "no_team"
+  | Exclude<StatusTextReason, "ok">
+  | "posted_after_clock"
+  | "posted_before_start"
+  | "duplicate";
+
+export interface DemoNewsDrop {
+  row: DemoNewsRow;
+  reason: DemoNewsDropReason;
+  /** The text the status was (or would have been) read from. */
+  text: string | null;
+  /** The status check on that text, run for every row so a "no team" row still shows whether it stated a status. */
+  textReason: StatusTextReason;
+  textStatus: string | null;
 }
 
 const MIN = 60_000;
@@ -199,30 +222,43 @@ export function buildDemoSnapshot(input: BuildDemoSnapshotInput): DemoSnapshot {
 
   // X and RSS: status from text, one row per source+player+status.
   const seenNews = new Set<string>();
-  const newsSorted = input.newsRows
-    .map((r) => ({ r, t: ms(r.received_at) }))
-    .filter((x): x is { r: DemoNewsRow; t: number } => x.t != null && x.t >= start && x.t <= clock)
-    .sort((a, b) => a.t - b.t || a.r.id.localeCompare(b.r.id));
+  const onDrop = input.onNewsDrop;
+  const drop = (row: DemoNewsRow, reason: DemoNewsDropReason): void => {
+    if (!onDrop) return;
+    const kind = newsKind(row.source_id);
+    const p = row.payload ?? {};
+    const text = kind === "x" ? str(p.notes) ?? str(p.headline) : str(p.headline);
+    const explained = explainStatusFromText(text);
+    onDrop({ row, reason, text, textReason: explained.reason, textStatus: explained.status?.key ?? null });
+  };
+  const newsSorted: Array<{ r: DemoNewsRow; t: number }> = [];
+  for (const r of input.newsRows) {
+    const t = ms(r.received_at);
+    if (t != null && t >= start && t <= clock) newsSorted.push({ r, t });
+    else drop(r, "received_outside_window");
+  }
+  newsSorted.sort((a, b) => a.t - b.t || a.r.id.localeCompare(b.r.id));
   for (const { r, t } of newsSorted) {
     const kind = newsKind(r.source_id);
-    if (!kind) continue;
+    if (!kind) { drop(r, "not_x_or_rss"); continue; }
     const p = r.payload ?? {};
     const player = str(r.player) ?? str(r.player_candidate);
-    if (!player) continue;
+    if (!player) { drop(r, "no_player"); continue; }
     let team = canonicalNflCode(r.team);
     if (!team) {
       const espnTeams = espnTeamsByName.get(player.toLowerCase());
       if (espnTeams?.size === 1) team = [...espnTeams][0];
     }
-    if (!team) continue;
+    if (!team) { drop(r, "no_team"); continue; }
     const text = kind === "x" ? str(p.notes) ?? str(p.headline) : str(p.headline);
-    const status = statusFromText(text);
-    if (!status) continue;
+    const { status, reason: textReason } = explainStatusFromText(text);
+    if (!status) { drop(r, textReason as DemoNewsDropReason); continue; }
     const postedAt = validPostedAt(p.published_at, r.received_at);
     const postedMs = ms(postedAt);
-    if (postedMs != null && (postedMs > clock || postedMs < start)) continue;
+    if (postedMs != null && postedMs > clock) { drop(r, "posted_after_clock"); continue; }
+    if (postedMs != null && postedMs < start) { drop(r, "posted_before_start"); continue; }
     const dedupe = `${r.source_id}|${player.toLowerCase()}|${team}|${status.key}`;
-    if (seenNews.has(dedupe)) continue;
+    if (seenNews.has(dedupe)) { drop(r, "duplicate"); continue; }
     seenNews.add(dedupe);
     const official = payloadIsOfficial(r.source_id, p);
     sources.set(r.source_id, newsSource(r, official));
