@@ -8,7 +8,8 @@ import { NFL_TEAM_NAMES, type DemoHomeRow, type DemoTeamView } from "@shared/dem
 import DemoApp from "../demo/DemoApp";
 import { __clearDemoCache } from "../demo/api";
 import {
-  DEFAULT_ACCENT, DEMO_BG, DEMO_TEAM_COLORS, MIN_CONTRAST, TEAM_STORAGE_KEY, accentFor, contrast, readTeamPick, teamAccent, writeTeamPick,
+  DEFAULT_ACCENT, DEMO_BG, DEMO_TEAM_COLORS, MIN_CONTRAST, NEUTRAL_MAX_SATURATION, TEAM_STORAGE_KEY, accentFor, contrast, isNeutral, readTeamPick,
+  saturation, teamAccent, writeTeamPick, accentTextFor, DEMO_SURFACE_MAX,
 } from "../demo/teamTheme";
 
 describe("team colors: contrast on the dark base", () => {
@@ -20,13 +21,34 @@ describe("team colors: contrast on the dark base", () => {
     }
   });
 
-  it.each(Object.keys(NFL_TEAM_NAMES))("%s accent reaches 4.5:1 on #050505", (code) => {
-    const { color, from } = teamAccent(DEMO_TEAM_COLORS[code]);
+  it.each(Object.keys(NFL_TEAM_NAMES))("%s accent reaches 4.5:1 on #050505 and is not white, silver or gray", (code) => {
+    const brand = DEMO_TEAM_COLORS[code];
+    const { color, from } = teamAccent(brand);
     expect(contrast(color, DEMO_BG)).toBeGreaterThanOrEqual(MIN_CONTRAST);
-    // the rule: primary if it passes, else secondary if it passes, else lightened
-    const p = contrast(DEMO_TEAM_COLORS[code].primary, DEMO_BG) >= MIN_CONTRAST;
-    const s = contrast(DEMO_TEAM_COLORS[code].secondary, DEMO_BG) >= MIN_CONTRAST;
-    expect(from).toBe(p ? "primary" : s ? "secondary" : "lightened");
+    expect(saturation(color)).toBeGreaterThanOrEqual(NEUTRAL_MAX_SATURATION);
+    // the rule: a hued primary that passes, else a hued secondary that passes, else lightened, else (no hue at all) default
+    const ok = (c: string) => !isNeutral(c) && contrast(c, DEMO_BG) >= MIN_CONTRAST;
+    const anyHue = !isNeutral(brand.primary) || !isNeutral(brand.secondary);
+    expect(from).toBe(ok(brand.primary) ? "primary" : ok(brand.secondary) ? "secondary" : anyHue ? "lightened" : "default");
+  });
+
+  it.each([null, ...Object.keys(NFL_TEAM_NAMES)])("%s accent as text reaches 4.5:1 on the lightest card surface too, same hue family", (code) => {
+    const text = accentTextFor(code);
+    expect(contrast(text, DEMO_SURFACE_MAX)).toBeGreaterThanOrEqual(MIN_CONTRAST);
+    expect(contrast(text, DEMO_BG)).toBeGreaterThanOrEqual(MIN_CONTRAST);
+    expect(isNeutral(text)).toBe(false);
+  });
+
+  it("a neutral that passes is never used: the hued primary is lightened instead", () => {
+    // Jets: green fails, white passes → lightened green, not white
+    const jets = teamAccent(DEMO_TEAM_COLORS.NYJ);
+    expect(jets.from).toBe("lightened");
+    expect(isNeutral(jets.color)).toBe(false);
+    expect(jets.color).not.toBe("#FFFFFF");
+    // Colts: navy fails, silver passes → lightened navy
+    expect(teamAccent(DEMO_TEAM_COLORS.IND).from).toBe("lightened");
+    // Raiders: black and silver, no hue at all → the demo's default gold
+    expect(teamAccent(DEMO_TEAM_COLORS.LV)).toEqual({ color: DEFAULT_ACCENT, from: "default" });
   });
 
   it("the default gold passes too", () => {

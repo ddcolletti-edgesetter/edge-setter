@@ -1,7 +1,8 @@
 /**
  * Replay demo: "Pick your team" theme.
  *
- * The page stays dark (#050505). A picked team only changes the accent: top
+ * The page stays dark (#050505). A picked team only changes the accent (never
+ * white, silver or gray; see teamAccent): top
  * bar, headings, the league pill and picker borders, active states, the hero
  * underline, focus rings. Status chips (Official, N sources, Reported) keep
  * their own meaning colors and never take the team color.
@@ -80,26 +81,89 @@ export function contrast(a: string, b: string): number {
   return (hi + 0.05) / (lo + 0.05);
 }
 
-/** Mix toward white in 2% steps until the color reaches MIN_CONTRAST on the dark base. */
-function lightenUntilReadable(hex: string): string {
-  const c = rgb(hex);
-  for (let t = 0; t <= 1; t += 0.02) {
-    const mixed = toHex(c.map((v) => v + (255 - v) * t) as [number, number, number]);
-    if (contrast(mixed, DEMO_BG) >= MIN_CONTRAST) return mixed;
+function toHsl(hex: string): [number, number, number] {
+  const [r, g, b] = rgb(hex).map((v) => v / 255);
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const l = (max + min) / 2;
+  if (max === min) return [0, 0, l];
+  const d = max - min;
+  const s = d / (1 - Math.abs(2 * l - 1));
+  const h = max === r ? ((g - b) / d + 6) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return [h * 60, s, l];
+}
+
+function fromHsl(h: number, s: number, l: number): string {
+  const c = (1 - Math.abs(2 * l - 1)) * s;
+  const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+  const m = l - c / 2;
+  const [r, g, b] = h < 60 ? [c, x, 0] : h < 120 ? [x, c, 0] : h < 180 ? [0, c, x] : h < 240 ? [0, x, c] : h < 300 ? [x, 0, c] : [c, 0, x];
+  return toHex([(r + m) * 255, (g + m) * 255, (b + m) * 255]);
+}
+
+/**
+ * Raise HSL lightness in 1% steps, hue and saturation kept, until the color
+ * reaches MIN_CONTRAST on the dark base. (Mixing toward white would wash a
+ * navy or a forest green out to gray.)
+ */
+function lightenUntilReadable(hex: string, against: string = DEMO_BG): string {
+  const [h, s, l] = toHsl(hex);
+  for (let L = l; L <= 1.0001; L += 0.01) {
+    const c = fromHsl(h, s, Math.min(L, 1));
+    if (contrast(c, against) >= MIN_CONTRAST) return c;
   }
   return "#FFFFFF";
 }
 
+/** HSL saturation, 0..1. */
+export function saturation(hex: string): number {
+  const [r, g, b] = rgb(hex).map((v) => v / 255);
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const l = (max + min) / 2;
+  if (max === min) return 0;
+  return (max - min) / (1 - Math.abs(2 * l - 1));
+}
+
+/** White, black, silver, gray: no hue worth calling a team color. */
+export const NEUTRAL_MAX_SATURATION = 0.2;
+export const isNeutral = (hex: string): boolean => saturation(hex) < NEUTRAL_MAX_SATURATION;
+
+export type AccentSource = "primary" | "secondary" | "lightened" | "default";
+
 /**
- * The accent for a team on the dark base: the primary if it reaches 4.5:1,
- * else the secondary if it does, else the brighter of the two lightened until
- * it does.
+ * The accent for a team on the dark base. Never white, silver or gray.
+ *   1. the primary, if it has a hue and reaches 4.5:1 on #050505
+ *   2. else the secondary, if it has a hue and reaches 4.5:1
+ *   3. else the primary lightened until it reaches 4.5:1 (the secondary if
+ *      the primary has no hue; the brighter of the two when both have one and
+ *      neither passes, as before)
+ *   4. no hue in either color (Raiders: black and silver): the demo's default gold
  */
-export function teamAccent(brand: TeamBrand): { color: string; from: "primary" | "secondary" | "lightened" } {
-  if (contrast(brand.primary, DEMO_BG) >= MIN_CONTRAST) return { color: brand.primary.toUpperCase(), from: "primary" };
-  if (contrast(brand.secondary, DEMO_BG) >= MIN_CONTRAST) return { color: brand.secondary.toUpperCase(), from: "secondary" };
-  const brighter = luminance(brand.primary) >= luminance(brand.secondary) ? brand.primary : brand.secondary;
-  return { color: lightenUntilReadable(brighter), from: "lightened" };
+export function teamAccent(brand: TeamBrand): { color: string; from: AccentSource } {
+  const passes = (c: string) => !isNeutral(c) && contrast(c, DEMO_BG) >= MIN_CONTRAST;
+  if (passes(brand.primary)) return { color: brand.primary.toUpperCase(), from: "primary" };
+  if (passes(brand.secondary)) return { color: brand.secondary.toUpperCase(), from: "secondary" };
+  const hued = [brand.primary, brand.secondary].filter((c) => !isNeutral(c));
+  if (hued.length === 0) return { color: DEFAULT_ACCENT, from: "default" };
+  const neutralPasses = [brand.primary, brand.secondary].some((c) => isNeutral(c) && contrast(c, DEMO_BG) >= MIN_CONTRAST);
+  const base = hued.length === 1 || neutralPasses
+    ? hued[0] // only a neutral passed (or only one color has a hue): lighten the hued one, the primary when it has a hue
+    : hued.reduce((a, c) => (luminance(c) > luminance(a) ? c : a));
+  return { color: lightenUntilReadable(base), from: "lightened" };
+}
+
+/** The lightest surface accent-colored text sits on (a card row on hover). */
+export const DEMO_SURFACE_MAX = "#17181B";
+
+/**
+ * The accent as text on cards: the accent, lightened (hue and saturation kept)
+ * until it reaches 4.5:1 on DEMO_SURFACE_MAX too. Borders and underlines keep
+ * accentFor; only text uses this.
+ */
+export function accentTextFor(code: string | null): string {
+  const accent = accentFor(code);
+  return contrast(accent, DEMO_SURFACE_MAX) >= MIN_CONTRAST ? accent : lightenUntilReadable(accent, DEMO_SURFACE_MAX);
 }
 
 /** Accent for a team code, or the default gold for none / an unknown code. */

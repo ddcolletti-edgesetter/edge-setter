@@ -4,7 +4,7 @@ import { useDemoHome } from "./api";
 import { weekRange } from "./format";
 import { WasThisClear } from "./components";
 import { useDemoTeam } from "./team";
-import { accentFor } from "./teamTheme";
+import { accentFor, accentTextFor } from "./teamTheme";
 
 const NAV = [
   { href: "/", label: "Home" },
@@ -48,7 +48,7 @@ export function DemoShell({ children }: { children: ReactNode }) {
   const [location] = useLocation();
   const current = (href: string) => (href === "/" ? location === "/" || location === "" : location.startsWith(href));
   const { team } = useDemoTeam();
-  const accent = { "--d-accent": accentFor(team) } as CSSProperties;
+  const accent = { "--d-accent": accentFor(team), "--d-accent-text": accentTextFor(team) } as CSSProperties;
   return (
     <div className="demo-root" style={accent} data-team={team ?? "league"} data-testid="demo-root">
       <ReplayBanner />
