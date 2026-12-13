@@ -82,7 +82,7 @@
 .demo-status { font-weight: 700; margin-top: 2px; }
 .demo-chip { font-size: 11px; font-weight: 800; border-radius: 999px; padding: 1px 8px; margin-left: auto; position: relative; z-index: 1; white-space: nowrap; }
 .demo-chip-Reported { background: #f3f4f6; color: #374151; border: 1px solid #d1d5db; }
-.demo-chip-Corroborated { background: #dbeafe; color: #1e3a8a; border: 1px solid #93c5fd; }
+.demo-chip-Sources { background: #dbeafe; color: #1e3a8a; border: 1px solid #93c5fd; }
 .demo-chip-Official { background: #dcfce7; color: #14532d; border: 1px solid #86efac; }
 .demo-meta { font-size: 13px; color: var(--d-ink-2); margin-top: 3px; display: flex; flex-wrap: wrap; gap: 4px 10px; }
 .demo-src { font-weight: 700; color: var(--d-ink); position: relative; z-index: 1; }

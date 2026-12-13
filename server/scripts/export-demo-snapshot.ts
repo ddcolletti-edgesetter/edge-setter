@@ -109,7 +109,7 @@ function main(): void {
       sources: snapshot.sources.length,
       items: snapshot.items.length,
       items_by_kind: { espn: byKind("espn"), x: byKind("x"), rss: byKind("rss") },
-      items_by_lifecycle: { Official: byLife("Official"), Corroborated: byLife("Corroborated"), Reported: byLife("Reported"), seen_only: byLife(null) },
+      items_by_chip: { Official: byLife("Official"), two_plus_sources: byLife("Sources"), Reported: byLife("Reported"), seen_only: byLife(null) },
       x_rss_with_posted_time: snapshot.items.filter((i) => i.kind !== "espn" && i.postedAt).length,
     },
   }, null, 2));

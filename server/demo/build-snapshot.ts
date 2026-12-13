@@ -18,10 +18,11 @@
  *     player is kept once.
  *   - No third-party text leaves this function: summary is our status word plus
  *     a body-part tag.
- *   - Lifecycle: Official only when the row's own source is official (the #179
- *     rule: official type/name; ESPN never). Corroborated when >= 2 distinct
- *     sources gave this player this status by the row's spotted time. Else
- *     Reported for X/RSS and null for ESPN ("Seen" only).
+ *   - Chip: Official only when the row's own source is official (the #179
+ *     rule: official type/name; ESPN never). "N sources" when >= 2 distinct
+ *     source ids gave this player this status by the row's spotted time (no
+ *     independence test, so never called "Corroborated"). Else Reported for
+ *     X/RSS and null for ESPN ("Seen" only).
  */
 import {
   DEMO_SNAPSHOT_VERSION,
@@ -155,7 +156,7 @@ function summaryOf(status: DemoStatus, bodyPartSource: string | null): string {
 }
 
 /* ── builder ────────────────────────────────────────────────────────────── */
-interface Draft extends Omit<DemoItem, "lifecycle" | "playerSourceCount" | "playerId"> {
+interface Draft extends Omit<DemoItem, "lifecycle" | "statusSourceCount" | "playerSourceCount" | "playerId"> {
   official: boolean;
   spottedMs: number;
 }
@@ -243,13 +244,14 @@ export function buildDemoSnapshot(input: BuildDemoSnapshotInput): DemoSnapshot {
     byPlayerStatus.get(psKey)!.add(d.sourceId);
     if (!byPlayer.has(playerId)) byPlayer.set(playerId, new Set());
     byPlayer.get(playerId)!.add(d.sourceId);
+    const statusSourceCount = byPlayerStatus.get(psKey)!.size;
     const lifecycle: DemoLifecycle | null = d.official
       ? "Official"
-      : byPlayerStatus.get(psKey)!.size >= 2
-        ? "Corroborated"
+      : statusSourceCount >= 2
+        ? "Sources"
         : d.kind === "espn" ? null : "Reported";
     const { official: _o, spottedMs: _s, ...rest } = d;
-    return { ...rest, playerId, lifecycle, playerSourceCount: byPlayer.get(playerId)!.size };
+    return { ...rest, playerId, lifecycle, statusSourceCount, playerSourceCount: byPlayer.get(playerId)!.size };
   });
   items.reverse(); // newest first
 

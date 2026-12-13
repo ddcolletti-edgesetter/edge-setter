@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { buildDemoSnapshot, validPostedAt, type BuildDemoSnapshotInput, type DemoNewsRow } from "../build-snapshot";
 import { statusFromText } from "../status-from-text";
+import { demoChipLabel } from "../../../shared/demo-snapshot";
 
 const WINDOW = { week: 7, windowStart: "2026-10-20T10:00:00Z", windowEnd: "2026-10-27T10:00:00Z", clock: "2026-10-25T15:00:00Z", generatedAt: "2026-12-12T00:00:00Z" };
 
@@ -30,6 +31,48 @@ describe("statusFromText", () => {
     ["Prescott is listed as doubtful", "doubtful"],
   ])("%s → %s", (text, key) => {
     expect(statusFromText(text)?.key).toBe(key);
+  });
+
+  describe("negation and in-game wording", () => {
+    it.each([
+      // self-negated phrases that ARE a status
+      ["Prescott will not play Sunday", "out"],
+      ["Prescott won't play vs. Washington", "out"],
+      ["Prescott is not expected to play", "out"],
+      ["Prescott isn't expected to play Sunday", "out"],
+      ["Prescott is not going to play", "out"],
+      ["Prescott did not practice Thursday", "dnp"],
+      ["Prescott didn't practice again", "dnp"],
+    ])("%s → %s", (text, key) => {
+      expect(statusFromText(text)?.key).toBe(key);
+    });
+
+    it.each([
+      // a negated status is no status: never read "not ruled out" as Out
+      "Prescott has not been ruled out for Sunday",
+      "Prescott was not ruled out",
+      "Prescott is no longer questionable",
+      "Prescott is not listed as doubtful",
+      "Prescott won't be placed on injured reserve",
+      "Prescott has not been activated from IR",
+      "Prescott isn't questionable this week",
+      "Prescott was not limited in practice",
+      "Prescott is unlikely to be inactive",
+      "Prescott is not on the injury report",
+      "Prescott is unlikely to play",
+      // two statuses, one positive one negated
+      "Prescott questionable but expected to play",
+      // in-game designations are about a game being played, not Sunday's status
+      "Prescott is questionable to return with an ankle injury",
+      "Prescott has been ruled out for the rest of the game",
+      "Prescott will not return",
+    ])("%s → null", (text) => {
+      expect(statusFromText(text)).toBeNull();
+    });
+
+    it("designated to return is Activated, not an in-game status", () => {
+      expect(statusFromText("Prescott designated to return from IR")?.key).toBe("activated");
+    });
   });
 
   it("two different game statuses → null (left out, never guessed)", () => {
@@ -109,7 +152,7 @@ describe("buildDemoSnapshot", () => {
     expect(s.sources.find((x) => x.id === "rss_chiefs_official")?.type).toBe("team_official");
   });
 
-  it("Corroborated needs two distinct sources with the same status, by the row's time", () => {
+  it("\"N sources\" needs two distinct sources with the same status, by the row's time", () => {
     const s = build({
       espnRows: [espn("e1", "Dak Prescott", "DAL", "2026-10-22T12:00:00Z", "Questionable")],
       newsRows: [
@@ -119,8 +162,11 @@ describe("buildDemoSnapshot", () => {
     });
     const byId = Object.fromEntries(s.items.map((i) => [i.id, i]));
     expect(byId.e1.lifecycle).toBeNull(); // first: alone at its time
-    expect(byId.x1.lifecycle).toBe("Corroborated");
+    expect(byId.x1.lifecycle).toBe("Sources");
+    expect(byId.x1.statusSourceCount).toBe(2);
+    expect(demoChipLabel(byId.x1)).toBe("2 sources");
     expect(byId.x2.lifecycle).toBe("Reported"); // different status, one source
+    expect(byId.x2.statusSourceCount).toBe(1);
     expect(byId.x2.playerSourceCount).toBe(3);
   });
 
@@ -165,11 +211,11 @@ describe("buildDemoSnapshot", () => {
     expect(s.games[0]).toMatchObject({ id: "g1", home: { code: "DAL", name: "Dallas Cowboys" }, away: { code: "WSH" }, statusChangeCount: 1 });
   });
 
-  it("never produces Verified or Strong", () => {
+  it("never produces Verified, Strong or Corroborated", () => {
     const s = build({
       espnRows: [espn("e1", "Dak Prescott", "DAL", "2026-10-22T12:00:00Z", "OUT")],
       newsRows: [x("x1", "AdamSchefter", "Dak Prescott", "DAL", "2026-10-23T12:00:00Z", "Prescott ruled out")],
     });
-    expect(JSON.stringify(s)).not.toMatch(/verified|strong/i);
+    expect(JSON.stringify(s)).not.toMatch(/verified|strong|corroborat/i);
   });
 });

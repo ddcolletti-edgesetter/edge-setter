@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { Link } from "wouter";
-import { DEMO_SOURCE_TYPE_LABEL, type DemoGame } from "@shared/demo-snapshot";
+import { DEMO_SOURCE_TYPE_LABEL, demoChipLabel, type DemoGame } from "@shared/demo-snapshot";
 import { useDemoHome, type DemoHomeResponse, type DemoHomeRow } from "./api";
 import { clockLabel, dayTime, plural, timeAfter } from "./format";
 import { DemoUnavailable } from "./DemoShell";
@@ -103,14 +103,14 @@ export function StatusRow({ row }: { row: DemoHomeRow }) {
         <Link href={`/players/${row.playerId}`} className="demo-player">{row.player}</Link>
         <Link href={`/teams/${row.team}`} className="demo-teamlink">{row.team}</Link>
         {row.lifecycle && (
-          <span className={`demo-chip demo-chip-${row.lifecycle}`} data-testid="demo-lifecycle">{row.lifecycle}</span>
+          <span className={`demo-chip demo-chip-${row.lifecycle}`} data-testid="demo-lifecycle">{demoChipLabel(row)}</span>
         )}
       </div>
       <div className="demo-status">{row.summary}</div>
       <div className="demo-meta">
         <Link href={`/sources/${row.source.id}`} className="demo-src">{sourceName}</Link>
         <span className="demo-type">{DEMO_SOURCE_TYPE_LABEL[row.source.type]}</span>
-        <span className="demo-type">{plural(row.playerSourceCount, "source")} so far</span>
+        {row.lifecycle !== "Sources" && <span className="demo-type">{plural(row.statusSourceCount, "source")}</span>}
         {row.link && (
           <a className="demo-out" href={row.link} target="_blank" rel="noopener noreferrer nofollow">
             View {row.kind === "x" ? "post" : "article"} ↗

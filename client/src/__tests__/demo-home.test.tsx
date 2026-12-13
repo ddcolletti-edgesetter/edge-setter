@@ -8,7 +8,7 @@ const row = (over: Partial<DemoHomeRow>): DemoHomeRow => ({
   id: "r1", kind: "x", playerId: "alex-fixture-dal", player: "Alex Fixture", team: "DAL",
   status: "questionable", statusLabel: "Questionable", summary: "Questionable (ankle)",
   sourceId: "x_sample_wire", postedAt: "2026-10-24T14:02:00.000Z", spottedAt: "2026-10-24T14:05:00.000Z",
-  link: "https://x.com/sample_wire/status/1", lifecycle: "Reported", playerSourceCount: 1,
+  link: "https://x.com/sample_wire/status/1", lifecycle: "Reported", statusSourceCount: 1, playerSourceCount: 1,
   source: { id: "x_sample_wire", name: "Sample Wire", handle: "sample_wire", type: "wire" },
   ...over,
 });
@@ -58,9 +58,16 @@ describe("demo first screen", () => {
     expect(within(r).getByText("ESPN structured")).toBeTruthy();
   });
 
-  it("never prints Verified or Strong", () => {
-    const { container } = renderView(data({ latest: [row({ lifecycle: "Corroborated", playerSourceCount: 2 }), row({ id: "o", lifecycle: "Official" })] }));
-    expect(container.textContent).not.toMatch(/verified|strong/i);
+  it("two or more sources print \"N sources\", never Corroborated, Verified or Strong", () => {
+    const { container } = renderView(data({ latest: [row({ lifecycle: "Sources", statusSourceCount: 3, playerSourceCount: 3 }), row({ id: "o", lifecycle: "Official" })] }));
+    const chips = screen.getAllByTestId("demo-lifecycle").map((c) => c.textContent);
+    expect(chips).toEqual(["3 sources", "Official"]);
+    expect(container.textContent).not.toMatch(/verified|strong|corroborat/i);
+  });
+
+  it("single-source rows say 1 source", () => {
+    renderView(data());
+    expect(within(screen.getAllByTestId("demo-status-row")[0]).getByText("1 source")).toBeTruthy();
   });
 
   it("game card links to the game page and shows kickoff and change count", () => {

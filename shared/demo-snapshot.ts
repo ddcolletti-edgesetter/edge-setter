@@ -27,15 +27,24 @@ export const DEMO_SOURCE_TYPE_LABEL: Record<DemoSourceType, string> = {
 };
 
 /**
- * Lifecycle chip on one status row.
- *   Official     the row's own source is a team/league official source
- *   Corroborated two or more distinct sources gave this player this status by
- *                the row's spotted time
- *   Reported     one X or RSS source
- *   null         a lone ESPN injury-list row: it prints "Seen" only
- * "Verified" and "Strong" are never produced.
+ * Chip on one status row.
+ *   Official  the row's own source is a team/league official source (ESPN never)
+ *   Sources   two or more distinct sources gave this player this status by the
+ *             row's spotted time. Printed as "N sources", NOT "Corroborated":
+ *             distinct source ids are counted (as summarizeSituationEvidence
+ *             does), but nothing tests whether they are independent — a beat
+ *             writer relaying an insider counts as two.
+ *   Reported  one X or RSS source
+ *   null      a lone ESPN injury-list row: it prints "Seen" only
+ * "Verified", "Strong" and "Corroborated" are never produced.
  */
-export type DemoLifecycle = "Reported" | "Corroborated" | "Official";
+export type DemoLifecycle = "Reported" | "Sources" | "Official";
+
+/** The chip's text. */
+export function demoChipLabel(item: { lifecycle: DemoLifecycle | null; statusSourceCount: number }): string | null {
+  if (item.lifecycle === "Sources") return `${item.statusSourceCount} sources`;
+  return item.lifecycle;
+}
 
 export type DemoItemKind = "espn" | "x" | "rss";
 
@@ -84,6 +93,8 @@ export interface DemoItem {
   /** Link to the original post or article. null for ESPN rows. */
   link: string | null;
   lifecycle: DemoLifecycle | null;
+  /** Distinct sources that gave this player this status by spottedAt (this row included). */
+  statusSourceCount: number;
   /** Distinct sources with any status row on this player by spottedAt. */
   playerSourceCount: number;
 }
