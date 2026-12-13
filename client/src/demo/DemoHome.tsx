@@ -1,7 +1,9 @@
 import { useMemo, useState } from "react";
 import { Link } from "wouter";
-import type { DemoGame } from "@shared/demo-snapshot";
-import { useDemoHome, type DemoHomeResponse, type DemoHomeRow } from "./api";
+import { NFL_TEAM_NAMES, type DemoGame, type DemoTeamView } from "@shared/demo-snapshot";
+import { useDemoGet, useDemoHome, type DemoHomeResponse, type DemoHomeRow } from "./api";
+import { useDemoTeam } from "./team";
+import { TEAMS_BY_NAME } from "./teamTheme";
 import { clockLabel } from "./format";
 import { GameCard, RowList, Section } from "./components";
 import { DemoUnavailable } from "./DemoShell";
@@ -16,8 +18,10 @@ export default function DemoHome() {
 }
 
 export function DemoHomeView({ data }: { data: DemoHomeResponse }) {
+  const { team } = useDemoTeam();
   return (
     <>
+      <TeamPicker />
       <section className="demo-hero" aria-labelledby="demo-purpose">
         <h1 id="demo-purpose">{PURPOSE_LINE}</h1>
         <p>
@@ -29,11 +33,73 @@ export function DemoHomeView({ data }: { data: DemoHomeResponse }) {
 
       {(data.search.players.length > 0 || data.search.teams.length > 0) && <PlayerSearch index={data.search} />}
 
+      {team && <YourTeam code={team} />}
+
       <div className="demo-grid">
-        {(data.latest.length > 0 || (data.espnSeen?.length ?? 0) > 0) && <LatestChanges rows={data.latest} espnSeen={data.espnSeen ?? []} />}
+        {(data.latest.length > 0 || (data.espnSeen?.length ?? 0) > 0) && (
+          <LatestChanges rows={data.latest} espnSeen={data.espnSeen ?? []} title={team ? "Around the league" : "Latest status changes"} />
+        )}
         {data.games.length > 0 && <WeekBoard week={data.week} games={data.games} />}
       </div>
     </>
+  );
+}
+
+/* ── Pick your team ─────────────────────────────────────────────────────── */
+
+function TeamSelect({ value, onPick, autoFocus }: { value: string; onPick: (code: string | null) => void; autoFocus?: boolean }) {
+  return (
+    <select
+      id="demo-team-select"
+      value={value}
+      autoFocus={autoFocus}
+      onChange={(e) => onPick(e.target.value || null)}
+      data-testid="demo-team-select"
+    >
+      <option value="">League view (all teams)</option>
+      {TEAMS_BY_NAME.map((t) => <option key={t.code} value={t.code}>{t.name}</option>)}
+    </select>
+  );
+}
+
+/** Plain team names only: no logos, helmets or team fonts. */
+function TeamPicker() {
+  const { team, setTeam } = useDemoTeam();
+  const [changing, setChanging] = useState(false);
+  const pick = (code: string | null) => { setTeam(code); setChanging(false); };
+  return (
+    <section className="demo-picker" aria-label="Pick your team" data-testid="demo-picker">
+      {!team || changing
+        ? <>
+            <label htmlFor="demo-team-select">{team ? "Change team" : "Pick your team"}</label>
+            <TeamSelect value={team ?? ""} onPick={pick} autoFocus={changing} />
+            {changing && <button type="button" onClick={() => setChanging(false)}>Cancel</button>}
+          </>
+        : <>
+            <span className="demo-picker-current">Your team: <b>{NFL_TEAM_NAMES[team]}</b></span>
+            <button type="button" onClick={() => setChanging(true)}>Change team</button>
+            <button type="button" onClick={() => pick(null)}>Back to league view</button>
+          </>}
+    </section>
+  );
+}
+
+/**
+ * The picked team's status changes, from the team endpoint. A team with no
+ * rows (or not in the replay at all, 404) says so; nothing is filled in.
+ */
+function YourTeam({ code }: { code: string }) {
+  const state = useDemoGet<DemoTeamView>(`/teams/${code}`);
+  const name = NFL_TEAM_NAMES[code] ?? code;
+  let body: JSX.Element;
+  if (state.status === "loading") body = <p className="demo-note" aria-busy="true">Loading {name}…</p>;
+  else if (state.status === "ready" && state.data.rows.length > 0) body = <RowList rows={state.data.rows} />;
+  else if (state.status === "ready" || state.code === 404) body = <p className="demo-note" data-testid="demo-team-empty">No status changes this week.</p>;
+  else body = <p className="demo-note" role="status">{name}'s status changes could not be loaded. The league feed is below.</p>;
+  return (
+    <div className="demo-yourteam" data-testid="demo-your-team">
+      <Section id="demo-your-team" title={`Your team: ${name}`}>{body}</Section>
+    </div>
   );
 }
 
@@ -85,9 +151,9 @@ function PlayerSearch({ index }: { index: DemoHomeResponse["search"] }) {
 /* ── Latest status changes and the week's games ────────────────────────── */
 
 /** Strongest first (reported with a posted time, or 2+ sources; then Official), then ESPN-only rows in their own list. */
-function LatestChanges({ rows, espnSeen }: { rows: DemoHomeRow[]; espnSeen: DemoHomeRow[] }) {
+function LatestChanges({ rows, espnSeen, title }: { rows: DemoHomeRow[]; espnSeen: DemoHomeRow[]; title: string }) {
   return (
-    <Section id="demo-latest" title="Latest status changes">
+    <Section id="demo-latest" title={title}>
       {rows.length > 0 && <RowList rows={rows} />}
       {espnSeen.length > 0 && (
         <div className="demo-subsection" data-testid="demo-espn-seen">
