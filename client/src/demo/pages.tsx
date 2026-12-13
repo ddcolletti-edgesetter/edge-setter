@@ -4,7 +4,7 @@
  */
 import { Link } from "wouter";
 import {
-  DEMO_SOURCE_TYPE_LABEL,
+  demoSourceTypeLabel,
   type DemoGameView,
   type DemoGamesIndex,
   type DemoPlayerView,
@@ -14,7 +14,7 @@ import {
   type DemoTeamsIndex,
 } from "@shared/demo-snapshot";
 import { useDemoGet, useDemoHome } from "./api";
-import { Chip, GameCard, PageHead, RowList, RowTimes, Section, sourceLabel } from "./components";
+import { Chip, GameCard, PageHead, RowList, RowMeta, Section } from "./components";
 import { DemoUnavailable } from "./DemoShell";
 import { clockLabel, dayTime, plural, weekRange } from "./format";
 
@@ -58,12 +58,7 @@ function PlayerView({ d }: { d: DemoPlayerView }) {
           <span>{l.summary}</span>
           <Chip row={l} />
         </div>
-        <div className="demo-meta">
-          <span>From</span>
-          <Link href={`/sources/${encodeURIComponent(l.source.id)}`} className="demo-src">{sourceLabel(l.source)}</Link>
-          <span className="demo-type">{DEMO_SOURCE_TYPE_LABEL[l.source.type]}</span>
-        </div>
-        <RowTimes row={l} />
+        <RowMeta row={l} from />
         <p className="demo-answer-note">
           {plural(d.sourceCount, "source")} reported on {d.player.name} this week.
           {" "}A report is what a source said at that time, not a final game-day status.
@@ -205,7 +200,7 @@ export function DemoSourcesPage() {
                     {s.handle && <span className="demo-type">{s.name}</span>}
                   </div>
                   <div className="demo-meta">
-                    <span className="demo-type">{DEMO_SOURCE_TYPE_LABEL[s.type]}</span>
+                    <span className="demo-type">{demoSourceTypeLabel(s)}</span>
                     <span className="demo-type">{plural(s.storyCount, "status change")}</span>
                   </div>
                 </li>
@@ -226,7 +221,7 @@ function SourceView({ d }: { d: DemoSourceView }) {
   const s = d.source;
   return (
     <>
-      <PageHead title={s.handle ? `@${s.handle}` : s.name} kicker={DEMO_SOURCE_TYPE_LABEL[s.type]}>
+      <PageHead title={s.handle ? `@${s.handle}` : s.name} kicker={demoSourceTypeLabel(s)}>
         <p className="demo-sub">
           {s.handle && <>{s.name} · </>}
           {plural(s.storyCount, "status change")} in Week {d.week}

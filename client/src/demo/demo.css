@@ -69,6 +69,8 @@
 @media (min-width: 880px) { .demo-grid { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); } }
 
 .demo-section h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--d-ink-3); margin: 0 0 8px; font-weight: 800; }
+.demo-subsection { margin-top: 16px; }
+.demo-subsection h3 { font-size: 13px; color: var(--d-ink-3); margin: 0 0 8px; font-weight: 700; }
 
 .demo-rows { list-style: none; margin: 0; padding: 0; background: var(--d-surface); border: 1px solid var(--d-line); border-radius: 10px; }
 .demo-row { position: relative; padding: 12px 14px; }
@@ -84,10 +86,10 @@
 .demo-chip-Reported { background: #f3f4f6; color: #374151; border: 1px solid #d1d5db; }
 .demo-chip-Sources { background: #dbeafe; color: #1e3a8a; border: 1px solid #93c5fd; }
 .demo-chip-Official { background: #dcfce7; color: #14532d; border: 1px solid #86efac; }
-.demo-meta { font-size: 13px; color: var(--d-ink-2); margin-top: 3px; display: flex; flex-wrap: wrap; gap: 4px 10px; }
+.demo-meta { font-size: 13px; color: var(--d-ink-2); margin-top: 3px; line-height: 1.5; }
 .demo-src { font-weight: 700; color: var(--d-ink); position: relative; z-index: 1; }
 .demo-type { color: var(--d-ink-3); }
-.demo-times { font-size: 13px; color: var(--d-ink-3); margin-top: 2px; }
+.demo-times { color: var(--d-ink-3); }
 .demo-out { position: relative; z-index: 1; color: var(--d-accent); font-weight: 600; }
 
 .demo-games { display: grid; gap: 8px; }

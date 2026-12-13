@@ -33,7 +33,7 @@ beforeAll(async () => {
 afterAll(() => { server.close(); fs.rmSync(dir, { recursive: true, force: true }); });
 
 describe("demo routes", () => {
-  it("GET /home: games, at most 10 newest rows with their source, search index", async () => {
+  it("GET /home: games, ESPN-only rows in their own list (at most 10, newest first, with source), search index", async () => {
     const res = await fetch(`${base}/api/demo/home`);
     expect(res.status).toBe(200);
     expect(res.headers.get("cache-control")).toBe("no-store");
@@ -41,9 +41,10 @@ describe("demo routes", () => {
     expect(body.week).toBe(7);
     expect(body.clock).toBe("2026-10-25T15:00:00Z");
     expect(body.games).toHaveLength(1);
-    expect(body.latest).toHaveLength(DEMO_LATEST_LIMIT);
-    expect(body.latest[0].source).toMatchObject({ id: "espn", type: "espn_structured" });
-    const times = body.latest.map((r: any) => Date.parse(r.spottedAt));
+    expect(body.latest).toEqual([]); // ESPN-only rows never sit in the strongest list
+    expect(body.espnSeen).toHaveLength(DEMO_LATEST_LIMIT);
+    expect(body.espnSeen[0].source).toMatchObject({ id: "espn", type: "espn_structured" });
+    const times = body.espnSeen.map((r: any) => Date.parse(r.spottedAt));
     expect([...times].sort((a, b) => b - a)).toEqual(times);
     expect(body.search.players).toHaveLength(14);
   });

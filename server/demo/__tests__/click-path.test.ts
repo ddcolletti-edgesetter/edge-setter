@@ -55,6 +55,7 @@ function linksIn(body: any): string[] {
   const row = (r: any) => { out.add(`/players/${r.playerId}`); out.add(`/teams/${r.team}`); out.add(`/sources/${encodeURIComponent(r.source.id)}`); };
   const gameLinks = (g: any) => { out.add(`/games/${encodeURIComponent(g.id)}`); out.add(`/teams/${g.home.code}`); out.add(`/teams/${g.away.code}`); };
   if (Array.isArray(body.latest)) for (const r of body.latest) row(r);
+  if (Array.isArray(body.espnSeen)) for (const r of body.espnSeen) row(r);
   for (const r of body.rows ?? []) row(r);
   for (const r of body.timeline ?? []) row(r);
   if (body.latest && !Array.isArray(body.latest)) row(body.latest);
@@ -71,7 +72,7 @@ function linksIn(body: any): string[] {
 }
 
 const hasData = (body: any) =>
-  (body.latest && (Array.isArray(body.latest) ? body.latest.length : 1)) || body.games?.length || body.game ||
+  (body.latest && (Array.isArray(body.latest) ? body.latest.length : 1)) || body.espnSeen?.length || body.games?.length || body.game ||
   body.rows?.length || body.teams?.length || body.sources?.length || body.timeline?.length;
 
 describe("demo click path", () => {

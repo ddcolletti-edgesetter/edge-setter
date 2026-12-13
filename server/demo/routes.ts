@@ -15,6 +15,7 @@ import fs from "fs";
 import express, { type Express, type Request, type Response, type Router } from "express";
 import {
   DEMO_SNAPSHOT_VERSION,
+  demoFeedTier,
   type DemoHomeResponse,
   type DemoSnapshot,
 } from "../../shared/demo-snapshot";
@@ -66,10 +67,14 @@ export function createSnapshotLoader(path: string) {
 }
 
 export function buildDemoHome(snapshot: DemoSnapshot): DemoHomeResponse {
+  // demoRows is newest first; a stable sort by tier keeps that order inside each tier.
+  const rows = demoRows(snapshot).map((row, i) => ({ row, i, tier: demoFeedTier(row) }));
+  const strongest = rows.filter((r) => r.tier < 3).sort((a, b) => a.tier - b.tier || a.i - b.i).map((r) => r.row);
   return {
     ...demoMeta(snapshot),
     games: snapshot.games,
-    latest: demoRows(snapshot).slice(0, DEMO_LATEST_LIMIT),
+    latest: strongest.slice(0, DEMO_LATEST_LIMIT),
+    espnSeen: rows.filter((r) => r.tier === 3).map((r) => r.row).slice(0, DEMO_LATEST_LIMIT),
     search: {
       players: snapshot.players.map((p) => ({ id: p.id, name: p.name, team: p.team })),
       teams: snapshot.teams,

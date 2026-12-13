@@ -30,7 +30,7 @@ export function DemoHomeView({ data }: { data: DemoHomeResponse }) {
       {(data.search.players.length > 0 || data.search.teams.length > 0) && <PlayerSearch index={data.search} />}
 
       <div className="demo-grid">
-        {data.latest.length > 0 && <LatestChanges rows={data.latest} />}
+        {(data.latest.length > 0 || (data.espnSeen?.length ?? 0) > 0) && <LatestChanges rows={data.latest} espnSeen={data.espnSeen ?? []} />}
         {data.games.length > 0 && <WeekBoard week={data.week} games={data.games} />}
       </div>
     </>
@@ -84,10 +84,17 @@ function PlayerSearch({ index }: { index: DemoHomeResponse["search"] }) {
 
 /* ── Latest status changes and the week's games ────────────────────────── */
 
-function LatestChanges({ rows }: { rows: DemoHomeRow[] }) {
+/** Strongest first (reported with a posted time, or 2+ sources; then Official), then ESPN-only rows in their own list. */
+function LatestChanges({ rows, espnSeen }: { rows: DemoHomeRow[]; espnSeen: DemoHomeRow[] }) {
   return (
     <Section id="demo-latest" title="Latest status changes">
-      <RowList rows={rows} />
+      {rows.length > 0 && <RowList rows={rows} />}
+      {espnSeen.length > 0 && (
+        <div className="demo-subsection" data-testid="demo-espn-seen">
+          <h3 id="demo-espn-seen">Also seen on ESPN's injury list</h3>
+          <RowList rows={espnSeen} />
+        </div>
+      )}
     </Section>
   );
 }

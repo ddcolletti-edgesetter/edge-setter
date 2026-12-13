@@ -16,15 +16,49 @@
 
 export const DEMO_SNAPSHOT_VERSION = 1 as const;
 
-/** Fan-facing source types. No reliability score exists yet. */
+/**
+ * Fan-facing source types. No reliability score exists yet.
+ *
+ * "wire" is the stored key for every national, not team-scoped source (it is
+ * in snapshots already written). It is NOT printed as "Wire": only a real wire
+ * service (AP, Reuters, AFP) is called that. Print with demoSourceTypeLabel.
+ */
 export type DemoSourceType = "team_official" | "wire" | "espn_structured" | "local";
 
 export const DEMO_SOURCE_TYPE_LABEL: Record<DemoSourceType, string> = {
   team_official: "Team official",
-  wire: "Wire",
+  wire: "News site",
   espn_structured: "ESPN structured",
   local: "Local",
 };
+
+/** A real wire service, by name. */
+const REAL_WIRE = /\b(?:AP|Associated Press|Reuters|AFP|Agence France-Presse)\b/i;
+
+/**
+ * The type label printed for a source. National "wire"-keyed sources: an X
+ * account is a "National reporter", a site (RotoWire, ESPN's news feed …) a
+ * "News site"; "Wire" only for AP, Reuters or AFP.
+ */
+export function demoSourceTypeLabel(source: { type: DemoSourceType; name: string; handle: string | null }): string {
+  if (source.type !== "wire") return DEMO_SOURCE_TYPE_LABEL[source.type];
+  if (REAL_WIRE.test(source.name)) return "Wire";
+  return source.handle ? "National reporter" : "News site";
+}
+
+/**
+ * Home feed tier, strongest first:
+ *   0  a real posted time (X/RSS "Reported") or 2+ sources ("N sources")
+ *   1  Official
+ *   2  X/RSS with no posted time
+ *   3  ESPN-only "Seen" rows (the separate "Also seen on ESPN's injury list" list)
+ */
+export function demoFeedTier(item: { lifecycle: DemoLifecycle | null; postedAt: string | null; kind: DemoItemKind }): 0 | 1 | 2 | 3 {
+  if (item.lifecycle === "Official") return 1;
+  if (item.lifecycle === "Sources") return 0;
+  if (item.kind === "espn" || item.lifecycle == null) return 3;
+  return item.postedAt ? 0 : 2;
+}
 
 /**
  * Chip on one status row.
@@ -137,8 +171,13 @@ export interface DemoHomeResponse {
   windowEnd: string;
   clock: string;
   games: DemoGame[];
-  /** Newest first, at most DEMO_LATEST_LIMIT (server/demo/routes.ts). */
+  /**
+   * Strongest first (demoFeedTier 0, 1, 2), newest first inside each tier, at
+   * most DEMO_LATEST_LIMIT (server/demo/routes.ts). No ESPN-only rows.
+   */
   latest: DemoHomeRow[];
+  /** ESPN-only "Seen" rows, newest first, at most DEMO_LATEST_LIMIT. */
+  espnSeen: DemoHomeRow[];
   /** Small index for the search box: every player and team in the snapshot. */
   search: {
     players: Array<{ id: string; name: string; team: string }>;

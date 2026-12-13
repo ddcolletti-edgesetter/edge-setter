@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Link } from "wouter";
-import { DEMO_SOURCE_TYPE_LABEL, demoChipLabel, type DemoGame, type DemoHomeRow } from "@shared/demo-snapshot";
+import { demoChipLabel, demoSourceTypeLabel, type DemoGame, type DemoHomeRow } from "@shared/demo-snapshot";
 import { demoTrack } from "./analytics";
 import { dayTime, plural, timeAfter } from "./format";
 
@@ -13,15 +13,41 @@ export function Chip({ row }: { row: DemoHomeRow }) {
   return <span className={`demo-chip demo-chip-${row.lifecycle}`} data-testid="demo-lifecycle">{label}</span>;
 }
 
-/** Posted + Spotted for X/RSS; Seen only for ESPN. Stored instants, shown in ET. */
-export function RowTimes({ row }: { row: DemoHomeRow }) {
+/**
+ * The row's times, only the real ones. Stored instants, shown in ET.
+ * X/RSS with a publish time: Posted + Spotted. ESPN: Seen (never Posted).
+ * X/RSS without one: Spotted.
+ */
+export function rowTimesText(row: DemoHomeRow): string {
+  if (row.postedAt) return `Posted ${dayTime(row.postedAt)} · Spotted ${timeAfter(row.spottedAt, row.postedAt)}`;
+  return `${row.kind === "espn" ? "Seen" : "Spotted"} ${dayTime(row.spottedAt)}`;
+}
+
+/**
+ * One metadata line: source name once, its type (not for ESPN, whose name
+ * already says it), the real times, "N sources" only when N >= 2 and the chip
+ * does not already say it, and the link out.
+ *   "ESPN injury list · Seen Thu 3:47 PM ET"
+ *   "@sample · National reporter · Posted Sat 10:02 AM ET · Spotted 10:05 AM ET · View post ↗"
+ */
+export function RowMeta({ row, from = false }: { row: DemoHomeRow; from?: boolean }) {
+  const parts: ReactNode[] = [];
+  parts.push(<Link key="src" href={`/sources/${encodeURIComponent(row.source.id)}`} className="demo-src">{sourceLabel(row.source)}</Link>);
+  if (row.source.type !== "espn_structured") parts.push(<span key="type" className="demo-type">{demoSourceTypeLabel(row.source)}</span>);
+  parts.push(<span key="times" className="demo-times" data-testid="demo-times">{rowTimesText(row)}</span>);
+  if (row.statusSourceCount >= 2 && row.lifecycle !== "Sources") parts.push(<span key="n" className="demo-type">{plural(row.statusSourceCount, "source")}</span>);
+  if (row.link) {
+    parts.push(
+      <a key="out" className="demo-out" href={row.link} target="_blank" rel="noopener noreferrer nofollow"
+         onClick={() => demoTrack("demo_link_out", { kind: row.kind })}>
+        View {row.kind === "x" ? "post" : "article"} ↗
+      </a>,
+    );
+  }
   return (
-    <div className="demo-times" data-testid="demo-times">
-      {row.postedAt
-        ? <>Posted {dayTime(row.postedAt)} · Spotted {timeAfter(row.spottedAt, row.postedAt)}</>
-        : row.kind === "espn"
-          ? <>Seen {dayTime(row.spottedAt)}</>
-          : <>Spotted {dayTime(row.spottedAt)} · posted time unknown</>}
+    <div className="demo-meta" data-testid="demo-meta">
+      {from && <>From </>}
+      {parts.map((p, i) => <span key={i}>{i > 0 && " · "}{p}</span>)}
     </div>
   );
 }
@@ -43,18 +69,7 @@ export function StatusRow({ row, linkPlayer = true, showPlayer = true }: { row: 
         <Chip row={row} />
       </div>
       {showPlayer && <div className="demo-status">{row.summary}</div>}
-      <div className="demo-meta">
-        <Link href={`/sources/${encodeURIComponent(row.source.id)}`} className="demo-src">{sourceLabel(row.source)}</Link>
-        <span className="demo-type">{DEMO_SOURCE_TYPE_LABEL[row.source.type]}</span>
-        {row.lifecycle !== "Sources" && <span className="demo-type">{plural(row.statusSourceCount, "source")}</span>}
-        {row.link && (
-          <a className="demo-out" href={row.link} target="_blank" rel="noopener noreferrer nofollow"
-             onClick={() => demoTrack("demo_link_out", { kind: row.kind })}>
-            View {row.kind === "x" ? "post" : "article"} ↗
-          </a>
-        )}
-      </div>
-      <RowTimes row={row} />
+      <RowMeta row={row} />
     </li>
   );
 }
