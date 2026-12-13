@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { buildDemoSnapshot, validPostedAt, type BuildDemoSnapshotInput, type DemoNewsRow } from "../build-snapshot";
-import { statusFromText } from "../status-from-text";
+import { explainStatusForPlayer, statusFromText } from "../status-from-text";
 import { demoChipLabel } from "../../../shared/demo-snapshot";
 
 const WINDOW = { week: 7, windowStart: "2026-10-20T10:00:00Z", windowEnd: "2026-10-27T10:00:00Z", clock: "2026-10-25T15:00:00Z", generatedAt: "2026-12-12T00:00:00Z" };
@@ -86,6 +86,56 @@ describe("statusFromText", () => {
   });
 });
 
+describe("multi-player headlines (regression: the wrong status went to the wrong player)", () => {
+  const EVANS_KIRK = "49ers Rule Out Mike Evans; Christian Kirk Questionable";
+  const FRANKLIN = "Packers rule out Zaire Franklin, list four questionable";
+  const known = ["Mike Evans", "Christian Kirk", "Zaire Franklin", "Jordan Love"];
+
+  it("present tense: rule(s) out is Out, activate(s) … from IR is Activated", () => {
+    expect(statusFromText("Packers rule out Zaire Franklin")?.key).toBe("out");
+    expect(statusFromText("Shanahan rules out Mike Evans for Sunday")?.key).toBe("out");
+    expect(statusFromText("Bears activate WR Rome Odunze from injured reserve")?.key).toBe("activated");
+    expect(statusFromText("Bears activates Rome Odunze off IR")?.key).toBe("activated");
+    expect(statusFromText("Coach will not rule out Mike Evans")).toBeNull(); // negated
+  });
+
+  it(`"${EVANS_KIRK}": Evans Out, Kirk Questionable`, () => {
+    expect(explainStatusForPlayer(EVANS_KIRK, "Mike Evans", known).status?.key).toBe("out");
+    expect(explainStatusForPlayer(EVANS_KIRK, "Christian Kirk", known).status?.key).toBe("questionable");
+    // a player the headline does not name gets nothing from it
+    expect(explainStatusForPlayer(EVANS_KIRK, "Brock Purdy", known)).toEqual({ status: null, reason: "multi_player" });
+  });
+
+  it(`"${FRANKLIN}": Franklin Out, never Questionable`, () => {
+    expect(explainStatusForPlayer(FRANKLIN, "Zaire Franklin", known).status?.key).toBe("out");
+    expect(explainStatusForPlayer(FRANKLIN, "Zaire Franklin", []).status?.key).toBe("out"); // "list four" is other players
+    expect(explainStatusForPlayer(FRANKLIN, "Jordan Love", known)).toEqual({ status: null, reason: "multi_player" });
+  });
+
+  it("a status phrase not next to the player's name in a multi-player text is dropped", () => {
+    expect(explainStatusForPlayer("Mike Evans, Christian Kirk both questionable", "Mike Evans", known).reason).toBe("multi_player");
+    expect(explainStatusForPlayer("Mike Evans (hamstring) is listed as doubtful; Christian Kirk practiced", "Mike Evans", known).status?.key).toBe("doubtful");
+    expect(explainStatusForPlayer("49ers place Mike Evans on IR, sign Christian Kirk", "Mike Evans", known).status?.key).toBe("ir");
+    expect(explainStatusForPlayer("49ers place Mike Evans on IR, sign Christian Kirk", "Christian Kirk", known).reason).toBe("multi_player");
+  });
+
+  it("a text naming one player reads as before", () => {
+    expect(explainStatusForPlayer("Prescott was limited in practice and is questionable", "Dak Prescott", known).status?.key).toBe("questionable");
+    expect(explainStatusForPlayer("Prescott questionable but expected to play", "Dak Prescott", known).reason).toBe("conflicting");
+  });
+
+  it("builder: each player in the 49ers headline gets his own status", () => {
+    const s = build({
+      newsRows: [
+        rss("r1", "pft", "ProFootballTalk", "Mike Evans", "SF", "2026-10-23T12:00:00Z", EVANS_KIRK),
+        rss("r2", "pft", "ProFootballTalk", "Christian Kirk", "SF", "2026-10-23T12:00:00Z", EVANS_KIRK),
+        rss("r3", "pft", "ProFootballTalk", "Zaire Franklin", "GB", "2026-10-23T13:00:00Z", FRANKLIN),
+      ],
+    });
+    expect(Object.fromEntries(s.items.map((i) => [i.player, i.status]))).toEqual({ "Mike Evans": "out", "Christian Kirk": "questionable", "Zaire Franklin": "out" });
+  });
+});
+
 describe("validPostedAt", () => {
   it("keeps the stored string unchanged", () => {
     expect(validPostedAt("Sat, 24 Oct 2026 14:02:11 GMT", "2026-10-24T14:05:00.000Z")).toBe("Sat, 24 Oct 2026 14:02:11 GMT");
@@ -109,8 +159,8 @@ describe("buildDemoSnapshot", () => {
   it("ESPN: only a changed designation is a status change; first listing counts; it prints Seen only", () => {
     const s = build({
       espnRows: [
-        espn("e0", "Dak Prescott", "DAL", "2026-10-15T12:00:00Z", "Questionable"), // before window: baseline only
-        espn("e1", "Dak Prescott", "DAL", "2026-10-21T12:00:00Z", "Questionable"), // unchanged
+        espn("e0", "Dak Prescott", "DAL", "2026-10-15T12:00:00Z", "Questionable"), // before window: listed already
+        espn("e1", "Dak Prescott", "DAL", "2026-10-21T12:00:00Z", "Questionable"), // first in window, not new: no change
         espn("e2", "Dak Prescott", "DAL", "2026-10-23T12:00:00Z", "OUT", "Ankle"),
         espn("e3", "CeeDee Lamb", "DAL", "2026-10-22T12:00:00Z", "Doubtful"),
       ],
@@ -195,6 +245,41 @@ describe("buildDemoSnapshot", () => {
       ],
     });
     expect(s.items.map((i) => [i.id, i.team])).toEqual([["x1", "DAL"]]);
+  });
+
+  it("a stored team that is not an NFL code (FLA) is no team, and is not filled from ESPN", () => {
+    const drops: string[] = [];
+    const s = build({
+      espnRows: [espn("e1", "Malik Willis", "GB", "2026-10-01T12:00:00Z", "Questionable")],
+      newsRows: [x("x1", "AdamSchefter", "Malik Willis", "FLA", "2026-10-23T12:00:00Z", "Malik Willis ruled out")],
+      onNewsDrop: (d) => drops.push(`${d.row.id}:${d.reason}`),
+    });
+    expect(s.items.filter((i) => i.kind !== "espn")).toEqual([]);
+    expect(drops).toEqual(["x1:no_team"]);
+  });
+
+  it("ESPN: OUT <-> IR flip-flops are not changes", () => {
+    const s = build({
+      espnRows: [
+        espn("e1", "Dak Prescott", "DAL", "2026-10-21T12:00:00Z", "OUT"), // newly listed: counts
+        espn("e2", "Dak Prescott", "DAL", "2026-10-22T12:00:00Z", "IR"),
+        espn("e3", "Dak Prescott", "DAL", "2026-10-23T12:00:00Z", "OUT"),
+        espn("e4", "Dak Prescott", "DAL", "2026-10-24T12:00:00Z", "IR"),
+        espn("e5", "Dak Prescott", "DAL", "2026-10-24T18:00:00Z", "Questionable"), // a real change
+      ],
+    });
+    expect(s.items.map((i) => i.id)).toEqual(["e5", "e1"]);
+  });
+
+  it("ESPN: rows older than the window are never the comparison", () => {
+    const s = build({
+      espnRows: [
+        espn("e0", "Dak Prescott", "DAL", "2026-09-20T12:00:00Z", "Questionable"), // weeks old
+        espn("e1", "Dak Prescott", "DAL", "2026-10-22T12:00:00Z", "OUT"), // first in window: not compared with e0, not new → no change
+        espn("e2", "Dak Prescott", "DAL", "2026-10-23T12:00:00Z", "Doubtful"), // compared with e1 → change
+      ],
+    });
+    expect(s.items.map((i) => i.id)).toEqual(["e2"]);
   });
 
   it("games: window and known at the clock, duplicate matchup rows collapsed, change count per game", () => {

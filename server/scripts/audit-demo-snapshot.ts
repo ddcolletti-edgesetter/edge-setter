@@ -30,7 +30,7 @@ function arg(args: string[], name: string): string | undefined {
 /** The five buckets asked for, then the builder's own reason inside each. */
 const BUCKETS: Array<{ name: string; reasons: DemoNewsDropReason[] }> = [
   { name: "No status stated", reasons: ["no_text", "no_status"] },
-  { name: "Conflicting statuses", reasons: ["conflicting"] },
+  { name: "Conflicting statuses", reasons: ["conflicting", "multi_player"] },
   { name: "No team", reasons: ["no_team"] },
   { name: "Before week start", reasons: ["posted_before_start"] },
   {
@@ -43,7 +43,8 @@ const REASON_NOTE: Record<DemoNewsDropReason, string> = {
   no_text: "no headline/notes text",
   no_status: "text states no status",
   conflicting: "text states 2+ different statuses",
-  no_team: "no stored team, and ESPN does not place the name on exactly one team",
+  multi_player: "text names 2+ players and no status phrase sits next to this player's name",
+  no_team: "stored team is not an NFL code (junk, e.g. FLA), or none stored and ESPN does not place the name on exactly one team",
   posted_before_start: "published before the week window opened",
   no_player: "no player or player_candidate",
   negated: "a status word with a negation just before it",
@@ -86,11 +87,11 @@ function main(): void {
     process.exit(2);
   }
 
-  const { games, espnRows, newsRows } = readDemoInputs(dbPath, start, end, clock);
+  const { games, espnRows, newsRows, knownPlayerNames } = readDemoInputs(dbPath, start, end, clock);
   const drops: DemoNewsDrop[] = [];
   const snapshot = buildDemoSnapshot({
     week, windowStart: start, windowEnd: end, clock, generatedAt: new Date().toISOString(),
-    games, espnRows, newsRows, onNewsDrop: (d) => drops.push(d),
+    games, espnRows, newsRows, knownPlayerNames, onNewsDrop: (d) => drops.push(d),
   });
   drops.sort((a, b) => a.row.received_at.localeCompare(b.row.received_at) || a.row.id.localeCompare(b.row.id));
 
@@ -164,7 +165,7 @@ function main(): void {
   });
   p();
 
-  // ESPN sample, with the designation it changed from.
+  // ESPN sample, with the designation it changed from: the previous row inside the window, as the builder compares.
   const espnSorted = [...espnRows].sort((a, b) => a.received_at.localeCompare(b.received_at) || a.id.localeCompare(b.id));
   const espnItems = items.filter((i) => i.kind === "espn").reverse(); // oldest first
   p(`## ESPN sample: ${Math.min(nEspn, espnItems.length)} of ${espnItems.length} (spread through the week)`);
@@ -174,7 +175,7 @@ function main(): void {
   for (const i of spread(espnItems, nEspn)) {
     const prev = espnSorted
       .filter((r) => r.id !== i.id && r.player.toLowerCase() === i.player.toLowerCase()
-        && canonicalNflCode(r.team) === i.team && r.received_at < i.spottedAt)
+        && canonicalNflCode(r.team) === i.team && r.received_at < i.spottedAt && Date.parse(r.received_at) >= Date.parse(start))
       .pop();
     p(`| ${i.spottedAt} | ${i.player} | ${i.team} | ${i.statusLabel} | ${i.summary} | ${demoChipLabel(i) ?? "— (Seen only)"} | ${prev ? cell(prev.designation ?? "none", 20) : "first row on record"} | ${prev?.received_at ?? "—"} |`);
   }

@@ -15,6 +15,8 @@ export interface DemoInputs {
   games: DemoGameRow[];
   espnRows: DemoEspnRow[];
   newsRows: DemoNewsRow[];
+  /** NFL roster_players full names (today's rosters; used only to see that a text names another player). */
+  knownPlayerNames: string[];
 }
 
 export function readDemoInputs(dbPath: string, start: string, end: string, clock: string): DemoInputs {
@@ -53,7 +55,11 @@ export function readDemoInputs(dbPath: string, start: string, end: string, clock
       try { payload = JSON.parse(r.payload) ?? {}; } catch { payload = {}; }
       return { ...r, payload };
     });
-    return { games, espnRows, newsRows };
+    const hasRoster = db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'roster_players'`).get();
+    const knownPlayerNames = hasRoster
+      ? (db.prepare(`SELECT DISTINCT full_name FROM roster_players WHERE league = 'NFL' AND full_name IS NOT NULL`).all() as Array<{ full_name: string }>).map((r) => r.full_name)
+      : [];
+    return { games, espnRows, newsRows, knownPlayerNames };
   } finally {
     db.close();
   }

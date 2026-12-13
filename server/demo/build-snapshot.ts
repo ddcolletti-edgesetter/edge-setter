@@ -10,10 +10,17 @@
  *   - Timestamps are copied unchanged. postedAt is payload.published_at only
  *     when it is valid (parses, has a clock time, not > 5 min after ingest);
  *     otherwise null and the row prints "Spotted" only.
- *   - ESPN rows: only a designation that differs from the same player+team's
- *     previous ESPN row (any time before) is a status change.
- *   - X/RSS rows: status from the text (statusFromText), player and team as
- *     stored. Posts published before the window start are old news re-read and
+ *   - ESPN rows: a status change is a designation that differs from the same
+ *     player+team's previous ESPN row inside the window. Rows from before the
+ *     window are never compared against (a gap of weeks says nothing about when
+ *     it changed); a player's first row in the window counts only when he has
+ *     no row at all before it (newly listed). OUT <-> IR is not a change (ESPN
+ *     flips between the two for the same player).
+ *   - X/RSS rows: status from the text, for this row's player
+ *     (explainStatusForPlayer: in a text naming several players, only the
+ *     phrase next to this player's name). Player as stored. Team as stored; a
+ *     stored team that is not an NFL code (e.g. "FLA") is junk and the row has
+ *     no team. Only an empty stored team is filled from ESPN. Posts published before the window start are old news re-read and
  *     are left out. The same source repeating the same status for the same
  *     player is kept once.
  *   - No third-party text leaves this function: summary is our status word plus
@@ -41,7 +48,7 @@ import {
 } from "../../shared/demo-snapshot";
 import { shortInjuryTag, UNDISCLOSED } from "../pipeline/adapters/injury-tag";
 import { getSourceByHandle } from "../pipeline/adapters/x-source-manifest";
-import { explainStatusFromText, statusFromEspnDesignation, type DemoStatus, type StatusTextReason } from "./status-from-text";
+import { explainStatusForPlayer, statusFromEspnDesignation, type DemoStatus, type StatusTextReason } from "./status-from-text";
 
 export interface DemoGameRow {
   id: string;
@@ -83,6 +90,8 @@ export interface BuildDemoSnapshotInput {
   games: DemoGameRow[];
   espnRows: DemoEspnRow[];
   newsRows: DemoNewsRow[];
+  /** Full player names known to exist (e.g. roster_players), so a text naming another player is seen. Optional. */
+  knownPlayerNames?: Iterable<string>;
   /** Audit only: told about every X/RSS row left out, and why. Changes nothing. */
   onNewsDrop?: (drop: DemoNewsDrop) => void;
 }
@@ -178,6 +187,12 @@ function summaryOf(status: DemoStatus, bodyPartSource: string | null): string {
   return tag === UNDISCLOSED ? status.label : `${status.label} (${tag.toLowerCase()})`;
 }
 
+/** ESPN designation for change detection: OUT and IR are one ("Out" either way, ESPN flips between them). */
+export function designationGroup(designation: string | null | undefined): string {
+  const d = (designation ?? "").trim().toUpperCase();
+  return d === "IR" ? "OUT" : d;
+}
+
 /* ── builder ────────────────────────────────────────────────────────────── */
 interface Draft extends Omit<DemoItem, "lifecycle" | "statusSourceCount" | "playerSourceCount" | "playerId"> {
   official: boolean;
@@ -195,7 +210,8 @@ export function buildDemoSnapshot(input: BuildDemoSnapshotInput): DemoSnapshot {
 
   // ESPN: designation changes. Team seen for a name helps place X/RSS rows.
   const espnTeamsByName = new Map<string, Set<string>>();
-  const lastDesignation = new Map<string, string | null>();
+  const lastInWindow = new Map<string, string>();
+  const listedBefore = new Set<string>();
   const espnSorted = input.espnRows
     .map((r) => ({ r, t: ms(r.received_at) }))
     .filter((x): x is { r: DemoEspnRow; t: number } => x.t != null && x.t <= clock)
@@ -207,9 +223,12 @@ export function buildDemoSnapshot(input: BuildDemoSnapshotInput): DemoSnapshot {
     if (!espnTeamsByName.has(nameKey)) espnTeamsByName.set(nameKey, new Set());
     espnTeamsByName.get(nameKey)!.add(team);
     const key = `${nameKey}|${team}`;
-    const changed = !lastDesignation.has(key) || lastDesignation.get(key) !== r.designation;
-    lastDesignation.set(key, r.designation);
-    if (!changed || t < start) continue;
+    if (t < start) { listedBefore.add(key); continue; }
+    const group = designationGroup(r.designation);
+    const prev = lastInWindow.get(key);
+    const changed = prev === undefined ? !listedBefore.has(key) : prev !== group;
+    lastInWindow.set(key, group);
+    if (!changed) continue;
     const status = statusFromEspnDesignation(r.designation);
     if (!status) continue;
     sources.set("espn", ESPN_SOURCE);
@@ -221,6 +240,11 @@ export function buildDemoSnapshot(input: BuildDemoSnapshotInput): DemoSnapshot {
   }
 
   // X and RSS: status from text, one row per source+player+status.
+  const knownNames = new Set<string>();
+  const addName = (n: string | null | undefined) => { const v = n?.trim(); if (v && /\s/.test(v)) knownNames.add(v.toLowerCase()); };
+  for (const n of input.knownPlayerNames ?? []) addName(n);
+  for (const r of input.espnRows) addName(r.player);
+  for (const r of input.newsRows) { addName(r.player); addName(r.player_candidate); }
   const seenNews = new Set<string>();
   const onDrop = input.onNewsDrop;
   const drop = (row: DemoNewsRow, reason: DemoNewsDropReason): void => {
@@ -228,7 +252,7 @@ export function buildDemoSnapshot(input: BuildDemoSnapshotInput): DemoSnapshot {
     const kind = newsKind(row.source_id);
     const p = row.payload ?? {};
     const text = kind === "x" ? str(p.notes) ?? str(p.headline) : str(p.headline);
-    const explained = explainStatusFromText(text);
+    const explained = explainStatusForPlayer(text, str(row.player) ?? str(row.player_candidate), knownNames);
     onDrop({ row, reason, text, textReason: explained.reason, textStatus: explained.status?.key ?? null });
   };
   const newsSorted: Array<{ r: DemoNewsRow; t: number }> = [];
@@ -244,14 +268,16 @@ export function buildDemoSnapshot(input: BuildDemoSnapshotInput): DemoSnapshot {
     const p = r.payload ?? {};
     const player = str(r.player) ?? str(r.player_candidate);
     if (!player) { drop(r, "no_player"); continue; }
-    let team = canonicalNflCode(r.team);
+    const storedTeam = str(r.team);
+    let team = canonicalNflCode(storedTeam);
+    if (storedTeam && !team) { drop(r, "no_team"); continue; } // junk code ("FLA"): no team, not filled from ESPN
     if (!team) {
       const espnTeams = espnTeamsByName.get(player.toLowerCase());
       if (espnTeams?.size === 1) team = [...espnTeams][0];
     }
     if (!team) { drop(r, "no_team"); continue; }
     const text = kind === "x" ? str(p.notes) ?? str(p.headline) : str(p.headline);
-    const { status, reason: textReason } = explainStatusFromText(text);
+    const { status, reason: textReason } = explainStatusForPlayer(text, player, knownNames);
     if (!status) { drop(r, textReason as DemoNewsDropReason); continue; }
     const postedAt = validPostedAt(p.published_at, r.received_at);
     const postedMs = ms(postedAt);

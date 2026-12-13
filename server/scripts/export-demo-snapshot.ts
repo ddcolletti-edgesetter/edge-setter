@@ -46,11 +46,11 @@ function main(): void {
     process.exit(2);
   }
 
-  const { games, espnRows, newsRows } = readDemoInputs(dbPath, start, end, clock);
+  const { games, espnRows, newsRows, knownPlayerNames } = readDemoInputs(dbPath, start, end, clock);
 
   const snapshot = buildDemoSnapshot({
     week, windowStart: start, windowEnd: end, clock, generatedAt: new Date().toISOString(),
-    games, espnRows, newsRows,
+    games, espnRows, newsRows, knownPlayerNames,
   });
 
   fs.mkdirSync(path.dirname(out), { recursive: true });
