@@ -183,6 +183,11 @@ export interface DemoHomeResponse {
     players: Array<{ id: string; name: string; team: string }>;
     teams: DemoTeam[];
   };
+  /**
+   * Codes of the teams with at least one row in the snapshot (the same rows the
+   * team pages list). The picker labels every other team "no changes this week".
+   */
+  teamsWithChanges: string[];
 }
 
 /** Snapshot header every page needs for the banner. */

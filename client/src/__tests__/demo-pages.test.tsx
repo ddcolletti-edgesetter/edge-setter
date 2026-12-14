@@ -103,6 +103,27 @@ describe("demo pages", () => {
     expect(labels.find((t) => t.includes("AP Pro Football"))).toContain("Wire"); // a real wire service keeps it
   });
 
+  it("sources page: source type and count are separated, never run together", async () => {
+    renderAt("/demo/sources");
+    await screen.findByText("RotoWire");
+    const metas = [...document.querySelectorAll(".demo-row .demo-meta")].map((m) => m.textContent);
+    expect(metas).toEqual(["News site · 1 status change", "National reporter · 1 status change", "Wire · 1 status change"]);
+    for (const m of metas) expect(m).not.toMatch(/[a-z]\d/i);
+  });
+
+  it("teams, games and source detail pages: no label runs into a number", async () => {
+    const src = renderAt("/demo/sources/rss_rotowire_nfl");
+    await screen.findAllByTestId("demo-status-row");
+    expect(src.container.querySelector(".demo-pagehead .demo-sub")?.textContent).toBe("1 status change in Week 7");
+    src.unmount();
+
+    const g = renderAt("/demo/games/g1");
+    await screen.findAllByTestId("demo-status-row");
+    expect(g.container.querySelector(".demo-pagehead .demo-sub")?.textContent)
+      .toBe("Washington Commanders · Dallas Cowboys · 2 status changes by Sun, Oct 25, 11:00 AM ET");
+    g.unmount();
+  });
+
   it("banner on every page; noindex meta while mounted; no write requests", async () => {
     renderAt("/demo/teams/WSH");
     await screen.findByText("Current statuses");
@@ -131,6 +152,7 @@ describe("demo pages", () => {
     await screen.findByText(/This is a replay of real stored news from Week 7/);
     expect(screen.getByText("Back to Home").getAttribute("href")).toBe("/demo/");
     expect(container.textContent).not.toMatch(/verified|strong|corroborat|\bahead\b|faster|first to|\bearly\b/i);
+    expect(container.textContent).not.toMatch(/how reliable|reliability score|trustworth/i);
   });
 
   it("page kinds for analytics", () => {

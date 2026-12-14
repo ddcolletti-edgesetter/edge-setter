@@ -79,6 +79,7 @@ export function buildDemoHome(snapshot: DemoSnapshot): DemoHomeResponse {
       players: snapshot.players.map((p) => ({ id: p.id, name: p.name, team: p.team })),
       teams: snapshot.teams,
     },
+    teamsWithChanges: [...new Set(rows.map((r) => r.row.team))].sort(),
   };
 }
 

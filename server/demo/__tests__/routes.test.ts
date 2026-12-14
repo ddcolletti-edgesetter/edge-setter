@@ -47,6 +47,10 @@ describe("demo routes", () => {
     const times = body.espnSeen.map((r: any) => Date.parse(r.spottedAt));
     expect([...times].sort((a, b) => b - a)).toEqual(times);
     expect(body.search.players).toHaveLength(14);
+    // computed from the snapshot's rows: DAL has 14, WSH (in the game) has none
+    expect(body.teamsWithChanges).toEqual(["DAL"]);
+    const teams = await (await fetch(`${base}/api/demo/teams`)).json();
+    expect(teams.teams.filter((t: any) => t.changeCount > 0).map((t: any) => t.code)).toEqual(body.teamsWithChanges);
   });
 
   it.each(["POST", "PUT", "PATCH", "DELETE"])("%s is refused with 405 and changes nothing", async (method) => {

@@ -8,7 +8,7 @@ import { clockLabel } from "./format";
 import { GameCard, RowList, Section } from "./components";
 import { DemoUnavailable } from "./DemoShell";
 
-export const PURPOSE_LINE = "NFL news with who reported it, when, and how reliable they are.";
+export const PURPOSE_LINE = "NFL news with who reported it, when, and what kind of source it is.";
 
 export default function DemoHome() {
   const home = useDemoHome();
@@ -21,7 +21,7 @@ export function DemoHomeView({ data }: { data: DemoHomeResponse }) {
   const { team } = useDemoTeam();
   return (
     <>
-      <TeamPicker />
+      <TeamPicker teamsWithChanges={Array.isArray(data.teamsWithChanges) ? data.teamsWithChanges : null} />
       <section className="demo-hero" aria-labelledby="demo-purpose">
         <h1 id="demo-purpose">{PURPOSE_LINE}</h1>
         <p>
@@ -47,7 +47,17 @@ export function DemoHomeView({ data }: { data: DemoHomeResponse }) {
 
 /* ── Pick your team ─────────────────────────────────────────────────────── */
 
-function TeamSelect({ value, onPick, autoFocus }: { value: string; onPick: (code: string | null) => void; autoFocus?: boolean }) {
+/**
+ * The picker's option text. A team with no rows in the snapshot says so. When
+ * the home data does not carry the list, nothing is labelled (never guessed).
+ */
+export function teamOptionLabel(name: string, code: string, teamsWithChanges: readonly string[] | null): string {
+  return teamsWithChanges && !teamsWithChanges.includes(code) ? `${name} (no changes this week)` : name;
+}
+
+function TeamSelect({ value, onPick, autoFocus, teamsWithChanges }: {
+  value: string; onPick: (code: string | null) => void; autoFocus?: boolean; teamsWithChanges: readonly string[] | null;
+}) {
   return (
     <select
       id="demo-team-select"
@@ -57,13 +67,13 @@ function TeamSelect({ value, onPick, autoFocus }: { value: string; onPick: (code
       data-testid="demo-team-select"
     >
       <option value="">League view (all teams)</option>
-      {TEAMS_BY_NAME.map((t) => <option key={t.code} value={t.code}>{t.name}</option>)}
+      {TEAMS_BY_NAME.map((t) => <option key={t.code} value={t.code}>{teamOptionLabel(t.name, t.code, teamsWithChanges)}</option>)}
     </select>
   );
 }
 
 /** Plain team names only: no logos, helmets or team fonts. */
-function TeamPicker() {
+function TeamPicker({ teamsWithChanges }: { teamsWithChanges: readonly string[] | null }) {
   const { team, setTeam } = useDemoTeam();
   const [changing, setChanging] = useState(false);
   const pick = (code: string | null) => { setTeam(code); setChanging(false); };
@@ -72,7 +82,7 @@ function TeamPicker() {
       {!team || changing
         ? <>
             <label htmlFor="demo-team-select">{team ? "Change team" : "Pick your team"}</label>
-            <TeamSelect value={team ?? ""} onPick={pick} autoFocus={changing} />
+            <TeamSelect value={team ?? ""} onPick={pick} autoFocus={changing} teamsWithChanges={teamsWithChanges} />
             {changing && <button type="button" onClick={() => setChanging(false)}>Cancel</button>}
           </>
         : <>
