@@ -2,7 +2,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { Router } from "wouter";
 import { describe, expect, it } from "vitest";
 import type { DemoHomeResponse, DemoHomeRow } from "@shared/demo-snapshot";
-import { DemoHomeView, PURPOSE_LINE } from "../demo/DemoHome";
+import { DemoHomeView, PURPOSE_LINE, teamOptionLabel } from "../demo/DemoHome";
 
 const row = (over: Partial<DemoHomeRow>): DemoHomeRow => ({
   id: "r1", kind: "x", playerId: "alex-fixture-dal", player: "Alex Fixture", team: "DAL",
@@ -23,12 +23,45 @@ const data = (over: Partial<DemoHomeResponse> = {}): DemoHomeResponse => ({
       source: { id: "espn", name: "ESPN injury list", handle: null, type: "espn_structured" } }),
   ],
   search: { players: [{ id: "alex-fixture-dal", name: "Alex Fixture", team: "DAL" }], teams: [{ code: "DAL", name: "Dallas Cowboys" }] },
+  teamsWithChanges: ["DAL", "WSH"],
   ...over,
 });
 
 const renderView = (d: DemoHomeResponse) => render(<Router base="/demo"><DemoHomeView data={d} /></Router>);
 
 describe("demo first screen", () => {
+  it("purpose line names the source type, never a reliability claim (the demo has no reliability score)", () => {
+    const { container } = renderView(data());
+    expect(PURPOSE_LINE).toBe("NFL news with who reported it, when, and what kind of source it is.");
+    expect(container.textContent).not.toMatch(/reliab|how reliable|trustworth|credib/i);
+  });
+
+  it("team picker: teams with no rows in the snapshot say so; teams with rows do not", () => {
+    renderView(data({ teamsWithChanges: ["DAL", "WSH"] }));
+    const options = [...(screen.getByTestId("demo-team-select") as HTMLSelectElement).options];
+    const text = (code: string) => options.find((o) => o.value === code)?.textContent;
+    expect(options).toHaveLength(33);
+    expect(text("")).toBe("League view (all teams)");
+    expect(text("DAL")).toBe("Dallas Cowboys");
+    expect(text("WSH")).toBe("Washington Commanders");
+    expect(text("BUF")).toBe("Buffalo Bills (no changes this week)");
+    expect(options.filter((o) => o.textContent?.endsWith("(no changes this week)"))).toHaveLength(30);
+  });
+
+  it("team picker labels follow the snapshot, not a fixed list", () => {
+    renderView(data({ teamsWithChanges: ["BUF"] }));
+    const byCode = (code: string) => [...(screen.getByTestId("demo-team-select") as HTMLSelectElement).options].find((o) => o.value === code)?.textContent;
+    expect(byCode("BUF")).toBe("Buffalo Bills");
+    expect(byCode("DAL")).toBe("Dallas Cowboys (no changes this week)");
+  });
+
+  it("team picker: without the list from the server, no team is labelled (never guessed)", () => {
+    renderView(data({ teamsWithChanges: undefined as unknown as string[] }));
+    const options = [...(screen.getByTestId("demo-team-select") as HTMLSelectElement).options];
+    expect(options.some((o) => o.textContent?.includes("no changes"))).toBe(false);
+    expect(teamOptionLabel("Buffalo Bills", "BUF", null)).toBe("Buffalo Bills");
+  });
+
   it("purpose line, the one job, and no speed claim", () => {
     const { container } = renderView(data());
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(PURPOSE_LINE);

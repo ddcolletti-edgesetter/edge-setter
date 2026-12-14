@@ -201,6 +201,7 @@ export function DemoSourcesPage() {
                   </div>
                   <div className="demo-meta">
                     <span className="demo-type">{demoSourceTypeLabel(s)}</span>
+                    {" · "}
                     <span className="demo-type">{plural(s.storyCount, "status change")}</span>
                   </div>
                 </li>
