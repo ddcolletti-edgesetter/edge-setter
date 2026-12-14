@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { DemoHomeRow, DemoPlayerView, DemoTeamView } from "@shared/demo-snapshot";
+import type { DemoGameView, DemoHomeRow, DemoPlayerView, DemoSourceView, DemoSourcesIndex, DemoTeamView } from "@shared/demo-snapshot";
 import DemoApp from "../demo/DemoApp";
 import { __clearDemoCache } from "../demo/api";
 import { demoPageKind } from "../demo/DemoShell";
@@ -23,12 +23,27 @@ const player: DemoPlayerView = { ...meta, player: { id: "jordan-sample-wsh", nam
   game, latest: row({}), timeline: [row({}), espnRow], sourceCount: 2 };
 const team: DemoTeamView = { ...meta, team: { code: "WSH", name: "Washington Commanders" }, game,
   players: [{ playerId: "jordan-sample-wsh", player: "Jordan Sample", team: "WSH", latest: row({}), changeCount: 1 }], rows: [row({})] };
-const home = { ...meta, games: [game], latest: [row({})], search: { players: [], teams: [] } };
+const home = { ...meta, games: [game], latest: [row({})], espnSeen: [], search: { players: [], teams: [] } };
+const rotowire = { id: "rss_rotowire_nfl", name: "RotoWire", handle: null, type: "wire" as const };
+const rotoRow = row({ id: "r1", kind: "rss", sourceId: rotowire.id, source: rotowire, link: "https://example.com/r1" });
+const gameView: DemoGameView = { ...meta, game, sides: [
+  { team: { code: "WSH", name: "Washington Commanders" }, players: [{ playerId: "jordan-sample-wsh", player: "Jordan Sample", team: "WSH", latest: rotoRow, changeCount: 1 }], rows: [rotoRow] },
+  { team: { code: "DAL", name: "Dallas Cowboys" }, players: [], rows: [] },
+] };
+const sourceView: DemoSourceView = { ...meta, source: { ...rotowire, storyCount: 1 }, rows: [rotoRow] };
+const sourcesIndex: DemoSourcesIndex = { ...meta, sources: [
+  { ...rotowire, storyCount: 1 },
+  { id: "x_sample_wire", name: "Sample Wire", handle: "sample_wire", type: "wire", storyCount: 1 },
+  { id: "rss_ap_nfl", name: "AP Pro Football", handle: null, type: "wire", storyCount: 1 },
+] };
 
 const responses: Record<string, unknown> = {
   "/api/demo/home": home,
   "/api/demo/players/jordan-sample-wsh": player,
   "/api/demo/teams/WSH": team,
+  "/api/demo/games/g1": gameView,
+  "/api/demo/sources/rss_rotowire_nfl": sourceView,
+  "/api/demo/sources": sourcesIndex,
 };
 
 let calls: Array<{ url: string; method: string }> = [];
@@ -62,6 +77,30 @@ describe("demo pages", () => {
     const rows = screen.getAllByTestId("demo-status-row");
     expect(rows).toHaveLength(2);
     expect(within(rows[1]).getByTestId("demo-times").textContent).toBe("Seen Fri 3:40 PM ET");
+    expect(within(answer).getByTestId("demo-meta").textContent)
+      .toBe("From @sample_wire · National reporter · Posted Sat 10:02 AM ET · Spotted 10:05 AM ET · View post ↗");
+    expect(within(rows[1]).getByTestId("demo-meta").textContent).toBe("ESPN injury list · Seen Fri 3:40 PM ET");
+  });
+
+  it("RotoWire is a News site, never Wire, on game, source and sources pages", async () => {
+    const game = renderAt("/demo/games/g1");
+    await screen.findAllByTestId("demo-status-row");
+    expect(game.container.textContent).toContain("RotoWire · News site");
+    expect(game.container.textContent).not.toMatch(/\bWire\b/);
+    game.unmount();
+
+    const src = renderAt("/demo/sources/rss_rotowire_nfl");
+    await screen.findAllByTestId("demo-status-row");
+    expect(src.container.querySelector(".demo-kicker")?.textContent).toBe("News site");
+    expect(src.container.textContent).not.toMatch(/\bWire\b/);
+    src.unmount();
+
+    renderAt("/demo/sources");
+    await screen.findByText("RotoWire");
+    const labels = [...document.querySelectorAll(".demo-row")].map((r) => r.textContent ?? "");
+    expect(labels.find((t) => t.includes("RotoWire"))).toContain("News site");
+    expect(labels.find((t) => t.includes("@sample_wire"))).toContain("National reporter");
+    expect(labels.find((t) => t.includes("AP Pro Football"))).toContain("Wire"); // a real wire service keeps it
   });
 
   it("banner on every page; noindex meta while mounted; no write requests", async () => {

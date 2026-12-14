@@ -1,39 +1,47 @@
-/* Replay demo styles. Scoped under .demo-root so live pages are untouched. */
+/*
+ * Replay demo styles. Scoped under .demo-root so live pages are untouched.
+ * Dark broadcast look: near-black base, scorebug-style cards. --d-accent is
+ * the only team-colored token (set inline by DemoShell; default gold). It is
+ * used for thin lines, headings, active states and links, never for large
+ * fills, and never for the status chips, which keep their meaning colors.
+ */
 .demo-root {
-  --d-bg: #f6f7f9;
-  --d-surface: #ffffff;
-  --d-ink: #111827;
-  --d-ink-2: #4b5563;
-  --d-ink-3: #6b7280;
-  --d-line: #e5e7eb;
-  --d-accent: #0f766e;
-  --d-accent-soft: #ccfbf1;
-  --d-banner: #fef3c7;
-  --d-banner-ink: #78350f;
+  --d-bg: #050505;
+  --d-surface: #111214;
+  --d-surface-2: #17181b;
+  --d-ink: #f3f4f6;
+  --d-ink-2: #c4c7ce;
+  --d-ink-3: #9da1a9;
+  --d-line: #3a3d44;       /* card edges: 1.9:1 on the base, decorative */
+  --d-line-2: #737882;     /* control edges (search box, buttons): >= 4.2:1, above the 3:1 UI minimum */
+  --d-accent: #F5B841;     /* team accent: >= 4.5:1 on #050505; borders, underlines, top bar */
+  --d-accent-text: #F5B841; /* same hue, >= 4.5:1 on every card surface; all accent-colored text */
+  --d-banner: #1a1406;
+  --d-banner-ink: #fbbf24;
   min-height: 100vh;
   background: var(--d-bg);
   color: var(--d-ink);
   font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   font-size: 15px;
   line-height: 1.45;
-  color-scheme: light;
+  color-scheme: dark;
 }
 .demo-root a { color: inherit; text-decoration: none; min-height: 0; min-width: 0; }
 /* The live stylesheet sets heading fonts globally; the demo uses its own. */
 .demo-root h1, .demo-root h2, .demo-root h3 { font-family: inherit; font-stretch: normal; text-transform: none; }
-.demo-root a:focus-visible, .demo-root input:focus-visible { outline: 2px solid var(--d-accent); outline-offset: 2px; }
+.demo-root a:focus-visible, .demo-root input:focus-visible, .demo-root select:focus-visible, .demo-root button:focus-visible { outline: 2px solid var(--d-accent); outline-offset: 2px; }
 
 .demo-banner {
   background: var(--d-banner); color: var(--d-banner-ink);
   font-size: 13px; font-weight: 600; text-align: center; padding: 6px 12px;
-  border-bottom: 1px solid #fcd34d;
+  border-bottom: 1px solid #3d2f0a;
 }
 
-.demo-header { background: var(--d-surface); border-bottom: 1px solid var(--d-line); }
+.demo-header { background: var(--d-bg); border-top: 3px solid var(--d-accent); border-bottom: 1px solid var(--d-line); }
 .demo-header-inner { max-width: 1040px; margin: 0 auto; padding: 10px 16px; display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
 .demo-brand { font-weight: 800; letter-spacing: -0.01em; font-size: 17px; }
-.demo-brand span { color: var(--d-accent); }
-.demo-league { font-size: 11px; font-weight: 700; border: 1px solid var(--d-line); border-radius: 999px; padding: 1px 8px; color: var(--d-ink-2); }
+.demo-brand span { color: var(--d-accent-text); }
+.demo-league { font-size: 11px; font-weight: 700; border: 1px solid var(--d-accent); border-radius: 999px; padding: 1px 8px; color: var(--d-ink-2); }
 .demo-nav { display: flex; gap: 2px; margin-left: auto; }
 .demo-nav a { padding: 8px 10px; border-radius: 6px; color: var(--d-ink-2); font-weight: 600; font-size: 14px; }
 @media (max-width: 560px) {
@@ -42,12 +50,12 @@
   .demo-nav a { padding: 8px 9px; white-space: nowrap; }
   .demo-main { padding-top: 14px; }
 }
-.demo-nav a:hover { background: var(--d-bg); color: var(--d-ink); }
-.demo-nav a[aria-current="page"] { color: var(--d-accent); background: var(--d-accent-soft); }
+.demo-nav a:hover { background: var(--d-surface-2); color: var(--d-ink); }
+.demo-nav a[aria-current="page"] { color: var(--d-accent-text); box-shadow: inset 0 -2px 0 var(--d-accent); border-radius: 6px 6px 0 0; }
 
 .demo-main { max-width: 1040px; margin: 0 auto; padding: 20px 16px 48px; }
 
-.demo-hero h1 { font-size: clamp(22px, 4.2vw, 30px); line-height: 1.2; font-weight: 800; letter-spacing: -0.015em; margin: 0; }
+.demo-hero h1 { font-size: clamp(22px, 4.2vw, 30px); line-height: 1.2; font-weight: 800; letter-spacing: -0.015em; margin: 0; display: inline; text-decoration: underline 3px var(--d-accent); text-underline-offset: 6px; }
 .demo-hero p { margin: 6px 0 0; color: var(--d-ink-2); max-width: 680px; }
 .demo-asof { font-size: 13px; color: var(--d-ink-3); margin-top: 4px; }
 
@@ -56,24 +64,26 @@
 .demo-search { position: relative; }
 .demo-search input {
   width: 100%; box-sizing: border-box; font-size: 16px; padding: 10px 12px;
-  border: 1px solid #d1d5db; border-radius: 8px; background: #fff; color: var(--d-ink);
+  border: 1px solid var(--d-line-2); border-radius: 8px; background: var(--d-bg); color: var(--d-ink);
 }
 .demo-results { list-style: none; margin: 6px 0 0; padding: 0; border: 1px solid var(--d-line); border-radius: 8px; overflow: hidden; }
 .demo-results li + li { border-top: 1px solid var(--d-line); }
 .demo-results a { display: flex; justify-content: space-between; gap: 8px; padding: 9px 12px; }
-.demo-results a:hover { background: var(--d-bg); }
+.demo-results a:hover { background: var(--d-surface-2); }
 .demo-results .kind { font-size: 12px; color: var(--d-ink-3); }
 .demo-noresult { font-size: 14px; color: var(--d-ink-3); margin: 8px 2px 0; }
 
 .demo-grid { display: grid; grid-template-columns: 1fr; gap: 20px; margin-top: 20px; }
 @media (min-width: 880px) { .demo-grid { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); } }
 
-.demo-section h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--d-ink-3); margin: 0 0 8px; font-weight: 800; }
+.demo-section h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--d-accent-text); margin: 0 0 8px; font-weight: 800; }
+.demo-subsection { margin-top: 16px; }
+.demo-subsection h3 { font-size: 13px; color: var(--d-ink-3); margin: 0 0 8px; font-weight: 700; }
 
 .demo-rows { list-style: none; margin: 0; padding: 0; background: var(--d-surface); border: 1px solid var(--d-line); border-radius: 10px; }
 .demo-row { position: relative; padding: 12px 14px; }
 .demo-row + .demo-row { border-top: 1px solid var(--d-line); }
-.demo-row:hover { background: #fafafa; }
+.demo-row:hover { background: var(--d-surface-2); }
 .demo-row-link { position: absolute; inset: 0; z-index: 0; }
 .demo-row-top { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
 .demo-player { font-weight: 800; font-size: 16px; position: relative; z-index: 1; }
@@ -81,19 +91,21 @@
 .demo-teamlink { font-size: 12px; font-weight: 700; color: var(--d-ink-2); position: relative; z-index: 1; }
 .demo-status { font-weight: 700; margin-top: 2px; }
 .demo-chip { font-size: 11px; font-weight: 800; border-radius: 999px; padding: 1px 8px; margin-left: auto; position: relative; z-index: 1; white-space: nowrap; }
-.demo-chip-Reported { background: #f3f4f6; color: #374151; border: 1px solid #d1d5db; }
-.demo-chip-Sources { background: #dbeafe; color: #1e3a8a; border: 1px solid #93c5fd; }
-.demo-chip-Official { background: #dcfce7; color: #14532d; border: 1px solid #86efac; }
-.demo-meta { font-size: 13px; color: var(--d-ink-2); margin-top: 3px; display: flex; flex-wrap: wrap; gap: 4px 10px; }
+/* Status chips: meaning colors (gray / blue / green), never the team accent. */
+.demo-chip-Reported { background: #1c1e22; color: #d1d5db; border: 1px solid #4b5058; }
+.demo-chip-Sources { background: #0e1e3a; color: #bfdbfe; border: 1px solid #3b82f6; }
+.demo-chip-Official { background: #0a2615; color: #bbf7d0; border: 1px solid #22c55e; }
+.demo-meta { font-size: 13px; color: var(--d-ink-2); margin-top: 3px; line-height: 1.5; }
 .demo-src { font-weight: 700; color: var(--d-ink); position: relative; z-index: 1; }
 .demo-type { color: var(--d-ink-3); }
-.demo-times { font-size: 13px; color: var(--d-ink-3); margin-top: 2px; }
-.demo-out { position: relative; z-index: 1; color: var(--d-accent); font-weight: 600; }
+.demo-times { color: var(--d-ink-3); }
+.demo-out { position: relative; z-index: 1; color: var(--d-accent-text); font-weight: 600; }
 
 .demo-games { display: grid; gap: 8px; }
-.demo-game { display: block; background: var(--d-surface); border: 1px solid var(--d-line); border-radius: 10px; padding: 10px 12px; }
-.demo-game:hover { border-color: #9ca3af; }
-.demo-game-teams { font-weight: 800; }
+/* Scorebug-style game cards. */
+.demo-game { display: block; background: var(--d-surface); border: 1px solid var(--d-line); border-radius: 8px; padding: 10px 12px; }
+.demo-game:hover { border-color: var(--d-accent); }
+.demo-game-teams { font-weight: 800; text-transform: uppercase; letter-spacing: 0.08em; font-variant-numeric: tabular-nums; }
 .demo-game-names { font-size: 13px; color: var(--d-ink-2); }
 .demo-game-meta { font-size: 13px; color: var(--d-ink-3); margin-top: 2px; display: flex; justify-content: space-between; gap: 8px; }
 .demo-game-count { font-weight: 700; color: var(--d-ink-2); }
@@ -106,7 +118,7 @@
 .demo-pagehead h1 { font-size: clamp(22px, 4vw, 28px); line-height: 1.2; font-weight: 800; letter-spacing: -0.01em; margin: 2px 0 0; }
 .demo-kicker { font-size: 13px; font-weight: 700; color: var(--d-ink-3); }
 .demo-sub { margin: 6px 0 0; color: var(--d-ink-2); font-size: 14px; }
-.demo-root .demo-inline-link { color: var(--d-accent); font-weight: 600; }
+.demo-root .demo-inline-link { color: var(--d-accent-text); font-weight: 600; }
 .demo-root .demo-inline-link:hover { text-decoration: underline; }
 .demo-grid-even { grid-template-columns: 1fr; }
 @media (min-width: 880px) { .demo-grid-even { grid-template-columns: 1fr 1fr; } }
@@ -124,7 +136,7 @@
 
 .demo-tiles { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
 .demo-tile { display: flex; flex-direction: column; background: var(--d-surface); border: 1px solid var(--d-line); border-radius: 10px; padding: 10px 12px; }
-.demo-tile:hover { border-color: #9ca3af; }
+.demo-tile:hover { border-color: var(--d-accent); }
 .demo-tile-name { font-weight: 800; }
 .demo-tile-meta { font-size: 13px; color: var(--d-ink-3); }
 
@@ -133,5 +145,14 @@
 
 /* ── Was this clear? (step 5) ───────────────────────────────────────────── */
 .demo-clear { margin-top: 28px; display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--d-ink-2); }
-.demo-clear button { font: inherit; font-weight: 700; padding: 5px 14px; border: 1px solid #d1d5db; border-radius: 999px; background: var(--d-surface); color: var(--d-ink); cursor: pointer; min-height: 0; }
-.demo-clear button:hover { border-color: var(--d-accent); color: var(--d-accent); }
+.demo-clear button { font: inherit; font-weight: 700; padding: 5px 14px; border: 1px solid var(--d-line-2); border-radius: 999px; background: var(--d-surface); color: var(--d-ink); cursor: pointer; min-height: 0; }
+.demo-clear button:hover { border-color: var(--d-accent); color: var(--d-accent-text); }
+
+/* ── Pick your team ─────────────────────────────────────────────────────── */
+.demo-picker { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; margin-bottom: 18px; padding: 10px 12px; background: var(--d-surface); border: 1px solid var(--d-line); border-left: 3px solid var(--d-accent); border-radius: 8px; font-size: 14px; }
+.demo-picker label { font-weight: 800; }
+.demo-picker select { font: inherit; padding: 6px 10px; border: 1px solid var(--d-accent); border-radius: 6px; background: var(--d-bg); color: var(--d-ink); min-height: 0; }
+.demo-picker button { font: inherit; font-weight: 700; padding: 5px 12px; border: 1px solid var(--d-accent); border-radius: 999px; background: transparent; color: var(--d-accent-text); cursor: pointer; min-height: 0; }
+.demo-picker button:hover { background: var(--d-surface-2); }
+.demo-picker-current b { color: var(--d-accent-text); }
+.demo-yourteam { margin-top: 20px; }

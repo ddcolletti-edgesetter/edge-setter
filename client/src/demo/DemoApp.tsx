@@ -6,6 +6,7 @@
  */
 import { Link, Route, Router, Switch } from "wouter";
 import { DemoShell } from "./DemoShell";
+import { DemoTeamProvider } from "./team";
 import DemoHome from "./DemoHome";
 import {
   DemoAboutPage, DemoGamePage, DemoGamesPage, DemoPlayerPage, DemoSourcePage, DemoSourcesPage, DemoTeamPage, DemoTeamsPage,
@@ -23,6 +24,7 @@ function NotFound() {
 export default function DemoApp() {
   return (
     <Router base="/demo">
+      <DemoTeamProvider>
       <DemoShell>
         <Switch>
           <Route path="/" component={DemoHome} />
@@ -37,6 +39,7 @@ export default function DemoApp() {
           <Route component={NotFound} />
         </Switch>
       </DemoShell>
+      </DemoTeamProvider>
     </Router>
   );
 }
