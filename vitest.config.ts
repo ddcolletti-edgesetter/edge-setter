@@ -8,6 +8,7 @@ export default defineConfig({
     environment: "jsdom",
     globals: true,
     setupFiles: ["./client/src/__tests__/setup.ts"],
+    globalSetup: ["./vitest.global-tmp.ts"],
     include: [
       "client/src/__tests__/**/*.test.{ts,tsx}",
       "client/src/lib/__tests__/**/*.test.{ts,tsx}",
