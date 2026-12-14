@@ -19,7 +19,7 @@
  * calibration fields the board does not read are omitted).
  */
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import React from "react";
 import { cleanup, render } from "@testing-library/react";
 
@@ -115,7 +115,17 @@ const card = (c: CanonicalSituation) => toSituationStoryCardData(toSituationRowD
 const storyLines = (c: ReturnType<typeof card>) =>
   [c.dek, c.whatHappened, c.whyItMatters, c.watchNext, ...(c.relatedItems ?? [])].filter((line): line is string => Boolean(line));
 
-afterEach(() => cleanup());
+// The fixtures are dated 2026-12-09/10, and the board adapter ages stories
+// against the real clock (isStaleBoardSituation in lib/situationAdapters), so
+// pin it to NOW or the stories go stale and nothing can lead.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(NOW);
+});
+afterEach(() => {
+  vi.useRealTimers();
+  cleanup();
+});
 
 describe("engine state never prints as story text", () => {
   it.each([
