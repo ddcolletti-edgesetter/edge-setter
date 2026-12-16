@@ -65,8 +65,8 @@ const EXPECTED_COPY: Record<string, [string, string]> = {
   expected: ["Vikings' Corin Vale expected to play", "is expected to play (shoulder)"],
   probable: ["Vikings' Corin Vale probable", "is probable (shoulder)"],
   dnp: ["Vikings' Corin Vale did not practice", "did not practice (shoulder)"],
-  limited: ["Vikings' Corin Vale limited in practice", "was limited in practice (shoulder)"],
-  full: ["Vikings' Corin Vale practiced in full", "practiced in full (shoulder)"],
+  limited: ["Vikings' Corin Vale was a limited participant", "was a limited participant (shoulder)"],
+  full: ["Vikings' Corin Vale was a full participant", "was a full participant (shoulder)"],
 };
 
 describe("story copy: exact strings per status", () => {
@@ -200,6 +200,16 @@ function allCards(): DemoStoryCard[] {
   }
   return out;
 }
+
+describe("story copy: practice participation", () => {
+  it("Full and Limited practice say participant, never \"practiced\" (a source may mean a walkthrough)", () => {
+    for (const status of ["full", "limited"]) {
+      for (const c of [card([row({ status })]), card([roto({ status, postedAt: null })]), card([row({ status: "questionable", postedAt: "2026-12-08T20:00:00.000Z" }), roto({ status })])]) {
+        expect(`${c.headline} ${c.description}`).not.toMatch(/practiced|in practice/i);
+      }
+    }
+  });
+});
 
 describe("story copy: banned words", () => {
   const cards = allCards();

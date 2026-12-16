@@ -91,8 +91,9 @@ const row = (over: Partial<DemoHomeRow>): DemoHomeRow => ({
 const leagueRow = row({ id: "l1", playerId: "casey-mock-dal", player: "Casey Mock", team: "DAL", lifecycle: "Official" });
 const home = { ...meta, games: [], lead: buildStoryCard([leagueRow], meta), cards: [], espnSeen: [], search: { players: [], teams: [] } };
 const gbView: DemoTeamView = { ...meta, team: { code: "GB", name: "Green Bay Packers" }, game: null,
-  players: [{ playerId: "jordan-sample-gb", player: "Jordan Sample", team: "GB", latest: row({}), changeCount: 1 }], rows: [row({})] };
-const seaView: DemoTeamView = { ...meta, team: { code: "SEA", name: "Seattle Seahawks" }, game: null, players: [], rows: [] };
+  players: [{ playerId: "jordan-sample-gb", player: "Jordan Sample", team: "GB", latest: row({}), changeCount: 1 }], rows: [row({})],
+  cards: buildStoryCard([row({})], meta) ? [buildStoryCard([row({})], meta)!] : [] };
+const seaView: DemoTeamView = { ...meta, team: { code: "SEA", name: "Seattle Seahawks" }, game: null, players: [], rows: [], cards: [] };
 const responses: Record<string, unknown> = { "/api/demo/home": home, "/api/demo/teams/GB": gbView, "/api/demo/teams/SEA": seaView };
 
 beforeEach(() => {

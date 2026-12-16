@@ -158,23 +158,18 @@ export function DemoTeamPage({ params }: { params: { code: string } }) {
   return <Load<DemoTeamView> path={`/teams/${encodeURIComponent(params.code)}`}>{(d) => <TeamView d={d} />}</Load>;
 }
 
+/** One story card per player (as on the game page), each with its full timeline; the week's game beside them. */
 function TeamView({ d }: { d: DemoTeamView }) {
+  const cards = d.cards ?? [];
   return (
     <>
       <PageHead title={d.team.name} kicker={`Week ${d.week} · as of ${clockLabel(d.clock)}`} />
       <div className="demo-grid">
-        <div className="demo-stack">
-          {d.players.length > 0 && (
-            <Section id="demo-current" title="Current statuses">
-              <RowList rows={d.players.map((p) => p.latest)} />
-            </Section>
-          )}
-          {d.rows.length > d.players.length && (
-            <Section id="demo-recent" title="Recent changes">
-              <RowList rows={d.rows} />
-            </Section>
-          )}
-        </div>
+        <Section id="demo-team-cards" title={`${d.team.name}: status changes`}>
+          {cards.length > 0
+            ? <StoryGrid cards={cards} />
+            : <p className="demo-note" data-testid="demo-team-page-empty">No status changes this week.</p>}
+        </Section>
         {d.game && (
           <Section id="demo-team-game" title="This week's game">
             <GameCard game={d.game} />

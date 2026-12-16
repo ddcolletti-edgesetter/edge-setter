@@ -157,8 +157,9 @@ const STATUS_WORDS: Record<string, { head: string; says: string }> = {
   expected: { head: "expected to play", says: "is expected to play" },
   probable: { head: "probable", says: "is probable" },
   dnp: { head: "did not practice", says: "did not practice" },
-  limited: { head: "limited in practice", says: "was limited in practice" },
-  full: { head: "practiced in full", says: "practiced in full" },
+  // Participation only: a source may be describing a walkthrough, so never "practiced".
+  limited: { head: "was a limited participant", says: "was a limited participant" },
+  full: { head: "was a full participant", says: "was a full participant" },
 };
 
 export const STORY_STATUS_KEYS = Object.keys(STATUS_WORDS);

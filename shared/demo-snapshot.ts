@@ -254,6 +254,8 @@ export interface DemoTeamView extends DemoMeta {
   players: DemoPlayerLine[];
   /** Newest first. */
   rows: DemoHomeRow[];
+  /** One story card per player, strongest first, each with its full timeline. */
+  cards: DemoStoryCard[];
 }
 
 /** GET /api/demo/sources */
