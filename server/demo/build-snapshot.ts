@@ -19,8 +19,13 @@
  *   - X/RSS rows: status from the text, for this row's player
  *     (explainStatusForPlayer: in a text naming several players, only the
  *     phrase next to this player's name). Player as stored. Team as stored; a
- *     stored team that is not an NFL code (e.g. "FLA") is junk and the row has
- *     no team. Only an empty stored team is filled from ESPN. Posts published before the window start are old news re-read and
+ *     stored team that is not an NFL code (e.g. "FLA", "WASH") or blank is
+ *     filled from this week's ESPN rows for the same name only when they give
+ *     exactly one NFL team (2+ → ambiguous_team); a blank team also keeps the
+ *     older rule (one team in all ESPN rows to the clock). No code is mapped
+ *     to a team by itself. A surname alone ("Van Ginkel") becomes the full
+ *     name only when the text names the team and exactly one player on that
+ *     team has that surname in this week's rows. Posts published before the window start are old news re-read and
  *     are left out. The same source repeating the same status for the same
  *     player is kept once.
  *   - No third-party text leaves this function: summary is our status word plus
@@ -94,6 +99,31 @@ export interface BuildDemoSnapshotInput {
   knownPlayerNames?: Iterable<string>;
   /** Audit only: told about every X/RSS row left out, and why. Changes nothing. */
   onNewsDrop?: (drop: DemoNewsDrop) => void;
+  /** Audit only: every team lookup on this week's ESPN rows (blank or non-NFL stored team). Changes nothing. */
+  onTeamLookup?: (lookup: DemoTeamLookup) => void;
+  /** The Week 14 fixes, each on unless set false (the audit turns them off to count what each adds). */
+  fixes?: Partial<DemoParserFixes>;
+}
+
+export interface DemoParserFixes {
+  /** Blank or non-NFL stored team → the one NFL team this week's ESPN rows give the player; 2+ → ambiguous_team. */
+  team: boolean;
+  /** Week 14 status phrases (status-from-text extended). */
+  phrases: boolean;
+  /** Surname-only player + the text names the team + exactly one player on it with that surname this week. */
+  surname: boolean;
+}
+export const DEMO_FIXES_ALL: DemoParserFixes = { team: true, phrases: true, surname: true };
+export const DEMO_FIXES_NONE: DemoParserFixes = { team: false, phrases: false, surname: false };
+
+export interface DemoTeamLookup {
+  row: DemoNewsRow;
+  player: string;
+  storedTeam: string | null;
+  /** NFL teams this week's ESPN rows list for the player. */
+  candidates: string[];
+  /** The team used, or null. */
+  team: string | null;
 }
 
 /** Why an X/RSS row was left out, in the order the builder checks. */
@@ -102,6 +132,7 @@ export type DemoNewsDropReason =
   | "not_x_or_rss"
   | "no_player"
   | "no_team"
+  | "ambiguous_team"
   | Exclude<StatusTextReason, "ok">
   | "posted_after_clock"
   | "posted_before_start"
@@ -115,6 +146,9 @@ export interface DemoNewsDrop {
   /** The status check on that text, run for every row so a "no team" row still shows whether it stated a status. */
   textReason: StatusTextReason;
   textStatus: string | null;
+  /** Player and team as resolved when the row was left out (after the surname/team fixes), when known. */
+  player: string | null;
+  team: string | null;
 }
 
 const MIN = 60_000;
@@ -199,6 +233,26 @@ export function designationGroup(designation: string | null | undefined): string
   return d === "IR" ? "OUT" : d;
 }
 
+/* ── surname-only names ─────────────────────────────────────────────────── */
+const NAME_SUFFIX = /^(?:jr|sr|ii|iii|iv|v)\.?$/i;
+const normName = (n: string) => n.trim().replace(/[’`]/g, "'").replace(/\s+/g, " ").toLowerCase();
+/** "Andrew Van Ginkel" → "van ginkel", "Michael Penix Jr." → "penix". null for a one-word name. */
+export function surnameKey(full: string): string | null {
+  const parts = full.trim().split(/\s+/).filter((w) => !NAME_SUFFIX.test(w));
+  return parts.length >= 2 ? normName(parts.slice(1).join(" ")) : null;
+}
+const escRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const TEAM_NAME_RES: Array<{ code: string; re: RegExp }> = Object.entries(NFL_TEAM_NAMES).map(([code, full]) => {
+  const nick = full.split(" ").pop()!;
+  // Capitalized as written ("Vikings", "Bears'", "Minnesota Vikings"): "bills" or "giants" in lower case is not a team.
+  return { code, re: new RegExp(`(?<![\\w])(?:${escRe(full)}|${escRe(nick)})(?![\\w])`) };
+});
+/** NFL teams a text names by nickname or full name. */
+export function teamsNamedIn(text: string | null): string[] {
+  if (!text) return [];
+  return TEAM_NAME_RES.filter((t) => t.re.test(text)).map((t) => t.code);
+}
+
 /* ── builder ────────────────────────────────────────────────────────────── */
 interface Draft extends Omit<DemoItem, "lifecycle" | "statusSourceCount" | "playerSourceCount" | "playerId"> {
   official: boolean;
@@ -206,6 +260,8 @@ interface Draft extends Omit<DemoItem, "lifecycle" | "statusSourceCount" | "play
 }
 
 export function buildDemoSnapshot(input: BuildDemoSnapshotInput): DemoSnapshot {
+  const fixes: DemoParserFixes = { ...DEMO_FIXES_ALL, ...input.fixes };
+  const textOpts = { extended: fixes.phrases };
   const clock = ms(input.clock);
   const start = ms(input.windowStart);
   const end = ms(input.windowEnd);
@@ -216,6 +272,20 @@ export function buildDemoSnapshot(input: BuildDemoSnapshotInput): DemoSnapshot {
 
   // ESPN: designation changes. Team seen for a name helps place X/RSS rows.
   const espnTeamsByName = new Map<string, Set<string>>();
+  /** Same, from this week's rows only (spotted in [start, clock]): the team fix reads these. */
+  const espnWeekTeamsByName = new Map<string, Set<string>>();
+  /** team → surname → full names, from this week's rows (ESPN, and X/RSS rows with a full name and an NFL team). */
+  const weekSurnames = new Map<string, Map<string, Set<string>>>();
+  const weekFullNames = new Set<string>();
+  const addWeekName = (full: string, team: string) => {
+    weekFullNames.add(normName(full));
+    const sk = surnameKey(full);
+    if (!sk) return;
+    if (!weekSurnames.has(team)) weekSurnames.set(team, new Map());
+    const byName = weekSurnames.get(team)!;
+    if (!byName.has(sk)) byName.set(sk, new Set());
+    byName.get(sk)!.add(full.trim());
+  };
   const lastInWindow = new Map<string, string>();
   const listedBefore = new Set<string>();
   const espnSorted = input.espnRows
@@ -230,6 +300,10 @@ export function buildDemoSnapshot(input: BuildDemoSnapshotInput): DemoSnapshot {
     espnTeamsByName.get(nameKey)!.add(team);
     const key = `${nameKey}|${team}`;
     if (t < start) { listedBefore.add(key); continue; }
+    const weekKey = normName(r.player);
+    if (!espnWeekTeamsByName.has(weekKey)) espnWeekTeamsByName.set(weekKey, new Set());
+    espnWeekTeamsByName.get(weekKey)!.add(team);
+    addWeekName(r.player, team);
     const group = designationGroup(r.designation);
     const prev = lastInWindow.get(key);
     const changed = prev === undefined ? !listedBefore.has(key) : prev !== group;
@@ -258,9 +332,12 @@ export function buildDemoSnapshot(input: BuildDemoSnapshotInput): DemoSnapshot {
     const kind = newsKind(row.source_id);
     const p = row.payload ?? {};
     const text = kind === "x" ? str(p.notes) ?? str(p.headline) : str(p.headline);
-    const explained = explainStatusForPlayer(text, str(row.player) ?? str(row.player_candidate), knownNames);
-    onDrop({ row, reason, text, textReason: explained.reason, textStatus: explained.status?.key ?? null });
+    const who = resolved ?? str(row.player) ?? str(row.player_candidate);
+    const explained = explainStatusForPlayer(text, who, knownNames, textOpts);
+    onDrop({ row, reason, text, textReason: explained.reason, textStatus: explained.status?.key ?? null, player: who, team: resolvedTeam });
   };
+  let resolved: string | null = null;
+  let resolvedTeam: string | null = null;
   const newsSorted: Array<{ r: DemoNewsRow; t: number }> = [];
   for (const r of input.newsRows) {
     const t = ms(r.received_at);
@@ -268,22 +345,62 @@ export function buildDemoSnapshot(input: BuildDemoSnapshotInput): DemoSnapshot {
     else drop(r, "received_outside_window");
   }
   newsSorted.sort((a, b) => a.t - b.t || a.r.id.localeCompare(b.r.id));
+  for (const { r } of newsSorted) {
+    const full = str(r.player) ?? str(r.player_candidate);
+    const team = canonicalNflCode(r.team);
+    if (full && team && /\s/.test(full)) addWeekName(full, team);
+  }
   for (const { r, t } of newsSorted) {
+    resolved = null;
+    resolvedTeam = null;
     const kind = newsKind(r.source_id);
     if (!kind) { drop(r, "not_x_or_rss"); continue; }
     const p = r.payload ?? {};
-    const player = str(r.player) ?? str(r.player_candidate);
+    const text = kind === "x" ? str(p.notes) ?? str(p.headline) : str(p.headline);
+    let player = str(r.player) ?? str(r.player_candidate);
     if (!player) { drop(r, "no_player"); continue; }
     const storedTeam = str(r.team);
     let team = canonicalNflCode(storedTeam);
-    if (storedTeam && !team) { drop(r, "no_team"); continue; } // junk code ("FLA"): no team, not filled from ESPN
-    if (!team) {
-      const espnTeams = espnTeamsByName.get(player.toLowerCase());
-      if (espnTeams?.size === 1) team = [...espnTeams][0];
+
+    // Fix 3: a surname alone ("Van Ginkel") becomes the full name only when the text names
+    // the team and exactly one player on it has that surname in this week's rows.
+    if (fixes.surname && !weekFullNames.has(normName(player))) {
+      const sk = normName(player);
+      const named = teamsNamedIn(text).filter((c) => !team || c === team);
+      const hits = new Map<string, { name: string; team: string }>();
+      for (const c of named) for (const n of weekSurnames.get(c)?.get(sk) ?? []) hits.set(`${normName(n)}|${c}`, { name: n, team: c });
+      if (hits.size === 1) {
+        const [hit] = [...hits.values()];
+        player = hit.name;
+        team = hit.team;
+        resolved = player;
+      }
     }
+
+    if (fixes.team) {
+      // Fix 1: blank or non-NFL stored team → this week's ESPN rows for the same name, one team only.
+      if (!team) {
+        const candidates = [...(espnWeekTeamsByName.get(normName(player)) ?? [])].sort();
+        if (candidates.length === 1) team = candidates[0];
+        // A blank team keeps the older rule too: one team in all ESPN rows to the clock.
+        else if (candidates.length === 0 && !storedTeam) {
+          const all = [...(espnTeamsByName.get(player.toLowerCase()) ?? [])].sort();
+          if (all.length === 1) team = all[0];
+          else if (all.length > 1) candidates.push(...all);
+        }
+        input.onTeamLookup?.({ row: r, player, storedTeam, candidates, team });
+        if (!team && candidates.length > 1) { resolved = player; drop(r, "ambiguous_team"); continue; }
+      }
+    } else {
+      if (storedTeam && !team) { drop(r, "no_team"); continue; } // junk code ("FLA"): no team, not filled from ESPN
+      if (!team) {
+        const espnTeams = espnTeamsByName.get(player.toLowerCase());
+        if (espnTeams?.size === 1) team = [...espnTeams][0];
+      }
+    }
+    resolvedTeam = team;
     if (!team) { drop(r, "no_team"); continue; }
-    const text = kind === "x" ? str(p.notes) ?? str(p.headline) : str(p.headline);
-    const { status, reason: textReason } = explainStatusForPlayer(text, player, knownNames);
+    const { status, reason: textReason } = explainStatusForPlayer(text, player, knownNames, textOpts);
     if (!status) { drop(r, textReason as DemoNewsDropReason); continue; }
     const postedAt = validPostedAt(p.published_at, r.received_at);
     const postedMs = ms(postedAt);
