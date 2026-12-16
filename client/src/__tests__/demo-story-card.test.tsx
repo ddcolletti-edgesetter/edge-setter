@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import type { DemoHomeRow } from "@shared/demo-snapshot";
 import { buildStoryCard } from "@shared/demo-story";
 import { StoryCard } from "../demo/StoryCard";
+import { RowList } from "../demo/components";
 import fs from "fs";
 import path from "path";
 import { DEMO_TEAM_COLORS, PANEL_FALLBACK, accentTextFor, contrast, panelInkFails, teamAccent, teamPanelColors } from "../demo/teamTheme";
@@ -158,6 +159,23 @@ describe("story card layout", () => {
     renderCard([row({})]);
     expect(screen.getByTestId("demo-card-headline").tagName).toBe("H3");
     expect(screen.getByText("Corin Vale's page").getAttribute("href")).toBe("/demo/players/corin-vale-min");
+  });
+
+  it.each([
+    ["dnp", "Did not practice", "Did not participate"],
+    ["full", "Full practice", "Full participant"],
+    ["limited", "Limited practice", "Limited participant"],
+  ])("display name for %s: pill and timeline show %s as %s; rows elsewhere too", (status, stored, shown) => {
+    const before = row({ id: "p0", status: "questionable", statusLabel: "Questionable", summary: "Questionable (knee)", postedAt: "2026-12-08T16:00:00.000Z" });
+    const now = row({ id: "p1", status, statusLabel: stored, summary: `${stored} (knee)` });
+    const { container, unmount } = renderCard([before, now]);
+    expect(screen.getByTestId("demo-card-status").textContent).toBe(shown);
+    expect(screen.getAllByTestId("demo-timeline-row").map((r) => r.querySelector(".demo-timeline-status")?.textContent)).toEqual(["Questionable", shown]);
+    expect(container.textContent).not.toMatch(/practice/i);
+    unmount();
+    const list = render(<Router base="/demo"><RowList rows={[now]} /></Router>);
+    expect(list.container.querySelector(".demo-status")?.textContent).toBe(`${shown} (knee)`);
+    expect(list.container.textContent).not.toContain(stored);
   });
 
   it("rendered card text has none of the banned words", () => {

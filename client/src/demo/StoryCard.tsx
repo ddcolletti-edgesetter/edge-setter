@@ -10,7 +10,7 @@
 import type { CSSProperties } from "react";
 import { Link } from "wouter";
 import { demoChipLabel, demoSourceTypeLabel, type DemoHomeRow } from "@shared/demo-snapshot";
-import { storyRowTime, storyTimeKind, type DemoStoryCard } from "@shared/demo-story";
+import { demoStatusDisplay, storyRowTime, storyTimeKind, type DemoStoryCard } from "@shared/demo-story";
 import { demoTrack } from "./analytics";
 import { Chip, rowTimesText, sourceLabel } from "./components";
 import { dayTime } from "./format";
@@ -53,7 +53,7 @@ export function StoryCard({ card, lead = false, linkPlayer = true }: { card: Dem
         <div className="demo-card-player">
           {linkPlayer ? <Link href={playerHref}>{card.player}</Link> : card.player}
         </div>
-        <span className="demo-card-pill" data-testid="demo-card-status">{card.statusLabel}</span>
+        <span className="demo-card-pill" data-testid="demo-card-status">{demoStatusDisplay(card)}</span>
       </div>
 
       <div className="demo-card-body">
@@ -82,7 +82,7 @@ export function StoryCard({ card, lead = false, linkPlayer = true }: { card: Dem
               <li key={r.id} data-testid="demo-timeline-row">
                 <span className="demo-times">{timelineTimeText(r)}</span>
                 <span className="demo-timeline-src">{sourceLabel(r.source)}</span>
-                <span className="demo-timeline-status">{r.statusLabel}</span>
+                <span className="demo-timeline-status">{demoStatusDisplay(r)}</span>
                 {demoChipLabel(r) && <Chip row={r} />}
               </li>
             ))}

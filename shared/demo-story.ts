@@ -138,6 +138,31 @@ export function storyBodyPart(row: Pick<DemoHomeRow, "summary" | "statusLabel">)
   return tag || null;
 }
 
+/* ── Status display names ─────────────────────────────────────────────── */
+
+/**
+ * Display names on demo pages for statuses whose parser label says
+ * "practice": a source may be describing a walkthrough. Keyed by the parser's
+ * status key; the stored statusLabel, the snapshot and the parser are unchanged.
+ */
+export const DEMO_STATUS_DISPLAY: Readonly<Record<string, string>> = {
+  dnp: "Did not participate",
+  full: "Full participant",
+  limited: "Limited participant",
+};
+
+/** The status name a demo page prints (pill, timeline rows, sentences). */
+export function demoStatusDisplay(row: { status: string; statusLabel: string }): string {
+  return DEMO_STATUS_DISPLAY[row.status] ?? row.statusLabel;
+}
+
+/** A row's summary as printed: "Did not practice (knee)" → "Did not participate (knee)". */
+export function demoSummaryDisplay(row: { status: string; statusLabel: string; summary: string }): string {
+  const shown = demoStatusDisplay(row);
+  if (shown === row.statusLabel || !row.summary.startsWith(row.statusLabel)) return row.summary;
+  return shown + row.summary.slice(row.statusLabel.length);
+}
+
 /* ── Status wording ──────────────────────────────────────────────────────── */
 
 /**
@@ -209,7 +234,7 @@ export function storyDescription(
   const out: string[] = [];
 
   if (p.kind === "espn") {
-    out.push(`Seen on ESPN's injury list ${storyWhen(p.spottedAt, win)}: ${who}, ${card.statusLabel}${body}.`);
+    out.push(`Seen on ESPN's injury list ${storyWhen(p.spottedAt, win)}: ${who}, ${demoStatusDisplay(card)}${body}.`);
   } else if (p.postedAt) {
     out.push(`${nameOf(p)} reported ${storyWhen(p.postedAt, win)} that ${who} ${wordsFor(card.status, card.statusLabel).says}${body}.`);
   } else {
@@ -226,7 +251,7 @@ export function storyDescription(
 
   if (card.prior) {
     const r = card.prior;
-    out.push(`Before that, ${shortNameOf(r)} had ${storySurname(card.player)} as ${r.statusLabel} (${whenOf(r, win)}).`);
+    out.push(`Before that, ${shortNameOf(r)} had ${storySurname(card.player)} as ${demoStatusDisplay(r)} (${whenOf(r, win)}).`);
   }
   return out.join(" ");
 }
