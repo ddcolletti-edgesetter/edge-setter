@@ -8,6 +8,9 @@
  *
  * A week in DEMO_WEEKS (server/demo/weeks.ts) needs only --week, with the same
  * window and clock the export uses, so the audit sees exactly the exported rows.
+ *   --trace="Van Ginkel,Gibbs,Pitts"   every X/RSS and in-window ESPN row whose
+ *                                      player or text contains a term, before and after the fixes
+ *
  * Starts with a week summary and the "check by hand" lists (audit-summary.ts).
  *
  * Read-only: the same reader as export-demo-snapshot (readonly, query_only)
@@ -19,25 +22,29 @@
  * public repo.
  */
 import {
+  DEMO_FIXES_NONE,
   buildDemoSnapshot,
+  type DemoParserFixes,
+  type DemoTeamLookup,
   type DemoNewsDrop,
   type DemoNewsDropReason,
   type DemoNewsRow,
+  type DemoEspnRow,
 } from "../demo/build-snapshot";
 import { readDemoInputs } from "../demo/read-inputs";
 import { countDemoWeek, findDemoProblems, type DemoProblem } from "../demo/audit-summary";
 import { argValue as arg, resolveDemoWeekArgs } from "../demo/weeks";
-import { canonicalNflCode, demoChipLabel } from "../../shared/demo-snapshot";
+import { canonicalNflCode, demoChipLabel, type DemoSnapshot } from "../../shared/demo-snapshot";
 
 /** The five buckets asked for, then the builder's own reason inside each. */
 const BUCKETS: Array<{ name: string; reasons: DemoNewsDropReason[] }> = [
   { name: "No status stated", reasons: ["no_text", "no_status"] },
   { name: "Conflicting statuses", reasons: ["conflicting", "multi_player"] },
-  { name: "No team", reasons: ["no_team"] },
+  { name: "No team", reasons: ["no_team", "ambiguous_team"] },
   { name: "Before week start", reasons: ["posted_before_start"] },
   {
     name: "Other",
-    reasons: ["no_player", "negated", "in_game", "posted_after_clock", "duplicate", "received_outside_window", "not_x_or_rss"],
+    reasons: ["no_player", "negated", "hedged", "in_game", "posted_after_clock", "duplicate", "received_outside_window", "not_x_or_rss"],
   },
 ];
 
@@ -46,8 +53,10 @@ const REASON_NOTE: Record<DemoNewsDropReason, string> = {
   no_status: "text states no status",
   conflicting: "text states 2+ different statuses",
   multi_player: "text names 2+ players and no status phrase sits next to this player's name",
-  no_team: "stored team is not an NFL code (junk, e.g. FLA), or none stored and ESPN does not place the name on exactly one team",
+  no_team: "no NFL team stored (blank or junk, e.g. FLA) and no ESPN row places the name on a team",
   posted_before_start: "published before the week window opened",
+  ambiguous_team: "no NFL team stored, and this week's ESPN rows (or, for a blank team, all ESPN rows) put the name on 2+ teams",
+  hedged: "a Week 14 phrase after a hedge (could, feared, avoided, if ...)",
   no_player: "no player or player_candidate",
   negated: "a status word with a negation just before it",
   in_game: "in-game wording (e.g. questionable to return)",
@@ -139,6 +148,123 @@ function writeSummary(
   }
 }
 
+type Run = { name: string; snap: DemoSnapshot; drops: Map<string, DemoNewsDrop> };
+
+function writeFixes(
+  p: (s?: string) => void,
+  runs: Run[],
+  alone: Array<{ k: string; snap: DemoSnapshot }>,
+  lookups: DemoTeamLookup[],
+  newsRows: DemoNewsRow[],
+  espnRows: DemoEspnRow[],
+  terms: string[],
+  start: string,
+): void {
+  const by = (s: DemoSnapshot, k: string) => s.items.filter((i) => i.kind === k).length;
+  const newsIds = (s: DemoSnapshot) => new Set(s.items.filter((i) => i.kind !== "espn").map((i) => i.id));
+  const before = runs[0];
+  const after = runs[runs.length - 1];
+  const textOf = (r: DemoNewsRow | undefined) => (r ? str(r.source_id.startsWith("x_") ? r.payload?.notes ?? r.payload?.headline : r.payload?.headline) : null);
+  const rowById = new Map(newsRows.map((r) => [r.id, r]));
+
+  p("## Week 14 parser fixes: before and after");
+  p();
+  p(`X/RSS rows read: ${newsRows.length}.`);
+  p();
+  p("| Run | ESPN | RSS | X | X/RSS kept | X/RSS left out | Added by this step |");
+  p("|---|---:|---:|---:|---:|---:|---:|");
+  let prev: number | null = null;
+  for (const r of runs) {
+    const kept = by(r.snap, "rss") + by(r.snap, "x");
+    p(`| ${r.name} | ${by(r.snap, "espn")} | ${by(r.snap, "rss")} | ${by(r.snap, "x")} | ${kept} | ${newsRows.length - kept} | ${prev == null ? "—" : kept - prev} |`);
+    prev = kept;
+  }
+  p();
+  const base = by(before.snap, "rss") + by(before.snap, "x");
+  p(`Each fix alone (from "before"): ${alone.map((a) => `${a.k} ${by(a.snap, "rss") + by(a.snap, "x") - base >= 0 ? "+" : ""}${by(a.snap, "rss") + by(a.snap, "x") - base}`).join(", ")}. A row that needs two fixes counts under the later step above and under neither fix alone.`);
+  p();
+
+  const beforeIds = newsIds(before.snap);
+  const afterIds = newsIds(after.snap);
+  const firstKeptAt = (id: string) => runs.find((r) => newsIds(r.snap).has(id))?.name ?? "?";
+  const newly = after.snap.items.filter((i) => i.kind !== "espn" && !beforeIds.has(i.id)).reverse();
+  p(`### Newly kept rows: ${newly.length}`);
+  p();
+  p("| Source | Player (stored → shown) | Team (stored → shown) | Old reason | New status | Kept from step | Text |");
+  p("|---|---|---|---|---|---|---|");
+  for (const i of newly) {
+    const r = rowById.get(i.id);
+    const stored = r ? str(r.player) ?? str(r.player_candidate) ?? "—" : "?";
+    const storedTeam = r ? str(r.team) ?? "(blank)" : "?";
+    p(`| ${i.sourceId} | ${stored === i.player ? i.player : `${stored} → ${i.player}`} | ${storedTeam === i.team ? i.team : `${storedTeam} → ${i.team}`} | ${before.drops.get(i.id)?.reason ?? "?"} | ${i.statusLabel} | ${firstKeptAt(i.id)} | ${cell(textOf(r), 200)} |`);
+  }
+  p();
+  const lost = before.snap.items.filter((i) => i.kind !== "espn" && !afterIds.has(i.id)).reverse();
+  p(`### Rows kept before and left out now: ${lost.length}`);
+  p();
+  if (lost.length) {
+    p("| Source | Player | Team | Old status | New reason | Text |");
+    p("|---|---|---|---|---|---|");
+    for (const i of lost) p(`| ${i.sourceId} | ${i.player} | ${i.team} | ${i.statusLabel} | ${after.drops.get(i.id)?.reason ?? "?"} | ${cell(textOf(rowById.get(i.id)), 200)} |`);
+    p();
+  }
+
+  // Team lookups on this week's ESPN rows, by stored code.
+  p("### Team lookup by stored code (this week's ESPN rows; blank also falls back to all ESPN rows)");
+  p();
+  const groups = new Map<string, Map<string, number>>();
+  for (const l of lookups) {
+    const code = l.storedTeam ? l.storedTeam.toUpperCase() : "(blank)";
+    const outcome = l.team ? `→ ${l.team}` : l.candidates.length > 1 ? `ambiguous (${l.candidates.join("/")})` : "no ESPN row";
+    if (!groups.has(code)) groups.set(code, new Map());
+    groups.get(code)!.set(outcome, (groups.get(code)!.get(outcome) ?? 0) + 1);
+  }
+  p("| Stored code | Outcome | Rows |");
+  p("|---|---|---:|");
+  for (const [code, m] of [...groups].sort((a, b) => a[0].localeCompare(b[0]))) {
+    for (const [o, n] of [...m].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))) p(`| ${code} | ${o} | ${n} |`);
+  }
+  p();
+  p("Each row's player is looked up by name; a code maps to no team by itself. Per-row detail:");
+  p();
+  p("| Stored code | Player | Outcome | Text |");
+  p("|---|---|---|---|");
+  for (const l of lookups.filter((x) => x.storedTeam)) {
+    p(`| ${l.storedTeam} | ${l.player} | ${l.team ? `→ ${l.team}` : l.candidates.length > 1 ? `ambiguous (${l.candidates.join("/")})` : "no ESPN row"} | ${cell(textOf(l.row), 160)} |`);
+  }
+  p();
+
+  if (terms.length) {
+    const hit = (...vals: Array<string | null | undefined>) => vals.some((v) => v && terms.some((t) => v.toLowerCase().includes(t)));
+    const outcome = (run: Run, id: string) => {
+      const item = run.snap.items.find((i) => i.id === id);
+      if (item) return `kept: ${item.player} (${item.team}) ${item.statusLabel}${demoChipLabel(item) ? `, ${demoChipLabel(item)}` : ""}`;
+      const d = run.drops.get(id);
+      return d ? `left out: ${d.reason}${d.textReason !== "ok" && d.textReason !== d.reason ? ` (text: ${d.textReason})` : ""}` : "not read";
+    };
+    p(`### Trace: ${terms.join(", ")}`);
+    p();
+    p("| Received (UTC) | Source | Stored player | Stored team | Before | After | Text |");
+    p("|---|---|---|---|---|---|---|");
+    for (const r of [...newsRows].sort((a, b) => a.received_at.localeCompare(b.received_at))) {
+      if (!hit(r.player, r.player_candidate, textOf(r))) continue;
+      p(`| ${r.received_at} | ${r.source_id} | ${cell(r.player ?? r.player_candidate, 40)} | ${cell(r.team, 10)} | ${outcome(before, r.id)} | ${outcome(after, r.id)} | ${cell(textOf(r), 200)} |`);
+    }
+    p();
+    p("ESPN injury-list rows in the window for those names (ESPN rows are not changed by these fixes):");
+    p();
+    p("| Seen (UTC) | Player | Team | Designation | In the snapshot |");
+    p("|---|---|---|---|---|");
+    const startMs = Date.parse(start);
+    for (const r of [...espnRows].sort((a, b) => a.received_at.localeCompare(b.received_at))) {
+      if (Date.parse(r.received_at) < startMs || !hit(r.player)) continue;
+      const item = after.snap.items.find((i) => i.id === r.id);
+      p(`| ${r.received_at} | ${r.player} | ${r.team ?? "—"} | ${r.designation ?? "—"} | ${item ? `yes: ${item.statusLabel}` : "no (not a change)"} |`);
+    }
+    p();
+  }
+}
+
 function main(): void {
   const args = process.argv.slice(2);
   const parsed = resolveDemoWeekArgs(args);
@@ -152,10 +278,25 @@ function main(): void {
 
   const { games, espnRows, newsRows, knownPlayerNames } = readDemoInputs(dbPath, start, end, clock);
   const drops: DemoNewsDrop[] = [];
-  const snapshot = buildDemoSnapshot({
-    week, windowStart: start, windowEnd: end, clock, generatedAt: new Date().toISOString(),
-    games, espnRows, newsRows, knownPlayerNames, onNewsDrop: (d) => drops.push(d),
+  const lookups: DemoTeamLookup[] = [];
+  const base = { week, windowStart: start, windowEnd: end, clock, generatedAt: new Date().toISOString(), games, espnRows, newsRows, knownPlayerNames };
+  const snapshot = buildDemoSnapshot({ ...base, onNewsDrop: (d) => drops.push(d), onTeamLookup: (l) => lookups.push(l) });
+  // The same week with the Week 14 fixes off, then added one at a time (team, phrases, surname).
+  const steps: Array<{ name: string; fixes: DemoParserFixes }> = [
+    { name: "before (no fixes)", fixes: DEMO_FIXES_NONE },
+    { name: "+ team lookup", fixes: { ...DEMO_FIXES_NONE, team: true } },
+    { name: "+ phrases", fixes: { ...DEMO_FIXES_NONE, team: true, phrases: true } },
+    { name: "+ surname (after, all fixes)", fixes: { team: true, phrases: true, surname: true } },
+  ];
+  const runs = steps.map((st) => {
+    const d: DemoNewsDrop[] = [];
+    const snap = buildDemoSnapshot({ ...base, fixes: st.fixes, onNewsDrop: (x) => d.push(x) });
+    return { ...st, snap, drops: new Map(d.map((x) => [x.row.id, x])) };
   });
+  const alone = (["team", "phrases", "surname"] as const).map((k) => ({
+    k, snap: buildDemoSnapshot({ ...base, fixes: { ...DEMO_FIXES_NONE, [k]: true } }),
+  }));
+  const terms = (arg(args, "trace") ?? "").split(",").map((t) => t.trim().toLowerCase()).filter(Boolean);
   drops.sort((a, b) => a.row.received_at.localeCompare(b.row.received_at) || a.row.id.localeCompare(b.row.id));
 
   const out: string[] = [];
@@ -166,6 +307,7 @@ function main(): void {
 
   p(`# Week ${week} demo audit (clock ${clock}, window ${start} → ${end})`);
   p();
+  writeFixes(p, runs, alone, lookups, newsRows, espnRows, terms, start);
   writeSummary(p, countDemoWeek(snapshot), findDemoProblems(snapshot, newsRows, espnRows, knownPlayerNames));
   p("## Why X/RSS rows were left out");
   p();

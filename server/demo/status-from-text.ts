@@ -17,6 +17,15 @@
  * next to that player's name ("49ers Rule Out Mike Evans; Christian Kirk
  * Questionable": Evans Out, Kirk Questionable). No phrase next to the name in
  * such a text → null.
+ *
+ * Week 14 phrases (opts.extended, on by default; the audit turns it off to
+ * count what they add): "listed as limited <day>" / "remains limited" →
+ * Limited practice; "set to miss <game>" → Out; "season-ending
+ * surgery/injury" / "out for the season" → Out for season; "likely out" /
+ * "expected to miss" → Likely out, which is never read as Out (a text that
+ * also states Out is conflicting and left out). These phrases are also
+ * refused after a hedge ("could", "feared", "avoided", "if" ...): reason
+ * "hedged".
  */
 
 export interface DemoStatus {
@@ -39,7 +48,14 @@ export const STATUS = {
   dnp: S("dnp", "Did not practice"),
   limited: S("limited", "Limited practice"),
   full: S("full", "Full practice"),
+  outSeason: S("out_season", "Out for season"),
+  likelyOut: S("likely_out", "Likely out"),
 } as const;
+
+export interface StatusTextOptions {
+  /** Week 14 phrases. Default true. */
+  extended?: boolean;
+}
 
 /** ESPN's normalized designation (espn-nfl.ts normalizeDesignation) → status. */
 export function statusFromEspnDesignation(designation: string | null | undefined): DemoStatus | null {
@@ -60,8 +76,12 @@ export function statusFromEspnDesignation(designation: string | null | undefined
  * is refused when a negation sits just before it ("has not been ruled out",
  * "no longer questionable", "won't be placed on IR").
  */
-type Pattern = { re: RegExp; status: DemoStatus; negated?: true };
+type Pattern = { re: RegExp; status: DemoStatus; negated?: true; hedgeable?: true };
 const P = (re: RegExp, status: DemoStatus, negated?: true): Pattern => ({ re, status, negated });
+/** An extended phrase: refused after a negation or a hedge. */
+const H = (re: RegExp, status: DemoStatus): Pattern => ({ re, status, hedgeable: true });
+
+const DAY = "(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)";
 
 // Game statuses. More than one distinct status in one text → null.
 const GAME_PATTERNS: Pattern[] = [
@@ -88,20 +108,44 @@ const PRACTICE_PATTERNS: Pattern[] = [
   P(/\bfull(?:y)?\s+(?:participant|participation|practice)\b|\bpracticed fully\b/gi, STATUS.full),
 ];
 
+/** Week 14 game phrases. */
+const EXTENDED_GAME_PATTERNS: Pattern[] = [
+  // "set to miss Sunday's game", "set to miss Week 15", "set to miss the Bears game", "set to miss Sunday against ..."
+  // Not "set to miss practice/meetings/time" and not "the rest of the season" (no game named).
+  H(new RegExp(`\\bset to miss\\s+(?!practice\\b|meetings?\\b|time\\b|(?:the\\s+)?(?:rest|remainder)\\b)(?:${DAY}(?:'s|’s)?\\b|(?:this|next)\\s+week(?:'s|’s)?\\b|week\\s+\\d+\\b|(?:[\\w.'’-]+\\s+){0,3}(?:game|matchup|contest)\\b|(?:[\\w.'’-]+\\s+){0,2}(?:against|vs\\.?|at)\\s)`, "gi"), STATUS.out),
+  H(/\bseason[- ]ending\s+(?:[\w-]+\s+){0,2}(?:surgery|injury)\b/gi, STATUS.outSeason),
+  H(/\bout for the season\b/gi, STATUS.outSeason),
+  H(/\blikely out\b/gi, STATUS.likelyOut),
+  H(/\bexpected to miss\b(?!\s+(?:practice|meetings?)\b)/gi, STATUS.likelyOut),
+];
+
+/** Week 14 practice phrases. */
+const EXTENDED_PRACTICE_PATTERNS: Pattern[] = [
+  H(new RegExp(`\\blisted as limited\\s+(?:on\\s+)?${DAY}\\b`, "gi"), STATUS.limited),
+  // Not "his role remains limited", "snaps remain limited", "remains limited to special teams".
+  H(/(?<!\b(?:role|roles|snaps|reps|usage|workload|time|count|involvement|action|opportunities)\s)\bremain(?:s|ed)? limited\b(?!\s+to\b)/gi, STATUS.limited),
+];
+
+const gamePatterns = (o?: StatusTextOptions) => (o?.extended === false ? GAME_PATTERNS : [...GAME_PATTERNS, ...EXTENDED_GAME_PATTERNS]);
+const practicePatterns = (o?: StatusTextOptions) => (o?.extended === false ? PRACTICE_PATTERNS : [...PRACTICE_PATTERNS, ...EXTENDED_PRACTICE_PATTERNS]);
+
 /** A negation within the few words before a phrase: "has not been ", "no longer ", "won't be ". */
 const NEGATION_BEFORE = /\b(?:not|never|no longer|isn't|wasn't|aren't|won't|wont|hasn't|haven't|didn't|doesn't|unlikely to|without)\b(?:\s+\w+){0,3}\s*$/i;
+
+/** A hedge within the few words before an extended phrase: "could be", "what is feared to be a", "avoided a". */
+const HEDGE_BEFORE = /\b(?:avoid(?:s|ed)?|dodg(?:e|es|ed)|escap(?:e|es|ed)|fear(?:s|ed)?|possibl[ey]|potential(?:ly)?|could|may|might|would|if|whether|believed|appears?|perhaps|maybe|unclear|reportedly)\b(?:\s+[\w'’-]+){0,4}\s*$/i;
 
 /** In-game designations ("questionable to return") are about a game already being played. */
 const IN_GAME = /\b(?:questionable|doubtful|probable|out)\s+to return\b|\b(?:will not|won't|wont|did not|didn't|not) return\b|\b(?:rest|remainder) of the (?:game|contest)\b/i;
 
-type Match = { status: DemoStatus; start: number; end: number; negated: boolean };
+type Match = { status: DemoStatus; start: number; end: number; negated: boolean; hedgeable: boolean };
 
 function scan(text: string, patterns: Pattern[]): Match[] {
   const out: Match[] = [];
   for (const p of patterns) {
     for (const m of text.matchAll(p.re)) {
       const start = m.index ?? 0;
-      out.push({ status: p.status, start, end: start + m[0].length, negated: p.negated === true });
+      out.push({ status: p.status, start, end: start + m[0].length, negated: p.negated === true, hedgeable: p.hedgeable === true });
     }
   }
   return out;
@@ -113,44 +157,51 @@ function scan(text: string, patterns: Pattern[]): Match[] {
  * that sits inside a self-negated one ("expected to play" in "not expected to
  * play") belongs to it and is ignored.
  */
-function decide(text: string, patterns: Pattern[]): DemoStatus | null | "negated" | "conflicting" {
+type Decision = DemoStatus | null | "negated" | "conflicting" | "hedged";
+
+function decide(text: string, patterns: Pattern[]): Decision {
   return decideMatches(text, scan(text, patterns));
 }
 
-function decideMatches(text: string, matches: Match[]): DemoStatus | null | "negated" | "conflicting" {
+function decideMatches(text: string, matches: Match[]): Decision {
   const negatedSpans = matches.filter((m) => m.negated);
   const found = new Map<string, DemoStatus>();
   for (const m of matches) {
     if (!m.negated) {
       if (negatedSpans.some((n) => m.start >= n.start && m.end <= n.end)) continue;
-      if (NEGATION_BEFORE.test(text.slice(Math.max(0, m.start - 40), m.start))) return "negated";
+      const before = text.slice(Math.max(0, m.start - 40), m.start);
+      if (NEGATION_BEFORE.test(before)) return "negated";
+      if (m.hedgeable && HEDGE_BEFORE.test(before)) return "hedged";
     }
     found.set(m.status.key, m.status);
   }
+  // "ruled out for the season", "is out for the season": the Out phrase is part of Out for season.
+  // Only Out folds in; IR, Likely out or any other status with it is still conflicting.
+  if (found.has(STATUS.outSeason.key)) found.delete(STATUS.out.key);
   if (found.size === 0) return null;
   if (found.size > 1) return "conflicting";
   return [...found.values()][0];
 }
 
 /** Why a text did or did not yield a status. Audit only; the rules are statusFromText's. */
-export type StatusTextReason = "ok" | "no_text" | "no_status" | "in_game" | "negated" | "conflicting" | "multi_player";
+export type StatusTextReason = "ok" | "no_text" | "no_status" | "in_game" | "negated" | "hedged" | "conflicting" | "multi_player";
 
 /** statusFromText with its reason. statusFromText is exactly explainStatusFromText(text).status. */
-export function explainStatusFromText(text: string | null | undefined): { status: DemoStatus | null; reason: StatusTextReason } {
+export function explainStatusFromText(text: string | null | undefined, opts?: StatusTextOptions): { status: DemoStatus | null; reason: StatusTextReason } {
   if (!text) return { status: null, reason: "no_text" };
   const t = text.replace(/\s+/g, " ");
   if (IN_GAME.test(t)) return { status: null, reason: "in_game" };
-  const game = decide(t, GAME_PATTERNS);
-  if (game === "negated" || game === "conflicting") return { status: null, reason: game };
+  const game = decide(t, gamePatterns(opts));
+  if (typeof game === "string") return { status: null, reason: game };
   if (game) return { status: game, reason: "ok" };
-  const practice = decide(t, PRACTICE_PATTERNS);
-  if (practice === "negated" || practice === "conflicting") return { status: null, reason: practice };
+  const practice = decide(t, practicePatterns(opts));
+  if (typeof practice === "string") return { status: null, reason: practice };
   return practice ? { status: practice, reason: "ok" } : { status: null, reason: "no_status" };
 }
 
 /** Status from post text, or null when none, more than one, a negated or an in-game status is stated. */
-export function statusFromText(text: string | null | undefined): DemoStatus | null {
-  return explainStatusFromText(text).status;
+export function statusFromText(text: string | null | undefined, opts?: StatusTextOptions): DemoStatus | null {
+  return explainStatusFromText(text, opts).status;
 }
 
 /* ── per player ─────────────────────────────────────────────────────────── */
@@ -208,6 +259,7 @@ export function explainStatusForPlayer(
   text: string | null | undefined,
   player: string | null | undefined,
   knownNames: Iterable<string> = [],
+  opts?: StatusTextOptions,
 ): { status: DemoStatus | null; reason: StatusTextReason } {
   if (!text) return { status: null, reason: "no_text" };
   const t = text.replace(/\s+/g, " ");
@@ -224,16 +276,16 @@ export function explainStatusForPlayer(
       if (spansOf(t, nameRe(k)).some((s) => !names.some((n) => s.start < n.end && n.start < s.end))) { others = true; break; }
     }
   }
-  if (!others) return explainStatusFromText(text);
+  if (!others) return explainStatusFromText(text, opts);
 
-  const game = scan(t, GAME_PATTERNS);
-  const practice = scan(t, PRACTICE_PATTERNS);
+  const game = scan(t, gamePatterns(opts));
+  const practice = scan(t, practicePatterns(opts));
   if (!game.length && !practice.length) return { status: null, reason: "no_status" };
   for (const matches of [game, practice]) {
     const near = matches.filter((m) => nextToName(t, m, names));
     if (!near.length) continue;
     const d = decideMatches(t, near);
-    if (d === "negated" || d === "conflicting") return { status: null, reason: d };
+    if (typeof d === "string") return { status: null, reason: d };
     if (d) return { status: d, reason: "ok" };
   }
   return { status: null, reason: "multi_player" };

@@ -124,6 +124,25 @@ describe("demo pages", () => {
     g.unmount();
   });
 
+  it("new statuses (Likely out, Out for season) print their own label; chips unchanged, never Official", async () => {
+    const saved = responses["/api/demo/home"];
+    responses["/api/demo/home"] = { ...home, latest: [
+      row({ id: "x7", status: "likely_out", statusLabel: "Likely out", summary: "Likely out (ankle)" }),
+      row({ id: "x8", playerId: "rook-ashby-wsh", player: "Rook Ashby", status: "out_season", statusLabel: "Out for season", summary: "Out for season (knee)" }),
+    ] };
+    try {
+      renderAt("/demo");
+      const rows = await screen.findAllByTestId("demo-status-row");
+      expect(rows.map((r) => r.querySelector(".demo-status")?.textContent)).toEqual(["Likely out (ankle)", "Out for season (knee)"]);
+      for (const r of rows) {
+        expect(r.textContent).toContain("Reported");
+        expect(r.textContent).not.toMatch(/Official|Verified|Strong|Corroborated/);
+      }
+    } finally {
+      responses["/api/demo/home"] = saved;
+    }
+  });
+
   it("banner says Week 14 with its real dates when the snapshot is Week 14", async () => {
     const week14 = { week: 14, windowStart: "2026-12-08T11:00:00Z", windowEnd: "2026-12-15T11:00:00Z", clock: "2026-12-13T16:00:00Z" };
     const saved = responses["/api/demo/home"];
