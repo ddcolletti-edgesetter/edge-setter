@@ -2,7 +2,9 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { Router } from "wouter";
 import { describe, expect, it } from "vitest";
 import type { DemoHomeResponse, DemoHomeRow } from "@shared/demo-snapshot";
+import { buildStoryCards, pickLeadCard } from "@shared/demo-story";
 import { DemoHomeView, PURPOSE_LINE, teamOptionLabel } from "../demo/DemoHome";
+import { RowList } from "../demo/components";
 
 const row = (over: Partial<DemoHomeRow>): DemoHomeRow => ({
   id: "r1", kind: "x", playerId: "alex-fixture-dal", player: "Alex Fixture", team: "DAL",
@@ -13,10 +15,18 @@ const row = (over: Partial<DemoHomeRow>): DemoHomeRow => ({
   ...over,
 });
 
+const WIN = { windowStart: "2026-10-20T10:00:00Z", windowEnd: "2026-10-27T10:00:00Z" };
+/** lead + cards the way the server builds them, from rows. */
+const storyFields = (rows: DemoHomeRow[]) => {
+  const cards = buildStoryCards(rows, WIN);
+  const lead = pickLeadCard(cards);
+  return { lead, cards: cards.filter((c) => c !== lead && c.tier < 3) };
+};
+
 const data = (over: Partial<DemoHomeResponse> = {}): DemoHomeResponse => ({
   week: 7, windowStart: "2026-10-20T10:00:00Z", windowEnd: "2026-10-27T10:00:00Z", clock: "2026-10-25T15:00:00Z",
   games: [{ id: "g1", home: { code: "DAL", name: "Dallas Cowboys" }, away: { code: "WSH", name: "Washington Commanders" }, kickoff: "2026-10-25T17:00:00Z", statusChangeCount: 2 }],
-  latest: [row({})],
+  ...storyFields([row({})]),
   espnSeen: [
     row({ id: "e1", kind: "espn", sourceId: "espn", postedAt: null, spottedAt: "2026-10-22T20:12:00.000Z", link: null, lifecycle: null,
       summary: "Out (knee)", status: "out", statusLabel: "Out", playerId: "jordan-sample-wsh", player: "Jordan Sample", team: "WSH",
@@ -70,8 +80,10 @@ describe("demo first screen", () => {
     expect(container.textContent).not.toMatch(/\bahead\b|\bfaster\b|\bfirst to\b|\bbefore the wire\b|\bearly\b|minutes? (?:before|ahead)/i);
   });
 
-  it("X row: Reported chip, one meta line with source, type, Posted and Spotted, link out", () => {
-    renderView(data());
+  const renderRows = (rows: DemoHomeRow[]) => render(<Router base="/demo"><RowList rows={rows} /></Router>);
+
+  it("X row (team pages, full timeline): Reported chip, one meta line with source, type, Posted and Spotted, link out", () => {
+    renderRows([row({})]);
     const r = screen.getAllByTestId("demo-status-row")[0];
     expect(within(r).getByTestId("demo-lifecycle").textContent).toBe("Reported");
     expect(within(r).getByTestId("demo-times").textContent).toBe("Posted Sat 10:02 AM ET · Spotted 10:05 AM ET");
@@ -93,18 +105,18 @@ describe("demo first screen", () => {
   });
 
   it("two or more sources print \"N sources\", never Corroborated, Verified or Strong", () => {
-    const { container } = renderView(data({ latest: [row({ lifecycle: "Sources", statusSourceCount: 3, playerSourceCount: 3 }), row({ id: "o", lifecycle: "Official" })] }));
+    const { container } = renderRows([row({ lifecycle: "Sources", statusSourceCount: 3, playerSourceCount: 3 }), row({ id: "o", lifecycle: "Official" })]);
     const chips = screen.getAllByTestId("demo-lifecycle").map((c) => c.textContent);
     expect(chips).toEqual(["3 sources", "Official"]);
     expect(container.textContent).not.toMatch(/verified|strong|corroborat/i);
   });
 
   it("\"N sources\" shows once, and only for 2 or more", () => {
-    renderView(data({ latest: [
+    renderRows([
       row({ id: "a", statusSourceCount: 1 }),
       row({ id: "b", lifecycle: "Sources", statusSourceCount: 2 }),
       row({ id: "c", lifecycle: "Official", statusSourceCount: 3 }),
-    ], espnSeen: [] }));
+    ]);
     const [a, b, c] = screen.getAllByTestId("demo-status-row");
     expect(a.textContent).not.toMatch(/\bsources?\b/);
     expect(b.textContent?.match(/2 sources/g)).toHaveLength(1); // the chip, not the meta line again
@@ -112,16 +124,17 @@ describe("demo first screen", () => {
   });
 
   it("X/RSS with no posted time says Spotted only, never \"posted time unknown\"", () => {
-    renderView(data({ latest: [row({ kind: "rss", postedAt: null, source: { id: "rss_rotowire_nfl", name: "RotoWire", handle: null, type: "wire" }, sourceId: "rss_rotowire_nfl" })], espnSeen: [] }));
+    renderRows([row({ kind: "rss", postedAt: null, source: { id: "rss_rotowire_nfl", name: "RotoWire", handle: null, type: "wire" }, sourceId: "rss_rotowire_nfl" })]);
     expect(screen.getByTestId("demo-meta").textContent).toBe("RotoWire · News site · Spotted Sat 10:05 AM ET · View article ↗");
   });
 
-  it("feed: strongest list first, ESPN-only rows in their own list under it", () => {
+  it("feed: story cards first, ESPN-only players as compact rows in their own list under them", () => {
     const { container } = renderView(data());
     const headings = [...container.querySelectorAll("#demo-latest, #demo-espn-seen")].map((h) => h.textContent);
     expect(headings).toEqual(["Latest status changes", "Also seen on ESPN's injury list"]);
-    const all = screen.getAllByTestId("demo-status-row");
-    expect(all.map((r) => within(r).getByTestId("demo-meta").textContent?.split(" · ")[0])).toEqual(["@sample_wire", "ESPN injury list"]);
+    expect(screen.getAllByTestId("demo-story-card")).toHaveLength(1);
+    const compact = screen.getAllByTestId("demo-status-row");
+    expect(compact.map((r) => within(r).getByTestId("demo-meta").textContent?.split(" · ")[0])).toEqual(["ESPN injury list"]);
   });
 
   it("game card links to the game page and shows kickoff and change count", () => {
@@ -146,7 +159,7 @@ describe("demo first screen", () => {
   });
 
   it("modules with no data are not rendered", () => {
-    renderView(data({ latest: [], espnSeen: [], games: [], search: { players: [], teams: [] } }));
+    renderView(data({ lead: null, cards: [], espnSeen: [], games: [], search: { players: [], teams: [] } }));
     expect(screen.queryByText("Latest status changes")).toBeNull();
     expect(screen.queryByText(/Week 7 games/)).toBeNull();
     expect(screen.queryByPlaceholderText("Find a player or team")).toBeNull();

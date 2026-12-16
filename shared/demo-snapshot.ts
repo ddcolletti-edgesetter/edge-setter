@@ -14,6 +14,8 @@
  * print "Seen".
  */
 
+import type { DemoStoryCard } from "./demo-story";
+
 export const DEMO_SNAPSHOT_VERSION = 1 as const;
 
 /**
@@ -172,11 +174,20 @@ export interface DemoHomeResponse {
   clock: string;
   games: DemoGame[];
   /**
-   * Strongest first (demoFeedTier 0, 1, 2), newest first inside each tier, at
-   * most DEMO_LATEST_LIMIT (server/demo/routes.ts). No ESPN-only rows.
+   * The larger lead story card: most sources, then the longest timeline
+   * (pickLeadCard in shared/demo-story.ts). Never an ESPN-only card. null when
+   * every player is ESPN-only.
    */
-  latest: DemoHomeRow[];
-  /** ESPN-only "Seen" rows, newest first, at most DEMO_LATEST_LIMIT. */
+  lead: DemoStoryCard | null;
+  /**
+   * The other story cards, strongest first (storyStrength: tier, most sources,
+   * newest), at most DEMO_CARD_LIMIT (server/demo/routes.ts). No ESPN-only cards.
+   */
+  cards: DemoStoryCard[];
+  /**
+   * Players seen only on ESPN's injury list: each one's newest row, newest
+   * first, at most DEMO_LATEST_LIMIT.
+   */
   espnSeen: DemoHomeRow[];
   /** Small index for the search box: every player and team in the snapshot. */
   search: {
@@ -210,6 +221,8 @@ export interface DemoPlayerLine {
 /** GET /api/demo/players/:id */
 export interface DemoPlayerView extends DemoMeta {
   player: { id: string; name: string; team: DemoTeam };
+  /** The player's story card. Its timeline is oldest first. */
+  card: DemoStoryCard;
   game: DemoGame | null;
   latest: DemoHomeRow;
   /** Newest first. */
@@ -225,8 +238,8 @@ export interface DemoGamesIndex extends DemoMeta {
 /** GET /api/demo/games/:id */
 export interface DemoGameView extends DemoMeta {
   game: DemoGame;
-  /** Away team first, then home. */
-  sides: Array<{ team: DemoTeam; players: DemoPlayerLine[]; rows: DemoHomeRow[] }>;
+  /** Away team first, then home. cards: one per player, strongest first. */
+  sides: Array<{ team: DemoTeam; players: DemoPlayerLine[]; rows: DemoHomeRow[]; cards: DemoStoryCard[] }>;
 }
 
 /** GET /api/demo/teams */

@@ -54,6 +54,10 @@ function linksIn(body: any): string[] {
   const out = new Set<string>();
   const row = (r: any) => { out.add(`/players/${r.playerId}`); out.add(`/teams/${r.team}`); out.add(`/sources/${encodeURIComponent(r.source.id)}`); };
   const gameLinks = (g: any) => { out.add(`/games/${encodeURIComponent(g.id)}`); out.add(`/teams/${g.home.code}`); out.add(`/teams/${g.away.code}`); };
+  const card = (c: any) => { out.add(`/players/${c.playerId}`); for (const r of [c.primary, ...c.also, ...c.timeline]) row(r); if (c.prior) row(c.prior); };
+  if (body.lead) card(body.lead);
+  for (const c of body.cards ?? []) card(c);
+  if (body.card) card(body.card);
   if (Array.isArray(body.latest)) for (const r of body.latest) row(r);
   if (Array.isArray(body.espnSeen)) for (const r of body.espnSeen) row(r);
   for (const r of body.rows ?? []) row(r);
@@ -61,7 +65,7 @@ function linksIn(body: any): string[] {
   if (body.latest && !Array.isArray(body.latest)) row(body.latest);
   for (const g of body.games ?? []) gameLinks(g);
   if (body.game) gameLinks(body.game);
-  for (const s of body.sides ?? []) { out.add(`/teams/${s.team.code}`); for (const r of s.rows) row(r); for (const p of s.players) row(p.latest); }
+  for (const s of body.sides ?? []) { out.add(`/teams/${s.team.code}`); for (const r of s.rows) row(r); for (const p of s.players) row(p.latest); for (const c of s.cards ?? []) card(c); }
   for (const p of body.players ?? []) if (p.latest) row(p.latest);
   for (const t of body.teams ?? []) { out.add(`/teams/${t.code}`); if (t.gameId) out.add(`/games/${t.gameId}`); }
   for (const s of body.sources ?? []) out.add(`/sources/${encodeURIComponent(s.id)}`);
@@ -72,6 +76,7 @@ function linksIn(body: any): string[] {
 }
 
 const hasData = (body: any) =>
+  body.lead || body.cards?.length || body.card ||
   (body.latest && (Array.isArray(body.latest) ? body.latest.length : 1)) || body.espnSeen?.length || body.games?.length || body.game ||
   body.rows?.length || body.teams?.length || body.sources?.length || body.timeline?.length;
 

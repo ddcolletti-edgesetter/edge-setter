@@ -102,13 +102,18 @@ export function Section({ id, title, children }: { id: string; title: string; ch
   );
 }
 
-/** Page heading block. Sets the tab title too. */
-export function PageHead({ title, kicker, children }: { title: string; kicker?: ReactNode; children?: ReactNode }) {
+/** Sets the tab title while the page is mounted. */
+export function useDemoTitle(title: string): void {
   useEffect(() => {
     const prev = document.title;
     document.title = `${title} · EdgeSetter replay`;
     return () => { document.title = prev; };
   }, [title]);
+}
+
+/** Page heading block. Sets the tab title too. */
+export function PageHead({ title, kicker, children }: { title: string; kicker?: ReactNode; children?: ReactNode }) {
+  useDemoTitle(title);
   return (
     <header className="demo-pagehead">
       {kicker && <div className="demo-kicker">{kicker}</div>}

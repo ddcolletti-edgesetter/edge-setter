@@ -198,3 +198,37 @@ export function writeTeamPick(code: string | null): void {
 export const TEAMS_BY_NAME: Array<{ code: string; name: string }> = Object.entries(NFL_TEAM_NAMES)
   .map(([code, name]) => ({ code, name }))
   .sort((a, b) => a.name.localeCompare(b.name));
+
+/* ── story-card panel ──────────────────────────────────────────────────── */
+
+/** Panel for a team code not in DEMO_TEAM_COLORS: a plain dark surface. */
+export const PANEL_FALLBACK = { background: "#17181B", ink: "#F3F4F6", stripe: "#3A3D44" };
+
+/** Text colors tried on a panel, in order: white, near-black, then black. */
+export const PANEL_INKS = ["#FFFFFF", "#111111", "#000000"] as const;
+
+/**
+ * The story card's team panel, in place of a photo. The fill is the team's
+ * exact primary from DEMO_TEAM_COLORS: never lightened, darkened or tinted
+ * (the lightened accent from teamAccent is for text and lines on the dark page
+ * only). Text: white if it reaches 4.5:1 on that fill, else near-black
+ * (#111111), else black. Every 2026 primary passes with one of the three; if
+ * none did, the fill would still be kept and the ink with the most contrast
+ * used (see panelInkFails). Stripe: the secondary. No logos, photos or helmets.
+ */
+export function teamPanelColors(code: string | null): { background: string; ink: string; stripe: string } {
+  const brand = code ? DEMO_TEAM_COLORS[code] : undefined;
+  if (!brand) return PANEL_FALLBACK;
+  const background = brand.primary.toUpperCase();
+  const ink = PANEL_INKS.find((c) => contrast(background, c) >= MIN_CONTRAST)
+    ?? [...PANEL_INKS].sort((a, b) => contrast(background, b) - contrast(background, a))[0];
+  return { background, ink, stripe: brand.secondary.toUpperCase() };
+}
+
+/** Teams whose exact primary reaches 4.5:1 with none of PANEL_INKS (empty for the current table). */
+export function panelInkFails(): string[] {
+  return Object.keys(DEMO_TEAM_COLORS).filter((code) => {
+    const { background, ink } = teamPanelColors(code);
+    return contrast(background, ink) < MIN_CONTRAST;
+  });
+}

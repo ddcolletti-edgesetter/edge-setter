@@ -19,7 +19,6 @@ import fs from "fs";
 import express, { type Express, type Request, type Response, type Router } from "express";
 import {
   DEMO_SNAPSHOT_VERSION,
-  demoFeedTier,
   type DemoHomeResponse,
   type DemoSnapshot,
 } from "../../shared/demo-snapshot";
@@ -34,9 +33,12 @@ import {
   demoMeta,
   demoRows,
 } from "./views";
+import { buildStoryCards, pickLeadCard } from "../../shared/demo-story";
 
 export const DEFAULT_DEMO_SNAPSHOT_PATH = "/var/data/demo/nfl-demo-snapshot.json";
 export const DEMO_LATEST_LIMIT = 10;
+/** Story cards in the home grid, after the lead. */
+export const DEMO_CARD_LIMIT = 12;
 
 export function isDemoEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
   return /^(on|1|true)$/i.test((env.DEMO_MODE ?? "").trim());
@@ -70,20 +72,28 @@ export function createSnapshotLoader(path: string) {
   };
 }
 
+/**
+ * Home: one lead story card, then the other cards strongest first, then the
+ * compact list of players seen only on ESPN's injury list (tier 3).
+ */
 export function buildDemoHome(snapshot: DemoSnapshot): DemoHomeResponse {
-  // demoRows is newest first; a stable sort by tier keeps that order inside each tier.
-  const rows = demoRows(snapshot).map((row, i) => ({ row, i, tier: demoFeedTier(row) }));
-  const strongest = rows.filter((r) => r.tier < 3).sort((a, b) => a.tier - b.tier || a.i - b.i).map((r) => r.row);
+  const rows = demoRows(snapshot);
+  const cards = buildStoryCards(rows, snapshot);
+  const lead = pickLeadCard(cards);
+  const espnOnly = cards.filter((c) => c.tier === 3)
+    .map((c) => c.timeline[c.timeline.length - 1])
+    .sort((a, b) => Date.parse(b.spottedAt) - Date.parse(a.spottedAt) || a.id.localeCompare(b.id));
   return {
     ...demoMeta(snapshot),
     games: snapshot.games,
-    latest: strongest.slice(0, DEMO_LATEST_LIMIT),
-    espnSeen: rows.filter((r) => r.tier === 3).map((r) => r.row).slice(0, DEMO_LATEST_LIMIT),
+    lead,
+    cards: cards.filter((c) => c.tier < 3 && c !== lead).slice(0, DEMO_CARD_LIMIT),
+    espnSeen: espnOnly.slice(0, DEMO_LATEST_LIMIT),
     search: {
       players: snapshot.players.map((p) => ({ id: p.id, name: p.name, team: p.team })),
       teams: snapshot.teams,
     },
-    teamsWithChanges: [...new Set(rows.map((r) => r.row.team))].sort(),
+    teamsWithChanges: [...new Set(rows.map((r) => r.team))].sort(),
   };
 }
 

@@ -22,6 +22,7 @@ import {
   type DemoTeamView,
   type DemoTeamsIndex,
 } from "../../shared/demo-snapshot";
+import { buildStoryCard, buildStoryCards } from "../../shared/demo-story";
 
 export function demoMeta(s: DemoSnapshot): DemoMeta {
   return { week: s.week, windowStart: s.windowStart, windowEnd: s.windowEnd, clock: s.clock };
@@ -64,6 +65,7 @@ export function buildPlayerView(s: DemoSnapshot, id: string): DemoPlayerView | n
   return {
     ...demoMeta(s),
     player: { id, name: latest.player, team: teamOf(s, latest.team) },
+    card: buildStoryCard(timeline, s)!,
     game: gameForTeam(s, latest.team),
     latest,
     timeline,
@@ -81,7 +83,7 @@ export function buildGameView(s: DemoSnapshot, id: string): DemoGameView | null 
   const rows = demoRows(s);
   const side = (team: DemoTeam) => {
     const teamRows = rows.filter((r) => r.team === team.code);
-    return { team, players: playerLines(teamRows), rows: teamRows };
+    return { team, players: playerLines(teamRows), rows: teamRows, cards: buildStoryCards(teamRows, s) };
   };
   return { ...demoMeta(s), game, sides: [side(game.away), side(game.home)] };
 }
