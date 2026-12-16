@@ -13,6 +13,7 @@ import type { DemoHomeRow } from "../../../shared/demo-snapshot";
 import { buildStoryCard, buildStoryCards, pickLeadCard, storyCreditLine } from "../../../shared/demo-story";
 import { demoOrgKey } from "../../../shared/demo-snapshot";
 import { writeCardReview } from "../audit-cards";
+import { buildPlayerView } from "../views";
 
 const WEEK = { week: 14, windowStart: "2026-12-08T11:00:00Z", windowEnd: "2026-12-15T11:00:00Z", clock: "2026-12-13T16:00:00Z", generatedAt: "2026-12-15T00:00:00Z" };
 const WIN = { windowStart: WEEK.windowStart, windowEnd: WEEK.windowEnd };
@@ -347,5 +348,31 @@ describe("\"N sources\" counts distinct organizations, not source ids", () => {
     ]);
     const md = writeCardReview({ snapshot: snap, newsRows, espnRows: [] }).join("\n");
     expect(md).toContain("chip: Reported; sources for this status: 1");
+  });
+});
+
+describe("player page \"Every report this week (N rows, M sources)\": M counts organizations", () => {
+  it("reporter + his employer's feed = 1; another site and ESPN's injury list each add one; unknown counts on its own", () => {
+    const base = { ...WEEK, games: [] };
+    const sameOrg = [
+      x("v1", "fixture_insider", "Corin Vale", "MIN", "2026-12-10T15:00:00Z", "Corin Vale ruled out Sunday", { outlet: "ESPN" }),
+      rss("v2", "espn_nfl_rss", "ESPN NFL", "Corin Vale", "MIN", "2026-12-10T16:00:00Z", "Corin Vale ruled out Sunday"),
+    ];
+    const one = buildDemoSnapshot({ ...base, espnRows: [], newsRows: sameOrg });
+    const v1 = buildPlayerView(one, one.items[0].playerId)!;
+    expect([v1.timeline.length, v1.sourceCount]).toEqual([2, 1]);
+
+    const more = buildDemoSnapshot({
+      ...base,
+      espnRows: [{ id: "v3", player: "Corin Vale", team: "MIN", received_at: "2026-12-10T19:00:00Z", designation: "OUT", body_part: null }],
+      newsRows: [
+        ...sameOrg,
+        rss("v4", "rotowire_nfl", "RotoWire", "Corin Vale", "MIN", "2026-12-10T17:00:00Z", "Corin Vale ruled out Sunday"),
+        rss("v5", "unlisted_fixture_feed", "Unlisted Fixture Feed", "Corin Vale", "MIN", "2026-12-10T17:30:00Z", "Corin Vale ruled out Sunday"),
+      ],
+    });
+    const v2 = buildPlayerView(more, more.items[0].playerId)!;
+    // ESPN (X + feed) = 1, RotoWire = 1, unknown feed = 1, ESPN injury list = 1 (no organization).
+    expect([v2.timeline.length, v2.sourceCount]).toEqual([5, 4]);
   });
 });

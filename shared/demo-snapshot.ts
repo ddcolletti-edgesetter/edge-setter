@@ -264,6 +264,11 @@ export interface DemoPlayerView extends DemoMeta {
   latest: DemoHomeRow;
   /** Newest first. */
   timeline: DemoHomeRow[];
+  /**
+   * Distinct organizations across every row on the player this week (demoOrgKey,
+   * the chip's rule: same known organization = one, unknown = each source on its
+   * own). "Every report this week (N rows, M sources)".
+   */
   sourceCount: number;
 }
 
