@@ -6,6 +6,8 @@ import { useDemoTeam } from "./team";
 import { TEAMS_BY_NAME } from "./teamTheme";
 import { clockLabel } from "./format";
 import { GameCard, RowList, Section } from "./components";
+import { StoryCard, StoryGrid } from "./StoryCard";
+import type { DemoStoryCard } from "@shared/demo-story";
 import { DemoUnavailable } from "./DemoShell";
 
 export const PURPOSE_LINE = "NFL news with who reported it, when, and what kind of source it is.";
@@ -35,12 +37,16 @@ export function DemoHomeView({ data }: { data: DemoHomeResponse }) {
 
       {team && <YourTeam code={team} />}
 
-      <div className="demo-grid">
-        {(data.latest.length > 0 || (data.espnSeen?.length ?? 0) > 0) && (
-          <LatestChanges rows={data.latest} espnSeen={data.espnSeen ?? []} title={team ? "Around the league" : "Latest status changes"} />
-        )}
-        {data.games.length > 0 && <WeekBoard week={data.week} games={data.games} />}
-      </div>
+      {(data.lead || (data.cards?.length ?? 0) > 0) && (
+        <LatestStories lead={data.lead ?? null} cards={data.cards ?? []} title={team ? "Around the league" : "Latest status changes"} />
+      )}
+
+      {((data.espnSeen?.length ?? 0) > 0 || data.games.length > 0) && (
+        <div className="demo-grid">
+          {(data.espnSeen?.length ?? 0) > 0 ? <EspnSeen rows={data.espnSeen} /> : <div />}
+          {data.games.length > 0 && <WeekBoard week={data.week} games={data.games} />}
+        </div>
+      )}
     </>
   );
 }
@@ -160,18 +166,24 @@ function PlayerSearch({ index }: { index: DemoHomeResponse["search"] }) {
 
 /* ── Latest status changes and the week's games ────────────────────────── */
 
-/** Strongest first (reported with a posted time, or 2+ sources; then Official), then ESPN-only rows in their own list. */
-function LatestChanges({ rows, espnSeen, title }: { rows: DemoHomeRow[]; espnSeen: DemoHomeRow[]; title: string }) {
+/** One larger lead card (most sources, then the longest timeline), then the grid, strongest first. */
+function LatestStories({ lead, cards, title }: { lead: DemoStoryCard | null; cards: DemoStoryCard[]; title: string }) {
   return (
-    <Section id="demo-latest" title={title}>
-      {rows.length > 0 && <RowList rows={rows} />}
-      {espnSeen.length > 0 && (
-        <div className="demo-subsection" data-testid="demo-espn-seen">
-          <h3 id="demo-espn-seen">Also seen on ESPN's injury list</h3>
-          <RowList rows={espnSeen} />
-        </div>
-      )}
-    </Section>
+    <section className="demo-section demo-stories" aria-labelledby="demo-latest">
+      <h2 id="demo-latest">{title}</h2>
+      {lead && <StoryCard card={lead} lead />}
+      {cards.length > 0 && <StoryGrid cards={cards} />}
+    </section>
+  );
+}
+
+/** Players seen only on ESPN's injury list: compact rows, "Seen" times only. */
+function EspnSeen({ rows }: { rows: DemoHomeRow[] }) {
+  return (
+    <section className="demo-section" aria-labelledby="demo-espn-seen" data-testid="demo-espn-seen">
+      <h2 id="demo-espn-seen">Also seen on ESPN's injury list</h2>
+      <RowList rows={rows} />
+    </section>
   );
 }
 

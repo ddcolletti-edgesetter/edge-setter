@@ -5,6 +5,7 @@ import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NFL_TEAM_NAMES, type DemoHomeRow, type DemoTeamView } from "@shared/demo-snapshot";
+import { buildStoryCard } from "@shared/demo-story";
 import DemoApp from "../demo/DemoApp";
 import { __clearDemoCache } from "../demo/api";
 import {
@@ -88,7 +89,7 @@ const row = (over: Partial<DemoHomeRow>): DemoHomeRow => ({
   source: { id: "x_a", name: "A", handle: "a", type: "wire" }, ...over,
 });
 const leagueRow = row({ id: "l1", playerId: "casey-mock-dal", player: "Casey Mock", team: "DAL", lifecycle: "Official" });
-const home = { ...meta, games: [], latest: [leagueRow], search: { players: [], teams: [] } };
+const home = { ...meta, games: [], lead: buildStoryCard([leagueRow], meta), cards: [], espnSeen: [], search: { players: [], teams: [] } };
 const gbView: DemoTeamView = { ...meta, team: { code: "GB", name: "Green Bay Packers" }, game: null,
   players: [{ playerId: "jordan-sample-gb", player: "Jordan Sample", team: "GB", latest: row({}), changeCount: 1 }], rows: [row({})] };
 const seaView: DemoTeamView = { ...meta, team: { code: "SEA", name: "Seattle Seahawks" }, game: null, players: [], rows: [] };
@@ -175,7 +176,7 @@ describe("pick your team", () => {
     localStorage.setItem(TEAM_STORAGE_KEY, "GB");
     const { container } = renderHome();
     await screen.findByText("Casey Mock");
-    for (const chip of screen.getAllByTestId("demo-lifecycle")) expect(chip.getAttribute("style")).toBeNull();
+    for (const chip of [...screen.getAllByTestId("demo-lifecycle"), ...screen.getAllByTestId("demo-card-chip")]) expect(chip.getAttribute("style")).toBeNull();
     const css = fs.readFileSync(path.resolve(__dirname, "../demo/demo.css"), "utf8");
     const chipRules = css.split("\n").filter((l) => l.startsWith(".demo-chip"));
     expect(chipRules.length).toBeGreaterThan(0);

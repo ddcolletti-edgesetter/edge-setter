@@ -10,6 +10,10 @@
  * window and clock the export uses, so the audit sees exactly the exported rows.
  *   --trace="Van Ginkel,Gibbs,Pitts"   every X/RSS and in-window ESPN row whose
  *                                      player or text contains a term, before and after the fixes
+ *   --cards                            story-card review only (audit-cards.ts): per card, the stored
+ *                                      reports (source, times, raw status) with our headline and
+ *                                      description. Redirect to a file OUTSIDE the repo:
+ *     node dist/audit-demo-snapshot.cjs /var/data/pipeline.db --week=14 --cards > /tmp/demo-week14-cards.md
  *
  * Starts with a week summary and the "check by hand" lists (audit-summary.ts).
  *
@@ -33,6 +37,7 @@ import {
 } from "../demo/build-snapshot";
 import { readDemoInputs } from "../demo/read-inputs";
 import { countDemoWeek, findDemoProblems, type DemoProblem } from "../demo/audit-summary";
+import { writeCardReview } from "../demo/audit-cards";
 import { argValue as arg, resolveDemoWeekArgs } from "../demo/weeks";
 import { canonicalNflCode, demoChipLabel, type DemoSnapshot } from "../../shared/demo-snapshot";
 
@@ -271,7 +276,7 @@ function main(): void {
   const nExamples = Number(arg(args, "examples") ?? 10);
   const nEspn = Number(arg(args, "espn-sample") ?? 10);
   if (!parsed.ok) {
-    console.error(`${parsed.error}\nusage: audit-demo-snapshot <pipeline.db> --week=N [--start=ISO --end=ISO --clock=ISO] [--examples=10] [--espn-sample=10]`);
+    console.error(`${parsed.error}\nusage: audit-demo-snapshot <pipeline.db> --week=N [--start=ISO --end=ISO --clock=ISO] [--examples=10] [--espn-sample=10] [--trace=terms] [--cards]`);
     process.exit(2);
   }
   const { dbPath, week, start, end, clock } = parsed;
@@ -281,6 +286,16 @@ function main(): void {
   const lookups: DemoTeamLookup[] = [];
   const base = { week, windowStart: start, windowEnd: end, clock, generatedAt: new Date().toISOString(), games, espnRows, newsRows, knownPlayerNames };
   const snapshot = buildDemoSnapshot({ ...base, onNewsDrop: (d) => drops.push(d), onTeamLookup: (l) => lookups.push(l) });
+  if (args.includes("--cards")) {
+    console.log([
+      `# Week ${week} demo story-card review (clock ${clock}, window ${start} → ${end})`,
+      "",
+      "Quotes stored third-party text. Keep this file out of the repo.",
+      "",
+      ...writeCardReview({ snapshot, newsRows, espnRows }),
+    ].join("\n"));
+    return;
+  }
   // The same week with the Week 14 fixes off, then added one at a time (team, phrases, surname).
   const steps: Array<{ name: string; fixes: DemoParserFixes }> = [
     { name: "before (no fixes)", fixes: DEMO_FIXES_NONE },

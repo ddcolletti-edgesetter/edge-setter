@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { buildDemoHome } from "../routes";
+import { DEMO_CARD_LIMIT, buildDemoHome } from "../routes";
 import { demoSourceTypeLabel, type DemoItem, type DemoSnapshot } from "../../../shared/demo-snapshot";
 
 const item = (id: string, spottedAt: string, over: Partial<DemoItem>): DemoItem => ({
@@ -16,6 +16,7 @@ const items: DemoItem[] = [
   item("rep-noposted", "2026-10-25T12:30:00Z", { kind: "rss", sourceId: "rss_b", postedAt: null }),
   item("rep-new", "2026-10-25T12:00:00Z", {}),
   item("e-src2", "2026-10-25T11:00:00Z", { ...espn("e-src2", ""), lifecycle: "Sources", statusSourceCount: 2 }),
+  item("x-src2", "2026-10-25T10:30:00Z", { playerId: "p-e-src2" }),
   item("off-old", "2026-10-24T13:00:00Z", { lifecycle: "Official", sourceId: "rss_team" }),
   item("rep-old", "2026-10-24T12:00:00Z", {}),
   item("e-old", "2026-10-23T14:00:00Z", espn("e-old", "")),
@@ -32,18 +33,21 @@ const snapshot: DemoSnapshot = {
   items,
 };
 
-describe("home feed order", () => {
-  it("posted-time Reported and 2+ sources first, then Official, then no-posted-time; ESPN-only rows in their own list; newest first in each", () => {
+describe("home feed order (one story card per player)", () => {
+  it("lead = most sources; grid strongest first (posted-time Reported / 2+ sources, then Official, then no posted time); ESPN-only players in their own list", () => {
     const home = buildDemoHome(snapshot);
-    expect(home.latest.map((r) => r.id)).toEqual(["rep-new", "e-src2", "rep-old", "off-new", "off-old", "rep-noposted"]);
+    // p-e-src2 has 2 sources (x_a, then ESPN): the lead. Each other item is its own player.
+    expect(home.lead?.id).toBe("p-e-src2");
+    expect(home.cards.map((c) => c.id)).toEqual(["p-rep-new", "p-rep-old", "p-off-new", "p-off-old", "p-rep-noposted"]);
     expect(home.espnSeen.map((r) => r.id)).toEqual(["e-new", "e-old"]);
   });
 
-  it("each list holds at most 10 rows", () => {
+  it("the grid holds at most 12 cards after the lead; the ESPN list at most 10 rows", () => {
     const many = Array.from({ length: 15 }, (_, i) => item(`r${i}`, `2026-10-25T${String(10 + (i % 4)).padStart(2, "0")}:${String(59 - i).padStart(2, "0")}:00Z`, {}));
     const manyEspn = Array.from({ length: 15 }, (_, i) => item(`e${i}`, "2026-10-25T09:00:00Z", espn("", "")));
     const home = buildDemoHome({ ...snapshot, items: [...many, ...manyEspn] });
-    expect(home.latest).toHaveLength(10);
+    expect(home.lead).not.toBeNull();
+    expect(home.cards).toHaveLength(DEMO_CARD_LIMIT);
     expect(home.espnSeen).toHaveLength(10);
   });
 });

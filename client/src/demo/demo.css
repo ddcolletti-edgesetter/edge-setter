@@ -156,3 +156,74 @@
 .demo-picker button:hover { background: var(--d-surface-2); }
 .demo-picker-current b { color: var(--d-accent-text); }
 .demo-yourteam { margin-top: 20px; }
+
+/* ── Story cards (Stage 2) ──────────────────────────────────────────────── */
+/* The panel takes the card's own team colors (--card-panel/ink/stripe, set inline from
+   teamPanelColors) in place of a photo. Everything below it stays on the dark surface;
+   chips keep their meaning colors. */
+.demo-stories { margin-top: 20px; }
+.demo-cards { display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); align-items: start; }
+.demo-card-lead + .demo-cards { margin-top: 14px; }
+.demo-card { background: var(--d-surface); border: 1px solid var(--d-line); border-radius: 12px; overflow: hidden; display: flex; flex-direction: column; }
+.demo-card-panel {
+  background: var(--card-panel); color: var(--card-ink); border-bottom: 4px solid var(--card-stripe);
+  padding: 16px 16px 14px; min-height: 92px; display: flex; flex-direction: column; justify-content: flex-end; gap: 2px;
+}
+.demo-card-team { font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.08em; opacity: 0.9; }
+.demo-card-player { font-size: 22px; font-weight: 800; line-height: 1.15; letter-spacing: -0.01em; }
+.demo-root .demo-card-player a { color: inherit; }
+.demo-root .demo-card-player a:hover { text-decoration: underline; }
+.demo-card-pill { align-self: flex-start; margin-top: 6px; font-size: 12px; font-weight: 800; padding: 2px 10px; border-radius: 999px; background: #050505; color: #f3f4f6; border: 1px solid rgba(255,255,255,0.35); }
+.demo-card-body { padding: 12px 16px 14px; }
+.demo-card-top { display: flex; min-height: 0; }
+.demo-card-top .demo-chip { margin-left: 0; }
+.demo-card-top:empty { display: none; }
+.demo-card-headline { font-size: 18px; line-height: 1.25; font-weight: 800; margin: 6px 0 4px; letter-spacing: -0.005em; }
+.demo-card-desc { margin: 0; color: var(--d-ink-2); font-size: 14px; }
+.demo-card-divider { border: 0; border-top: 1px solid var(--d-line); margin: 12px 0 10px; }
+.demo-card-part + .demo-card-part { margin-top: 12px; }
+.demo-card-part h4 { font-size: 11px; text-transform: uppercase; letter-spacing: 0.07em; color: var(--d-ink-3); margin: 0 0 4px; font-weight: 800; }
+.demo-card-part .demo-out { display: inline-block; font-size: 13px; margin-top: 4px; }
+.demo-card-note { font-size: 12px; color: var(--d-ink-3); margin-top: 2px; }
+.demo-timeline { list-style: none; margin: 0; padding: 0; font-size: 13px; }
+.demo-timeline li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; padding: 4px 0 4px 12px; border-left: 2px solid var(--d-line); position: relative; }
+.demo-timeline li::before { content: ""; position: absolute; left: -5px; top: 10px; width: 8px; height: 8px; border-radius: 50%; background: var(--d-line-2); }
+.demo-timeline li:last-child::before { background: var(--d-accent); }
+.demo-timeline-src { font-weight: 700; color: var(--d-ink); }
+.demo-timeline-status { color: var(--d-ink-2); }
+.demo-timeline .demo-chip { margin-left: 0; }
+.demo-also { list-style: none; margin: 0; padding: 0; font-size: 13px; color: var(--d-ink-2); }
+.demo-also li + li { margin-top: 4px; }
+.demo-also .demo-out { margin-top: 0; }
+.demo-card-more { display: inline-block; margin-top: 12px; font-size: 13px; }
+
+.demo-card-lead { border-color: var(--d-accent); }
+.demo-card-lead .demo-card-panel { min-height: 140px; padding: 22px 20px 18px; }
+.demo-card-lead .demo-card-player { font-size: clamp(26px, 5vw, 36px); }
+.demo-card-lead .demo-card-body { padding: 14px 20px 18px; }
+.demo-card-lead .demo-card-headline { font-size: clamp(20px, 3.4vw, 26px); }
+.demo-card-lead .demo-card-desc { font-size: 15px; max-width: 760px; }
+@media (min-width: 880px) {
+  .demo-card-lead { flex-direction: row; }
+  .demo-card-lead .demo-card-panel { width: 34%; flex: none; border-bottom: 0; border-right: 6px solid var(--card-stripe); justify-content: flex-end; }
+  .demo-card-lead .demo-card-body { flex: 1; min-width: 0; }
+}
+.demo-player-card { margin-bottom: 20px; }
+
+/* Game page scorebug: each side on its team color; no logos. */
+.demo-scorebug { display: grid; grid-template-columns: 1fr auto 1fr; align-items: stretch; border: 1px solid var(--d-line); border-radius: 12px; overflow: hidden; margin-bottom: 20px; background: var(--d-surface); }
+.demo-root a.demo-sb-team { display: flex; flex-direction: column; justify-content: center; padding: 14px 16px; border-bottom: 4px solid transparent; }
+.demo-root a.demo-sb-team:last-child { text-align: right; }
+.demo-sb-code { font-size: clamp(26px, 6vw, 38px); font-weight: 900; letter-spacing: 0.04em; line-height: 1; }
+.demo-sb-name { font-size: 13px; font-weight: 700; opacity: 0.92; }
+.demo-sb-mid { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 2px; padding: 10px 14px; font-size: 13px; color: var(--d-ink-2); }
+.demo-sb-at { font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.1em; color: var(--d-ink-3); }
+.demo-sb-count { font-weight: 700; color: var(--d-ink); }
+@media (max-width: 560px) {
+  .demo-scorebug { grid-template-columns: 1fr 1fr; }
+  .demo-sb-mid { grid-column: 1 / -1; grid-row: 2; }
+}
+.demo-scorebug + .demo-section + .demo-section { margin-top: 24px; }
+.demo-visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+/* The lead's headline is an h2 inside a .demo-section: not a section label. */
+.demo-section .demo-card-headline { text-transform: none; letter-spacing: -0.005em; color: var(--d-ink); }

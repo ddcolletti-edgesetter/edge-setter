@@ -14,7 +14,9 @@ import {
   type DemoTeamsIndex,
 } from "@shared/demo-snapshot";
 import { useDemoGet, useDemoHome } from "./api";
-import { Chip, GameCard, PageHead, RowList, RowMeta, Section } from "./components";
+import { GameCard, PageHead, RowList, Section, useDemoTitle } from "./components";
+import { StoryCard, StoryGrid } from "./StoryCard";
+import { teamPanelColors } from "./teamTheme";
 import { DemoUnavailable } from "./DemoShell";
 import { clockLabel, dayTime, plural, weekRange } from "./format";
 
@@ -41,7 +43,6 @@ export function DemoPlayerPage({ params }: { params: { id: string } }) {
 }
 
 function PlayerView({ d }: { d: DemoPlayerView }) {
-  const l = d.latest;
   return (
     <>
       <PageHead
@@ -51,24 +52,15 @@ function PlayerView({ d }: { d: DemoPlayerView }) {
           {d.game && <> · <Link href={`/games/${encodeURIComponent(d.game.id)}`} className="demo-inline-link">
             {d.game.away.code} at {d.game.home.code}, {dayTime(d.game.kickoff)}</Link></>}
         </>}
-      />
-      <section className="demo-answer" aria-labelledby="demo-answer-h" data-testid="demo-answer">
-        <h2 id="demo-answer-h">Latest report as of {clockLabel(d.clock)}</h2>
-        <div className="demo-answer-status">
-          <span>{l.summary}</span>
-          <Chip row={l} />
-        </div>
-        <RowMeta row={l} from />
-        <p className="demo-answer-note">
-          {plural(d.sourceCount, "source")} reported on {d.player.name} this week.
-          {" "}A report is what a source said at that time, not a final game-day status.
-        </p>
-      </section>
-      {d.timeline.length > 1 && (
-        <Section id="demo-timeline" title="Status timeline">
-          <RowList rows={d.timeline} linkPlayer={false} showPlayer={false} />
-        </Section>
-      )}
+      >
+        <p className="demo-sub">As of {clockLabel(d.clock)}. A report is what a source said at that time, not a final game-day status.</p>
+      </PageHead>
+      <div className="demo-player-card" data-testid="demo-answer">
+        <StoryCard card={d.card} lead linkPlayer={false} />
+      </div>
+      <Section id="demo-timeline" title={`Every report this week (${plural(d.timeline.length, "row")}, ${plural(d.sourceCount, "source")})`}>
+        <RowList rows={d.timeline} linkPlayer={false} showPlayer={false} />
+      </Section>
     </>
   );
 }
@@ -92,33 +84,46 @@ export function DemoGamePage({ params }: { params: { id: string } }) {
   return <Load<DemoGameView> path={`/games/${encodeURIComponent(params.id)}`}>{(d) => <GameView d={d} />}</Load>;
 }
 
-function GameView({ d }: { d: DemoGameView }) {
+/** Scorebug header: away at home, each side on its team color, kickoff and change count between. */
+function Scorebug({ d }: { d: DemoGameView }) {
   const g = d.game;
-  const sides = d.sides.filter((s) => s.rows.length > 0);
+  useDemoTitle(`${g.away.name} at ${g.home.name}`);
+  const side = (t: DemoGameView["game"]["home"]) => {
+    const c = teamPanelColors(t.code);
+    return (
+      <Link href={`/teams/${t.code}`} className="demo-sb-team" style={{ background: c.background, color: c.ink, borderBottomColor: c.stripe }}>
+        <span className="demo-sb-code">{t.code}</span>
+        <span className="demo-sb-name">{t.name}</span>
+      </Link>
+    );
+  };
+  return (
+    <header className="demo-scorebug" data-testid="demo-scorebug">
+      <h1 className="demo-visually-hidden">{g.away.name} at {g.home.name}</h1>
+      {side(g.away)}
+      <div className="demo-sb-mid">
+        <span className="demo-sb-at">at</span>
+        <span>Kickoff {dayTime(g.kickoff)}</span>
+        <span className="demo-sb-count">
+          {g.statusChangeCount === 0 ? "No status changes" : plural(g.statusChangeCount, "status change")} by {clockLabel(d.clock)}
+        </span>
+      </div>
+      {side(g.home)}
+    </header>
+  );
+}
+
+function GameView({ d }: { d: DemoGameView }) {
   return (
     <>
-      <PageHead title={`${g.away.name} at ${g.home.name}`} kicker={<>Kickoff {dayTime(g.kickoff)}</>}>
-        <p className="demo-sub">
-          <Link href={`/teams/${g.away.code}`} className="demo-inline-link">{g.away.name}</Link>
-          {" · "}
-          <Link href={`/teams/${g.home.code}`} className="demo-inline-link">{g.home.name}</Link>
-          {" · "}{g.statusChangeCount === 0 ? "No status changes" : plural(g.statusChangeCount, "status change")} by {clockLabel(d.clock)}
-        </p>
-      </PageHead>
-      {sides.length > 0 && (
-        <div className="demo-grid demo-grid-even">
-          {sides.map((s) => (
-            <Section key={s.team.code} id={`demo-side-${s.team.code}`} title={`${s.team.name}: what changed`}>
-              <RowList rows={s.players.map((p) => p.latest)} />
-              {s.rows.length > s.players.length && (
-                <p className="demo-more">
-                  {plural(s.rows.length, "report")} in all. <Link href={`/teams/${s.team.code}`} className="demo-inline-link">See every {s.team.code} change</Link>
-                </p>
-              )}
-            </Section>
-          ))}
-        </div>
-      )}
+      <Scorebug d={d} />
+      {d.sides.map((s) => (
+        <Section key={s.team.code} id={`demo-side-${s.team.code}`} title={s.team.name}>
+          {(s.cards?.length ?? 0) > 0
+            ? <StoryGrid cards={s.cards} />
+            : <p className="demo-note" data-testid="demo-side-empty">No status changes this week.</p>}
+        </Section>
+      ))}
     </>
   );
 }

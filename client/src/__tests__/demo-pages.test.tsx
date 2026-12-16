@@ -6,6 +6,7 @@ import type { DemoGameView, DemoHomeRow, DemoPlayerView, DemoSourceView, DemoSou
 import DemoApp from "../demo/DemoApp";
 import { __clearDemoCache } from "../demo/api";
 import { demoPageKind } from "../demo/DemoShell";
+import { buildStoryCard, buildStoryCards, pickLeadCard } from "@shared/demo-story";
 
 const meta = { week: 7, windowStart: "2026-10-20T10:00:00Z", windowEnd: "2026-10-27T10:00:00Z", clock: "2026-10-25T15:00:00Z" };
 const row = (over: Partial<DemoHomeRow>): DemoHomeRow => ({
@@ -20,15 +21,21 @@ const espnRow = row({ id: "e1", kind: "espn", sourceId: "espn", postedAt: null, 
 const game = { id: "g1", home: { code: "DAL", name: "Dallas Cowboys" }, away: { code: "WSH", name: "Washington Commanders" }, kickoff: "2026-10-25T17:00:00Z", statusChangeCount: 2 };
 
 const player: DemoPlayerView = { ...meta, player: { id: "jordan-sample-wsh", name: "Jordan Sample", team: { code: "WSH", name: "Washington Commanders" } },
-  game, latest: row({}), timeline: [row({}), espnRow], sourceCount: 2 };
+  card: buildStoryCard([row({}), espnRow], meta)!, game, latest: row({}), timeline: [row({}), espnRow], sourceCount: 2 };
+/** lead + cards as the server builds them. */
+const storyFields = (rows: DemoHomeRow[]) => {
+  const cards = buildStoryCards(rows, meta);
+  const lead = pickLeadCard(cards);
+  return { lead, cards: cards.filter((c) => c !== lead && c.tier < 3) };
+};
 const team: DemoTeamView = { ...meta, team: { code: "WSH", name: "Washington Commanders" }, game,
   players: [{ playerId: "jordan-sample-wsh", player: "Jordan Sample", team: "WSH", latest: row({}), changeCount: 1 }], rows: [row({})] };
-const home = { ...meta, games: [game], latest: [row({})], espnSeen: [], search: { players: [], teams: [] } };
+const home = { ...meta, games: [game], ...storyFields([row({})]), espnSeen: [], search: { players: [], teams: [] } };
 const rotowire = { id: "rss_rotowire_nfl", name: "RotoWire", handle: null, type: "wire" as const };
 const rotoRow = row({ id: "r1", kind: "rss", sourceId: rotowire.id, source: rotowire, link: "https://example.com/r1" });
 const gameView: DemoGameView = { ...meta, game, sides: [
-  { team: { code: "WSH", name: "Washington Commanders" }, players: [{ playerId: "jordan-sample-wsh", player: "Jordan Sample", team: "WSH", latest: rotoRow, changeCount: 1 }], rows: [rotoRow] },
-  { team: { code: "DAL", name: "Dallas Cowboys" }, players: [], rows: [] },
+  { team: { code: "WSH", name: "Washington Commanders" }, players: [{ playerId: "jordan-sample-wsh", player: "Jordan Sample", team: "WSH", latest: rotoRow, changeCount: 1 }], rows: [rotoRow], cards: buildStoryCards([rotoRow], meta) },
+  { team: { code: "DAL", name: "Dallas Cowboys" }, players: [], rows: [], cards: [] },
 ] };
 const sourceView: DemoSourceView = { ...meta, source: { ...rotowire, storyCount: 1 }, rows: [rotoRow] };
 const sourcesIndex: DemoSourcesIndex = { ...meta, sources: [
@@ -65,26 +72,34 @@ const renderAt = (path: string) => {
 };
 
 describe("demo pages", () => {
-  it("player page answers with the latest report, its source and times; timeline below", async () => {
+  it("player page: the full story card, then every report this week with full meta", async () => {
     renderAt("/demo/players/jordan-sample-wsh");
     const answer = await screen.findByTestId("demo-answer");
-    expect(answer.textContent).toContain("Latest report as of Sun, Oct 25, 11:00 AM ET");
-    expect(answer.textContent).toContain("Questionable (hamstring)");
-    expect(within(answer).getByText("@sample_wire").closest("a")?.getAttribute("href")).toBe("/demo/sources/x_sample_wire");
-    expect(within(answer).getByTestId("demo-times").textContent).toBe("Posted Sat 10:02 AM ET · Spotted 10:05 AM ET");
-    expect(screen.getByText("Washington Commanders").getAttribute("href")).toBe("/demo/teams/WSH");
+    const card = within(answer).getByTestId("demo-story-card");
+    expect(within(card).getByTestId("demo-card-headline").textContent).toBe("Commanders' Jordan Sample questionable");
+    expect(within(card).getByTestId("demo-card-description").textContent).toBe(
+      "Seen on ESPN's injury list Friday at 3:40 PM ET: Washington's Sample, Questionable (hamstring)."
+      + " Same status from @sample_wire (posted Saturday at 10:02 AM ET).");
+    expect(within(card).getByTestId("demo-card-chip").textContent).toBe("2 sources");
+    expect(within(card).getByTestId("demo-card-who").textContent).toContain("ESPN injury list · ESPN structured · Seen Fri 3:40 PM ET");
+    expect(within(within(card).getByTestId("demo-card-who")).queryByTestId("demo-card-original")).toBeNull(); // ESPN rows have no link
+    expect(within(within(card).getByTestId("demo-card-also")).getByTestId("demo-card-original").textContent).toBe("Read the original at @sample_wire ↗");
+    expect(within(card).getAllByTestId("demo-timeline-row").map((r) => r.textContent))
+      .toEqual(["Seen Fri 3:40 PM ETESPN injury listQuestionable", "Posted Sat 10:02 AM ET@sample_wireQuestionableReported"]);
+    expect(within(card).getByTestId("demo-card-also").textContent).toContain("@sample_wire · National reporter · Posted Sat 10:02 AM ET · Spotted 10:05 AM ET");
+    expect(within(card).queryByText(/'s page$/)).toBeNull(); // no link to itself
+    expect(document.querySelector(".demo-kicker a")?.getAttribute("href")).toBe("/demo/teams/WSH");
     expect(screen.getByText(/WSH at DAL/).getAttribute("href")).toBe("/demo/games/g1");
     const rows = screen.getAllByTestId("demo-status-row");
     expect(rows).toHaveLength(2);
-    expect(within(rows[1]).getByTestId("demo-times").textContent).toBe("Seen Fri 3:40 PM ET");
-    expect(within(answer).getByTestId("demo-meta").textContent)
-      .toBe("From @sample_wire · National reporter · Posted Sat 10:02 AM ET · Spotted 10:05 AM ET · View post ↗");
+    expect(within(rows[0]).getByTestId("demo-meta").textContent)
+      .toBe("@sample_wire · National reporter · Posted Sat 10:02 AM ET · Spotted 10:05 AM ET · View post ↗");
     expect(within(rows[1]).getByTestId("demo-meta").textContent).toBe("ESPN injury list · Seen Fri 3:40 PM ET");
   });
 
   it("RotoWire is a News site, never Wire, on game, source and sources pages", async () => {
     const game = renderAt("/demo/games/g1");
-    await screen.findAllByTestId("demo-status-row");
+    await screen.findAllByTestId("demo-story-card");
     expect(game.container.textContent).toContain("RotoWire · News site");
     expect(game.container.textContent).not.toMatch(/\bWire\b/);
     game.unmount();
@@ -118,25 +133,27 @@ describe("demo pages", () => {
     src.unmount();
 
     const g = renderAt("/demo/games/g1");
-    await screen.findAllByTestId("demo-status-row");
-    expect(g.container.querySelector(".demo-pagehead .demo-sub")?.textContent)
-      .toBe("Washington Commanders · Dallas Cowboys · 2 status changes by Sun, Oct 25, 11:00 AM ET");
+    await screen.findAllByTestId("demo-story-card");
+    expect(g.container.querySelector(".demo-sb-count")?.textContent).toBe("2 status changes by Sun, Oct 25, 11:00 AM ET");
     g.unmount();
   });
 
-  it("new statuses (Likely out, Out for season) print their own label; chips unchanged, never Official", async () => {
+  it("new statuses (Likely out, Out for season) print their own label and headline; chips unchanged, never Official", async () => {
     const saved = responses["/api/demo/home"];
-    responses["/api/demo/home"] = { ...home, latest: [
+    responses["/api/demo/home"] = { ...home, ...storyFields([
       row({ id: "x7", status: "likely_out", statusLabel: "Likely out", summary: "Likely out (ankle)" }),
-      row({ id: "x8", playerId: "rook-ashby-wsh", player: "Rook Ashby", status: "out_season", statusLabel: "Out for season", summary: "Out for season (knee)" }),
-    ] };
+      row({ id: "x8", playerId: "rook-ashby-wsh", player: "Rook Ashby", status: "out_season", statusLabel: "Out for season", summary: "Out for season (knee)",
+        postedAt: "2026-10-24T13:00:00.000Z" }),
+    ]) };
     try {
       renderAt("/demo");
-      const rows = await screen.findAllByTestId("demo-status-row");
-      expect(rows.map((r) => r.querySelector(".demo-status")?.textContent)).toEqual(["Likely out (ankle)", "Out for season (knee)"]);
-      for (const r of rows) {
-        expect(r.textContent).toContain("Reported");
-        expect(r.textContent).not.toMatch(/Official|Verified|Strong|Corroborated/);
+      const cards = await screen.findAllByTestId("demo-story-card");
+      expect(cards.map((c) => within(c).getByTestId("demo-card-status").textContent)).toEqual(["Likely out", "Out for season"]);
+      expect(cards.map((c) => within(c).getByTestId("demo-card-headline").textContent))
+        .toEqual(["Commanders' Jordan Sample likely out", "Commanders' Rook Ashby out for season"]);
+      for (const c of cards) {
+        expect(within(c).getByTestId("demo-card-chip").textContent).toBe("Reported");
+        expect(c.textContent).not.toMatch(/Official|Verified|Strong|Corroborated/);
       }
     } finally {
       responses["/api/demo/home"] = saved;

@@ -198,3 +198,31 @@ export function writeTeamPick(code: string | null): void {
 export const TEAMS_BY_NAME: Array<{ code: string; name: string }> = Object.entries(NFL_TEAM_NAMES)
   .map(([code, name]) => ({ code, name }))
   .sort((a, b) => a.name.localeCompare(b.name));
+
+/* ── story-card panel ──────────────────────────────────────────────────── */
+
+/** Panel for a team code not in DEMO_TEAM_COLORS: a plain dark surface. */
+export const PANEL_FALLBACK = { background: "#17181B", ink: "#F3F4F6", stripe: "#3A3D44" };
+
+/**
+ * The story card's team panel, in place of a photo: the team's primary color
+ * as the fill, white or near-black text (whichever contrasts more), and a thin
+ * stripe in the secondary. When neither text color reaches 4.5:1 (Chargers
+ * powder blue with white: 4.4:1), the fill is darkened in 1% HSL-lightness
+ * steps, hue and saturation kept, until white does. No logos, photos or helmets.
+ */
+export function teamPanelColors(code: string | null): { background: string; ink: string; stripe: string } {
+  const brand = code ? DEMO_TEAM_COLORS[code] : undefined;
+  if (!brand) return PANEL_FALLBACK;
+  const stripe = brand.secondary.toUpperCase();
+  const primary = brand.primary.toUpperCase();
+  const white = contrast(primary, "#FFFFFF");
+  const dark = contrast(primary, "#111111");
+  if (Math.max(white, dark) >= MIN_CONTRAST) return { background: primary, ink: white >= dark ? "#FFFFFF" : "#111111", stripe };
+  const [h, sat, l] = toHsl(primary);
+  for (let L = l; L >= 0; L -= 0.01) {
+    const c = fromHsl(h, sat, Math.max(L, 0));
+    if (contrast(c, "#FFFFFF") >= MIN_CONTRAST) return { background: c, ink: "#FFFFFF", stripe };
+  }
+  return { background: "#000000", ink: "#FFFFFF", stripe };
+}
