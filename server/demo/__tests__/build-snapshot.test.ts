@@ -70,8 +70,8 @@ describe("statusFromText", () => {
       expect(statusFromText(text)).toBeNull();
     });
 
-    it("designated to return is Activated, not an in-game status", () => {
-      expect(statusFromText("Prescott designated to return from IR")?.key).toBe("activated");
+    it("designated to return is Designated to return (not Activated), and not an in-game status", () => {
+      expect(statusFromText("Prescott designated to return from IR")?.key).toBe("designated_return");
     });
   });
 
@@ -103,13 +103,13 @@ describe("multi-player headlines (regression: the wrong status went to the wrong
     expect(explainStatusForPlayer(EVANS_KIRK, "Mike Evans", known).status?.key).toBe("out");
     expect(explainStatusForPlayer(EVANS_KIRK, "Christian Kirk", known).status?.key).toBe("questionable");
     // a player the headline does not name gets nothing from it
-    expect(explainStatusForPlayer(EVANS_KIRK, "Brock Purdy", known)).toEqual({ status: null, reason: "multi_player" });
+    expect(explainStatusForPlayer(EVANS_KIRK, "Brock Purdy", known)).toEqual({ status: null, reason: "multi_player", phrase: null });
   });
 
   it(`"${FRANKLIN}": Franklin Out, never Questionable`, () => {
     expect(explainStatusForPlayer(FRANKLIN, "Zaire Franklin", known).status?.key).toBe("out");
     expect(explainStatusForPlayer(FRANKLIN, "Zaire Franklin", []).status?.key).toBe("out"); // "list four" is other players
-    expect(explainStatusForPlayer(FRANKLIN, "Jordan Love", known)).toEqual({ status: null, reason: "multi_player" });
+    expect(explainStatusForPlayer(FRANKLIN, "Jordan Love", known)).toEqual({ status: null, reason: "multi_player", phrase: null });
   });
 
   it("a status phrase not next to the player's name in a multi-player text is dropped", () => {

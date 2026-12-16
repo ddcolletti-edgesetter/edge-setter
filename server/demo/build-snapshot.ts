@@ -29,7 +29,10 @@
  *     are left out. The same source repeating the same status for the same
  *     player is kept once.
  *   - No third-party text leaves this function: summary is our status word plus
- *     a body-part tag.
+ *     a body-part tag. Two facts are read from the text and kept: the X
+ *     handles it credits in so many words (credits: "per @x", "via @x" ...,
+ *     verbatim) and, for each source, its organization from our own source
+ *     lists (source-org.ts), never from the text.
  *   - Chip: Official only when the row's own source is official (the #179
  *     rule: official type/name; ESPN never). "N sources" when >= 2 distinct
  *     source ids gave this player this status by the row's spotted time (no
@@ -54,6 +57,7 @@ import {
 import { shortInjuryTag, UNDISCLOSED } from "../pipeline/adapters/injury-tag";
 import { getSourceByHandle } from "../pipeline/adapters/x-source-manifest";
 import { explainStatusForPlayer, statusFromEspnDesignation, type DemoStatus, type StatusTextReason } from "./status-from-text";
+import { ESPN_INJURY_LIST_ORG, creditedHandles, demoOrgOfOutlet, demoOrgOfRssFeed } from "./source-org";
 
 export interface DemoGameRow {
   id: string;
@@ -101,6 +105,8 @@ export interface BuildDemoSnapshotInput {
   onNewsDrop?: (drop: DemoNewsDrop) => void;
   /** Audit only: every team lookup on this week's ESPN rows (blank or non-NFL stored team). Changes nothing. */
   onTeamLookup?: (lookup: DemoTeamLookup) => void;
+  /** Audit only: every X/RSS row kept, with the words that gave its status. Changes nothing. */
+  onNewsKeep?: (keep: DemoNewsKeep) => void;
   /** The Week 14 fixes, each on unless set false (the audit turns them off to count what each adds). */
   fixes?: Partial<DemoParserFixes>;
 }
@@ -112,9 +118,23 @@ export interface DemoParserFixes {
   phrases: boolean;
   /** Surname-only player + the text names the team + exactly one player on it with that surname this week. */
   surname: boolean;
+  /** Review fix: "designated for/to return" is Designated to return, not Activated (status-from-text designatedReturn). */
+  designatedReturn: boolean;
 }
-export const DEMO_FIXES_ALL: DemoParserFixes = { team: true, phrases: true, surname: true };
-export const DEMO_FIXES_NONE: DemoParserFixes = { team: false, phrases: false, surname: false };
+export const DEMO_FIXES_ALL: DemoParserFixes = { team: true, phrases: true, surname: true, designatedReturn: true };
+export const DEMO_FIXES_NONE: DemoParserFixes = { team: false, phrases: false, surname: false, designatedReturn: false };
+
+/** One kept X/RSS row, for the audit. */
+export interface DemoNewsKeep {
+  row: DemoNewsRow;
+  /** The text the status was read from. */
+  text: string | null;
+  player: string;
+  team: string;
+  status: DemoStatus;
+  /** The words in the text that gave the status, e.g. "Designated for Return". */
+  phrase: string | null;
+}
 
 export interface DemoTeamLookup {
   row: DemoNewsRow;
@@ -205,16 +225,17 @@ function newsSource(row: DemoNewsRow, official: boolean): Omit<DemoSource, "stor
     const handle = str(p.author_handle) ?? row.source_id.slice(2);
     const account = getSourceByHandle(handle);
     const type: DemoSourceType = official ? "team_official" : account?.teams?.length ? "local" : "wire";
-    return { id: row.source_id, name: str(p.author) ?? account?.name ?? `@${handle}`, handle, type };
+    const org = demoOrgOfOutlet(str(p.outlet) ?? account?.outlet);
+    return { id: row.source_id, name: str(p.author) ?? account?.name ?? `@${handle}`, handle, type, org };
   }
   const label = row.source_id.slice(4);
   const labels = Array.isArray(p.source_labels) ? p.source_labels : [];
   const name = str(labels[0]) ?? str((Array.isArray(p.sources) ? (p.sources as any[])[0] : null)?.name) ?? label;
   const type: DemoSourceType = official ? "team_official" : LOCAL_RSS.test(label) ? "local" : "wire";
-  return { id: row.source_id, name, handle: null, type };
+  return { id: row.source_id, name, handle: null, type, org: demoOrgOfRssFeed(label, str(labels[0])) };
 }
 
-const ESPN_SOURCE: Omit<DemoSource, "storyCount"> = { id: "espn", name: "ESPN injury list", handle: null, type: "espn_structured" };
+const ESPN_SOURCE: Omit<DemoSource, "storyCount"> = { id: "espn", name: "ESPN injury list", handle: null, type: "espn_structured", org: ESPN_INJURY_LIST_ORG };
 
 /**
  * Status word plus a body-part tag. textIsThirdParty: the source is an X post or
@@ -261,7 +282,7 @@ interface Draft extends Omit<DemoItem, "lifecycle" | "statusSourceCount" | "play
 
 export function buildDemoSnapshot(input: BuildDemoSnapshotInput): DemoSnapshot {
   const fixes: DemoParserFixes = { ...DEMO_FIXES_ALL, ...input.fixes };
-  const textOpts = { extended: fixes.phrases };
+  const textOpts = { extended: fixes.phrases, designatedReturn: fixes.designatedReturn };
   const clock = ms(input.clock);
   const start = ms(input.windowStart);
   const end = ms(input.windowEnd);
@@ -400,7 +421,7 @@ export function buildDemoSnapshot(input: BuildDemoSnapshotInput): DemoSnapshot {
     }
     resolvedTeam = team;
     if (!team) { drop(r, "no_team"); continue; }
-    const { status, reason: textReason } = explainStatusForPlayer(text, player, knownNames, textOpts);
+    const { status, reason: textReason, phrase } = explainStatusForPlayer(text, player, knownNames, textOpts);
     if (!status) { drop(r, textReason as DemoNewsDropReason); continue; }
     const postedAt = validPostedAt(p.published_at, r.received_at);
     const postedMs = ms(postedAt);
@@ -411,10 +432,11 @@ export function buildDemoSnapshot(input: BuildDemoSnapshotInput): DemoSnapshot {
     seenNews.add(dedupe);
     const official = payloadIsOfficial(r.source_id, p);
     sources.set(r.source_id, newsSource(r, official));
+    input.onNewsKeep?.({ row: r, text, player, team, status, phrase });
     drafts.push({
       id: r.id, kind, player, team, status: status.key, statusLabel: status.label,
       summary: summaryOf(status, text, true), sourceId: r.source_id, postedAt, spottedAt: r.received_at,
-      link: str(p.source_url), official, spottedMs: t,
+      link: str(p.source_url), credits: creditedHandles(str(p.headline), str(p.notes)), official, spottedMs: t,
     });
   }
 

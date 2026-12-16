@@ -82,6 +82,13 @@ export function demoChipLabel(item: { lifecycle: DemoLifecycle | null; statusSou
   return item.lifecycle;
 }
 
+/** Same organization: both known and equal (case and spacing ignored). Unknown never matches. */
+export function demoSameOrg(a: string | null | undefined, b: string | null | undefined): boolean {
+  if (!a || !b) return false;
+  const k = (v: string) => v.trim().replace(/\s+/g, " ").toLowerCase();
+  return k(a) === k(b);
+}
+
 export type DemoItemKind = "espn" | "x" | "rss";
 
 export interface DemoTeam {
@@ -105,6 +112,14 @@ export interface DemoSource {
   /** X handle without "@", when the source is an X account. */
   handle: string | null;
   type: DemoSourceType;
+  /**
+   * The organization the source belongs to, when we know it: an X account's
+   * outlet from our source list ("ESPN"), a feed's publisher ("ESPN" for ESPN's
+   * news feed; none for its injury list). null or missing = unknown; two sources are
+   * only ever treated as one organization when both are known and equal.
+   * Missing in snapshots written before the review fixes.
+   */
+  org?: string | null;
   /** Status rows from this source in the snapshot. */
   storyCount: number;
 }
@@ -128,6 +143,13 @@ export interface DemoItem {
   spottedAt: string;
   /** Link to the original post or article. null for ESPN rows. */
   link: string | null;
+  /**
+   * X handles (no "@") the stored post or headline credits in so many words:
+   * "as @x reported", "per @x", "via @x", "h/t @x", "according to @x". Copied
+   * verbatim, first appearance first. Never inferred from a name. Missing in
+   * snapshots written before the review fixes; empty or missing = none.
+   */
+  credits?: string[];
   lifecycle: DemoLifecycle | null;
   /** Distinct sources that gave this player this status by spottedAt (this row included). */
   statusSourceCount: number;
