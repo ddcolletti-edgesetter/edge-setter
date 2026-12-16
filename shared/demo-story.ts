@@ -156,8 +156,8 @@ const STATUS_WORDS: Record<string, { head: string; says: string }> = {
   activated: { head: "activated", says: "was activated" },
   expected: { head: "expected to play", says: "is expected to play" },
   probable: { head: "probable", says: "is probable" },
-  dnp: { head: "did not practice", says: "did not practice" },
-  // Participation only: a source may be describing a walkthrough, so never "practiced".
+  dnp: { head: "did not participate", says: "did not participate" },
+  // Participation only (dnp above too): a source may be describing a walkthrough, so never "practiced".
   limited: { head: "was a limited participant", says: "was a limited participant" },
   full: { head: "was a full participant", says: "was a full participant" },
 };

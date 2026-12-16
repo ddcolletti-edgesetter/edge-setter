@@ -64,7 +64,7 @@ const EXPECTED_COPY: Record<string, [string, string]> = {
   activated: ["Vikings' Corin Vale activated", "was activated (shoulder)"],
   expected: ["Vikings' Corin Vale expected to play", "is expected to play (shoulder)"],
   probable: ["Vikings' Corin Vale probable", "is probable (shoulder)"],
-  dnp: ["Vikings' Corin Vale did not practice", "did not practice (shoulder)"],
+  dnp: ["Vikings' Corin Vale did not participate", "did not participate (shoulder)"],
   limited: ["Vikings' Corin Vale was a limited participant", "was a limited participant (shoulder)"],
   full: ["Vikings' Corin Vale was a full participant", "was a full participant (shoulder)"],
 };
@@ -202,10 +202,10 @@ function allCards(): DemoStoryCard[] {
 }
 
 describe("story copy: practice participation", () => {
-  it("Full and Limited practice say participant, never \"practiced\" (a source may mean a walkthrough)", () => {
-    for (const status of ["full", "limited"]) {
+  it("Full, Limited and Did not practice say participant / participate, never \"practiced\" (a source may mean a walkthrough)", () => {
+    for (const status of ["full", "limited", "dnp"]) {
       for (const c of [card([row({ status })]), card([roto({ status, postedAt: null })]), card([row({ status: "questionable", postedAt: "2026-12-08T20:00:00.000Z" }), roto({ status })])]) {
-        expect(`${c.headline} ${c.description}`).not.toMatch(/practiced|in practice/i);
+        expect(`${c.headline} ${c.description}`).not.toMatch(/practiced|in practice|did not practice/i);
       }
     }
   });
