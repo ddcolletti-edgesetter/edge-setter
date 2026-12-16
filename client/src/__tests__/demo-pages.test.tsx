@@ -29,7 +29,18 @@ const storyFields = (rows: DemoHomeRow[]) => {
   return { lead, cards: cards.filter((c) => c !== lead && c.tier < 3) };
 };
 const team: DemoTeamView = { ...meta, team: { code: "WSH", name: "Washington Commanders" }, game,
-  players: [{ playerId: "jordan-sample-wsh", player: "Jordan Sample", team: "WSH", latest: row({}), changeCount: 1 }], rows: [row({})] };
+  players: [{ playerId: "jordan-sample-wsh", player: "Jordan Sample", team: "WSH", latest: row({}), changeCount: 1 }], rows: [row({})],
+  cards: buildStoryCards([row({})], meta) };
+/** Two players, one with two rows: two cards, the timeline inside the card, no separate list. */
+const twoRows = [
+  row({ id: "t1", status: "questionable", statusLabel: "Questionable", postedAt: "2026-10-22T14:00:00.000Z", spottedAt: "2026-10-22T14:03:00.000Z" }),
+  row({ id: "t2", status: "out", statusLabel: "Out", summary: "Out (hamstring)", postedAt: "2026-10-24T14:02:00.000Z" }),
+  row({ id: "t3", playerId: "rook-ashby-wsh", player: "Rook Ashby", status: "doubtful", statusLabel: "Doubtful", summary: "Doubtful (ankle)" }),
+];
+const teamTwo: DemoTeamView = { ...team, rows: [twoRows[1], twoRows[2], twoRows[0]],
+  players: [{ playerId: "jordan-sample-wsh", player: "Jordan Sample", team: "WSH", latest: twoRows[1], changeCount: 2 },
+    { playerId: "rook-ashby-wsh", player: "Rook Ashby", team: "WSH", latest: twoRows[2], changeCount: 1 }],
+  cards: buildStoryCards(twoRows, meta) };
 const home = { ...meta, games: [game], ...storyFields([row({})]), espnSeen: [], search: { players: [], teams: [] } };
 const rotowire = { id: "rss_rotowire_nfl", name: "RotoWire", handle: null, type: "wire" as const };
 const rotoRow = row({ id: "r1", kind: "rss", sourceId: rotowire.id, source: rotowire, link: "https://example.com/r1" });
@@ -175,12 +186,29 @@ describe("demo pages", () => {
 
   it("banner on every page; noindex meta while mounted; no write requests", async () => {
     renderAt("/demo/teams/WSH");
-    await screen.findByText("Current statuses");
+    await screen.findAllByTestId("demo-story-card");
     await waitFor(() => expect(screen.getByTestId("demo-banner").textContent).toBe("Replay: real NFL news from Week 7 (Oct 20–26, 2026). Not live."));
     expect(document.head.querySelector('meta[name="robots"]')?.getAttribute("content")).toBe("noindex, nofollow, noarchive");
     expect(calls.every((c) => c.method === "GET" && c.url.startsWith("/api/demo/"))).toBe(true);
-    // one player with one row: "Recent changes" would repeat it, so it is not rendered
-    expect(screen.queryByText("Recent changes")).toBeNull();
+  });
+
+  it("team page: one story card per player with the full timeline inside; no Current statuses / Recent changes lists", async () => {
+    const saved = responses["/api/demo/teams/WSH"];
+    responses["/api/demo/teams/WSH"] = teamTwo;
+    try {
+      const { container } = renderAt("/demo/teams/WSH");
+      const cards = await screen.findAllByTestId("demo-story-card");
+      expect(cards.map((c) => c.dataset.player)).toEqual(["jordan-sample-wsh", "rook-ashby-wsh"]);
+      expect(within(cards[0]).getAllByTestId("demo-timeline-row").map((r) => r.querySelector(".demo-timeline-status")?.textContent)).toEqual(["Questionable", "Out"]);
+      expect(within(cards[1]).getAllByTestId("demo-timeline-row")).toHaveLength(1);
+      expect(screen.queryByText("Current statuses")).toBeNull();
+      expect(screen.queryByText("Recent changes")).toBeNull();
+      expect(screen.queryAllByTestId("demo-status-row")).toHaveLength(0); // no separate list repeating the players
+      expect(container.querySelectorAll('[data-player="jordan-sample-wsh"]')).toHaveLength(1);
+      expect(screen.getByText("This week's game")).toBeTruthy();
+    } finally {
+      responses["/api/demo/teams/WSH"] = saved;
+    }
   });
 
   it("Was this clear? sends a Plausible event with demo=true and the page kind, not the id", async () => {

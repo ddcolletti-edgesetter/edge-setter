@@ -102,7 +102,7 @@ export function buildTeamView(s: DemoSnapshot, code: string): DemoTeamView | nul
   const upper = code.toUpperCase();
   if (!s.teams.some((t) => t.code === upper)) return null;
   const rows = demoRows(s).filter((r) => r.team === upper);
-  return { ...demoMeta(s), team: teamOf(s, upper), game: gameForTeam(s, upper), players: playerLines(rows), rows };
+  return { ...demoMeta(s), team: teamOf(s, upper), game: gameForTeam(s, upper), players: playerLines(rows), rows, cards: buildStoryCards(rows, s) };
 }
 
 export function buildSourcesIndex(s: DemoSnapshot): DemoSourcesIndex {

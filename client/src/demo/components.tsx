@@ -3,6 +3,7 @@ import { Link } from "wouter";
 import { demoChipLabel, demoSourceTypeLabel, type DemoGame, type DemoHomeRow } from "@shared/demo-snapshot";
 import { demoTrack } from "./analytics";
 import { dayTime, plural, timeAfter } from "./format";
+import { demoSummaryDisplay } from "@shared/demo-story";
 
 /** The source as printed: "@handle" for X, else its name. */
 export const sourceLabel = (s: DemoHomeRow["source"]) => (s.handle ? `@${s.handle}` : s.name);
@@ -65,10 +66,10 @@ export function StatusRow({ row, linkPlayer = true, showPlayer = true }: { row: 
           ? <Link href={`/players/${row.playerId}`} className="demo-player">{row.player}</Link>
           : <span className="demo-player">{row.player}</span>)}
         {showPlayer && <Link href={`/teams/${row.team}`} className="demo-teamlink">{row.team}</Link>}
-        {!showPlayer && <span className="demo-status demo-status-inline">{row.summary}</span>}
+        {!showPlayer && <span className="demo-status demo-status-inline">{demoSummaryDisplay(row)}</span>}
         <Chip row={row} />
       </div>
-      {showPlayer && <div className="demo-status">{row.summary}</div>}
+      {showPlayer && <div className="demo-status">{demoSummaryDisplay(row)}</div>}
       <RowMeta row={row} />
     </li>
   );

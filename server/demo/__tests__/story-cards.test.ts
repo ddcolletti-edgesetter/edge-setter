@@ -6,7 +6,10 @@
 import { describe, expect, it } from "vitest";
 import type { DemoHomeRow } from "../../../shared/demo-snapshot";
 import {
+  DEMO_STATUS_DISPLAY,
   STORY_STATUS_KEYS,
+  demoStatusDisplay,
+  demoSummaryDisplay,
   buildStoryCard,
   buildStoryCards,
   pickLeadCard,
@@ -64,9 +67,9 @@ const EXPECTED_COPY: Record<string, [string, string]> = {
   activated: ["Vikings' Corin Vale activated", "was activated (shoulder)"],
   expected: ["Vikings' Corin Vale expected to play", "is expected to play (shoulder)"],
   probable: ["Vikings' Corin Vale probable", "is probable (shoulder)"],
-  dnp: ["Vikings' Corin Vale did not practice", "did not practice (shoulder)"],
-  limited: ["Vikings' Corin Vale limited in practice", "was limited in practice (shoulder)"],
-  full: ["Vikings' Corin Vale practiced in full", "practiced in full (shoulder)"],
+  dnp: ["Vikings' Corin Vale did not participate", "did not participate (shoulder)"],
+  limited: ["Vikings' Corin Vale was a limited participant", "was a limited participant (shoulder)"],
+  full: ["Vikings' Corin Vale was a full participant", "was a full participant (shoulder)"],
 };
 
 describe("story copy: exact strings per status", () => {
@@ -200,6 +203,56 @@ function allCards(): DemoStoryCard[] {
   }
   return out;
 }
+
+describe("story copy: practice participation", () => {
+  it("Full, Limited and Did not practice say participant / participate, never \"practiced\" (a source may mean a walkthrough)", () => {
+    for (const status of ["full", "limited", "dnp"]) {
+      for (const c of [card([row({ status })]), card([roto({ status, postedAt: null })]), card([row({ status: "questionable", postedAt: "2026-12-08T20:00:00.000Z" }), roto({ status })])]) {
+        expect(`${c.headline} ${c.description}`).not.toMatch(/practiced|in practice|did not practice/i);
+      }
+    }
+  });
+});
+
+describe("status display names (demo pages only; parser labels unchanged)", () => {
+  it.each([
+    ["dnp", "Did not practice", "Did not participate"],
+    ["full", "Full practice", "Full participant"],
+    ["limited", "Limited practice", "Limited participant"],
+  ])("%s: %s → %s", (status, stored, shown) => {
+    expect(demoStatusDisplay({ status, statusLabel: stored })).toBe(shown);
+    expect(demoSummaryDisplay({ status, statusLabel: stored, summary: `${stored} (knee)` })).toBe(`${shown} (knee)`);
+    expect(demoSummaryDisplay({ status, statusLabel: stored, summary: stored })).toBe(shown);
+  });
+
+  it("every other status prints its stored label; only these three are renamed", () => {
+    expect(Object.keys(DEMO_STATUS_DISPLAY).sort()).toEqual(["dnp", "full", "limited"]);
+    for (const status of STORY_STATUS_KEYS.filter((k) => !(k in DEMO_STATUS_DISPLAY))) {
+      expect(demoStatusDisplay({ status, statusLabel: LABEL[status] })).toBe(LABEL[status]);
+      expect(demoSummaryDisplay({ status, statusLabel: LABEL[status], summary: `${LABEL[status]} (knee)` })).toBe(`${LABEL[status]} (knee)`);
+    }
+  });
+
+  it("prior-status sentence uses the display name; the card keeps the stored label as data", () => {
+    const c = card([
+      row({ status: "dnp", postedAt: "2026-12-09T16:00:00.000Z" }),
+      roto({ status: "questionable", postedAt: "2026-12-10T16:00:00.000Z" }),
+    ]);
+    expect(c.description).toContain("Before that, @sample_wire had Vale as Did not participate (posted Wednesday at 11:00 AM ET).");
+    expect(c.prior?.statusLabel).toBe("Did not practice");
+    const f = card([row({ status: "full", postedAt: "2026-12-09T16:00:00.000Z" }), roto({ status: "out" })]);
+    expect(f.description).toContain("had Vale as Full participant (");
+    expect(card([row({ status: "limited", postedAt: "2026-12-09T16:00:00.000Z" }), roto({ status: "out" })]).description).toContain("had Vale as Limited participant (");
+  });
+
+  it("no headline or description says \"practice\" for these statuses, as the current or the prior status", () => {
+    for (const status of ["dnp", "full", "limited"]) {
+      for (const c of [card([row({ status })]), card([row({ status, postedAt: "2026-12-08T20:00:00.000Z" }), roto({ status: "out" })])]) {
+        expect(`${c.headline} ${c.description}`).not.toMatch(/practice/i);
+      }
+    }
+  });
+});
 
 describe("story copy: banned words", () => {
   const cards = allCards();
