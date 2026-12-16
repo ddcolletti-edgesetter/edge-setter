@@ -43,10 +43,12 @@ export function StoryCard({ card, lead = false, linkPlayer = true }: { card: Dem
   const panel = teamPanelColors(card.team.code);
   const p = card.primary;
   const playerHref = `/players/${card.playerId}`;
-  const style = { "--card-panel": panel.background, "--card-ink": panel.ink, "--card-stripe": panel.stripe } as CSSProperties;
+  const style = { "--card-stripe": panel.stripe } as CSSProperties;
+  // The exact team primary, inline: nothing in the stylesheet may tint it.
+  const panelStyle: CSSProperties = { background: panel.background, color: panel.ink };
   return (
     <article className={`demo-card${lead ? " demo-card-lead" : ""}`} style={style} data-testid="demo-story-card" data-player={card.playerId}>
-      <div className="demo-card-panel" data-testid="demo-card-panel">
+      <div className="demo-card-panel" style={panelStyle} data-testid="demo-card-panel">
         <div className="demo-card-team">{card.team.name}</div>
         <div className="demo-card-player">
           {linkPlayer ? <Link href={playerHref}>{card.player}</Link> : card.player}

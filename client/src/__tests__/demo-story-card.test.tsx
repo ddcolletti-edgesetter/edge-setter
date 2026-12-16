@@ -7,7 +7,9 @@ import { describe, expect, it } from "vitest";
 import type { DemoHomeRow } from "@shared/demo-snapshot";
 import { buildStoryCard } from "@shared/demo-story";
 import { StoryCard } from "../demo/StoryCard";
-import { DEMO_TEAM_COLORS, contrast, teamPanelColors, PANEL_FALLBACK } from "../demo/teamTheme";
+import fs from "fs";
+import path from "path";
+import { DEMO_TEAM_COLORS, PANEL_FALLBACK, accentTextFor, contrast, panelInkFails, teamAccent, teamPanelColors } from "../demo/teamTheme";
 
 const WIN = { windowStart: "2026-12-08T11:00:00Z", windowEnd: "2026-12-15T11:00:00Z" };
 const WIRE = { id: "x_sample_wire", name: "Sample Wire", handle: "sample_wire", type: "wire" as const };
@@ -45,22 +47,58 @@ describe("story card layout", () => {
     const panel = screen.getByTestId("demo-card-panel");
     expect(panel.textContent).toBe("Minnesota VikingsCorin ValeOut");
     expect(panel.querySelectorAll("img, svg, picture, video, canvas")).toHaveLength(0);
-    const style = screen.getByTestId("demo-story-card").getAttribute("style") ?? "";
-    expect(style).toContain(`--card-panel: ${DEMO_TEAM_COLORS.MIN.primary.toUpperCase()}`);
+    expect(panel.style.backgroundColor).toBe("rgb(79, 38, 131)"); // #4F2683
     expect(screen.getByTestId("demo-card-status").textContent).toBe("Out");
   });
 
-  it("panel text reaches 4.5:1 on every team's color; unknown team gets the plain surface", () => {
-    for (const code of Object.keys(DEMO_TEAM_COLORS)) {
-      const c = teamPanelColors(code);
-      expect(contrast(c.background, c.ink), code).toBeGreaterThanOrEqual(4.5);
+  const rgbOf = (hex: string) => {
+    const h = hex.replace("#", "");
+    return `rgb(${parseInt(h.slice(0, 2), 16)}, ${parseInt(h.slice(2, 4), 16)}, ${parseInt(h.slice(4, 6), 16)})`;
+  };
+
+  it.each(Object.keys(DEMO_TEAM_COLORS))("%s: rendered panel fill is the table's exact primary; its text reaches 4.5:1", (code) => {
+    const { unmount } = renderCard([row({ team: code, playerId: `corin-vale-${code.toLowerCase()}` })]);
+    const panel = screen.getByTestId("demo-card-panel");
+    const primary = DEMO_TEAM_COLORS[code].primary;
+    expect(panel.style.backgroundColor).toBe(rgbOf(primary));
+    const ink = teamPanelColors(code).ink;
+    expect(panel.style.color).toBe(rgbOf(ink));
+    expect(contrast(primary, ink)).toBeGreaterThanOrEqual(4.5);
+    unmount();
+  });
+
+  it("no team's panel fails 4.5:1 (if one ever did, its color would be kept and the team listed here)", () => {
+    expect(panelInkFails()).toEqual([]);
+  });
+
+  it("panel fill never equals the lightened accent unless the primary already passed as the accent", () => {
+    for (const [code, brand] of Object.entries(DEMO_TEAM_COLORS)) {
+      const panel = teamPanelColors(code).background;
+      const { color, from } = teamAccent(brand);
+      if (from !== "primary") {
+        expect(panel, code).not.toBe(color.toUpperCase());
+        expect(panel, code).not.toBe(accentTextFor(code).toUpperCase());
+      } else {
+        expect(panel, code).toBe(color.toUpperCase()); // the primary passed on the dark page as it is
+      }
     }
-    // the pill (#050505 fill, #F3F4F6 text) sits on the panel: its own contrast is fixed
-    expect(contrast("#050505", "#F3F4F6")).toBeGreaterThanOrEqual(4.5);
-    // only a fill that fails both text colors is changed: the Chargers' blue is darkened, hue kept
-    expect(teamPanelColors("MIN").background).toBe(DEMO_TEAM_COLORS.MIN.primary.toUpperCase());
-    expect(teamPanelColors("LAC").background).not.toBe(DEMO_TEAM_COLORS.LAC.primary.toUpperCase());
+  });
+
+  it("panel ink is white, then near-black, then black: the first that reaches 4.5:1", () => {
+    expect(teamPanelColors("MIN")).toMatchObject({ background: "#4F2683", ink: "#FFFFFF" });
+    expect(teamPanelColors("GB")).toMatchObject({ background: "#203731", ink: "#FFFFFF" });
+    expect(teamPanelColors("SEA")).toMatchObject({ background: "#002244", ink: "#FFFFFF" });
+    expect(teamPanelColors("CIN")).toMatchObject({ background: "#FB4F14", ink: "#111111" });
+    // Chargers powder blue: white 4.3:1, near-black 4.4:1, black 4.9:1. The fill is not darkened.
+    expect(teamPanelColors("LAC")).toMatchObject({ background: "#0080C6", ink: "#000000" });
     expect(teamPanelColors("XXX")).toBe(PANEL_FALLBACK);
+  });
+
+  it("the stylesheet puts no opacity, filter or overlay on the panel or the scorebug sides", () => {
+    const css = fs.readFileSync(path.resolve(__dirname, "../demo/demo.css"), "utf8");
+    const rules = css.split("\n").filter((l) => /\.demo-(card-panel|card-team|card-player|sb-team|sb-name|sb-code)\b/.test(l) && l.includes("{"));
+    expect(rules.length).toBeGreaterThan(0);
+    for (const r of rules) expect(r).not.toMatch(/opacity|filter|gradient|mix-blend|background:/);
   });
 
   it("Who reported it: source, type, posted and spotted times, and the original link", () => {

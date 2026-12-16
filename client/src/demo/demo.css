@@ -158,18 +158,19 @@
 .demo-yourteam { margin-top: 20px; }
 
 /* ── Story cards (Stage 2) ──────────────────────────────────────────────── */
-/* The panel takes the card's own team colors (--card-panel/ink/stripe, set inline from
-   teamPanelColors) in place of a photo. Everything below it stays on the dark surface;
+/* The panel takes the card's own team colors (fill and text set inline from
+   teamPanelColors: the exact primary, never the lightened accent) in place of a photo.
+   No opacity, filter or overlay on the panel or its text: they would change the color. Everything below it stays on the dark surface;
    chips keep their meaning colors. */
 .demo-stories { margin-top: 20px; }
 .demo-cards { display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); align-items: start; }
 .demo-card-lead + .demo-cards { margin-top: 14px; }
 .demo-card { background: var(--d-surface); border: 1px solid var(--d-line); border-radius: 12px; overflow: hidden; display: flex; flex-direction: column; }
 .demo-card-panel {
-  background: var(--card-panel); color: var(--card-ink); border-bottom: 4px solid var(--card-stripe);
+  border-bottom: 4px solid var(--card-stripe);
   padding: 16px 16px 14px; min-height: 92px; display: flex; flex-direction: column; justify-content: flex-end; gap: 2px;
 }
-.demo-card-team { font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.08em; opacity: 0.9; }
+.demo-card-team { font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.08em; }
 .demo-card-player { font-size: 22px; font-weight: 800; line-height: 1.15; letter-spacing: -0.01em; }
 .demo-root .demo-card-player a { color: inherit; }
 .demo-root .demo-card-player a:hover { text-decoration: underline; }
@@ -215,7 +216,7 @@
 .demo-root a.demo-sb-team { display: flex; flex-direction: column; justify-content: center; padding: 14px 16px; border-bottom: 4px solid transparent; }
 .demo-root a.demo-sb-team:last-child { text-align: right; }
 .demo-sb-code { font-size: clamp(26px, 6vw, 38px); font-weight: 900; letter-spacing: 0.04em; line-height: 1; }
-.demo-sb-name { font-size: 13px; font-weight: 700; opacity: 0.92; }
+.demo-sb-name { font-size: 13px; font-weight: 700; }
 .demo-sb-mid { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 2px; padding: 10px 14px; font-size: 13px; color: var(--d-ink-2); }
 .demo-sb-at { font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.1em; color: var(--d-ink-3); }
 .demo-sb-count { font-weight: 700; color: var(--d-ink); }
