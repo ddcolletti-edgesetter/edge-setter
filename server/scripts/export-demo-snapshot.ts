@@ -1,9 +1,14 @@
 /**
  * Export one NFL replay week to a snapshot file for the /demo pages.
  *
+ *   node dist/export-demo-snapshot.cjs /var/data/pipeline.db --week=14
  *   node dist/export-demo-snapshot.cjs /var/data/pipeline.db \
- *     --week=7 --start=2026-10-20T10:00:00Z --end=2026-10-27T10:00:00Z \
- *     --clock=2026-10-25T15:00:00Z [--out=/var/data/demo/nfl-demo-snapshot.json]
+ *     --week=N --start=ISO --end=ISO --clock=ISO [--out=path]
+ *
+ * A week in DEMO_WEEKS (server/demo/weeks.ts: 7 and 14) needs only --week.
+ * --out defaults to the week's own file: Week 7 → nfl-demo-snapshot.json (the
+ * file the server reads by default), week N → nfl-demo-snapshot-weekN.json
+ * beside it. Refuses to write over a file that holds a different week.
  *
  * Reads pipeline.db with { readonly, fileMustExist } and PRAGMA query_only, and
  * imports no app store (importing store.ts opens the DB read-write). Writes one
@@ -15,34 +20,26 @@
  */
 import fs from "fs";
 import path from "path";
-import { DEFAULT_DEMO_SNAPSHOT_PATH } from "../demo/routes";
 import { buildDemoSnapshot } from "../demo/build-snapshot";
 import { readDemoInputs } from "../demo/read-inputs";
-
-function arg(args: string[], name: string): string | undefined {
-  return args.find((a) => a.startsWith(`--${name}=`))?.split("=").slice(1).join("=");
-}
+import { refuseOtherWeek, resolveDemoWeekArgs } from "../demo/weeks";
 
 function main(): void {
-  const args = process.argv.slice(2);
-  const dbPath = args.find((a) => !a.startsWith("--"));
-  const week = Number(arg(args, "week"));
-  const start = arg(args, "start");
-  const end = arg(args, "end");
-  const clock = arg(args, "clock");
-  const out = path.resolve(arg(args, "out") ?? DEFAULT_DEMO_SNAPSHOT_PATH);
-  if (!dbPath || !Number.isInteger(week) || !start || !end || !clock
-      || [start, end, clock].some((v) => !Number.isFinite(Date.parse(v)))) {
-    console.error("usage: export-demo-snapshot <pipeline.db> --week=N --start=ISO --end=ISO --clock=ISO [--out=path]");
+  const parsed = resolveDemoWeekArgs(process.argv.slice(2));
+  if (!parsed.ok) {
+    console.error(`${parsed.error}\nusage: export-demo-snapshot <pipeline.db> --week=N [--start=ISO --end=ISO --clock=ISO] [--out=path]`);
     process.exit(2);
   }
-  if (!(Date.parse(start) <= Date.parse(clock) && Date.parse(clock) < Date.parse(end))) {
-    console.error("--clock must be inside [--start, --end)");
-    process.exit(2);
-  }
+  const { dbPath, week, start, end, clock } = parsed;
+  const out = path.resolve(parsed.out);
   const cwd = path.resolve(process.cwd());
   if (out === cwd || out.startsWith(cwd + path.sep)) {
     console.error(`refusing --out inside the working directory (${cwd}): the snapshot must not land in the repo`);
+    process.exit(2);
+  }
+  const refused = refuseOtherWeek(out, week);
+  if (refused) {
+    console.error(refused);
     process.exit(2);
   }
 
@@ -62,6 +59,8 @@ function main(): void {
   const byLife = (l: string | null) => snapshot.items.filter((i) => i.lifecycle === l).length;
   console.log(JSON.stringify({
     out,
+    week,
+    window: { start, end, clock },
     bytes: fs.statSync(out).size,
     read: { game_rows: games.length, espn_rows_to_clock: espnRows.length, x_rss_rows_in_window: newsRows.length },
     written: {

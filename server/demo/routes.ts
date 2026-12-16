@@ -9,7 +9,11 @@
  * mounted. The X-Robots-Tag header on /demo and /api/demo is set either way.
  *
  *   DEMO_MODE=on
- *   DEMO_SNAPSHOT_PATH=/var/data/demo/nfl-demo-snapshot.json   (default below)
+ *   DEMO_SNAPSHOT_PATH=/var/data/demo/nfl-demo-snapshot.json   (default below: Week 7)
+ *
+ * Each week is its own file (server/demo/weeks.ts): Week 14 is
+ * /var/data/demo/nfl-demo-snapshot-week14.json. Which week /demo shows is
+ * only this env var; the file's own week/window/clock fill the banner.
  */
 import fs from "fs";
 import express, { type Express, type Request, type Response, type Router } from "express";

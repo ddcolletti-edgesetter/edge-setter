@@ -182,8 +182,14 @@ function newsSource(row: DemoNewsRow, official: boolean): Omit<DemoSource, "stor
 
 const ESPN_SOURCE: Omit<DemoSource, "storyCount"> = { id: "espn", name: "ESPN injury list", handle: null, type: "espn_structured" };
 
-function summaryOf(status: DemoStatus, bodyPartSource: string | null): string {
-  const tag = shortInjuryTag(bodyPartSource);
+/**
+ * Status word plus a body-part tag. textIsThirdParty: the source is an X post or
+ * headline, so only a known body-part term may come out of it (maxLen 0 turns
+ * off shortInjuryTag's pass-through of short text, which would copy a short
+ * post such as "Dak Prescott ruled out" into the snapshot word for word).
+ */
+function summaryOf(status: DemoStatus, bodyPartSource: string | null, textIsThirdParty = false): string {
+  const tag = textIsThirdParty ? shortInjuryTag(bodyPartSource, 0) : shortInjuryTag(bodyPartSource);
   return tag === UNDISCLOSED ? status.label : `${status.label} (${tag.toLowerCase()})`;
 }
 
@@ -290,7 +296,7 @@ export function buildDemoSnapshot(input: BuildDemoSnapshotInput): DemoSnapshot {
     sources.set(r.source_id, newsSource(r, official));
     drafts.push({
       id: r.id, kind, player, team, status: status.key, statusLabel: status.label,
-      summary: summaryOf(status, text), sourceId: r.source_id, postedAt, spottedAt: r.received_at,
+      summary: summaryOf(status, text, true), sourceId: r.source_id, postedAt, spottedAt: r.received_at,
       link: str(p.source_url), official, spottedMs: t,
     });
   }

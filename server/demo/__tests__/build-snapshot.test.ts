@@ -191,6 +191,27 @@ describe("buildDemoSnapshot", () => {
     expect(json).not.toContain("must never be copied");
   });
 
+  it("a short post or headline is never copied into the summary (only a known body-part term is)", () => {
+    const s = build({ newsRows: [
+      x("x1", "AdamSchefter", "Dak Prescott", "DAL", "2026-10-24T14:05:00Z", "Dak Prescott ruled out"),
+      rss("r1", "rotowire_nfl", "RotoWire", "CeeDee Lamb", "DAL", "2026-10-24T15:05:00Z", "CeeDee Lamb ruled out"),
+      x("x2", "AdamSchefter", "Micah Parsons", "GB", "2026-10-24T16:05:00Z", "Micah Parsons (knee) ruled out"),
+    ] });
+    const byId = Object.fromEntries(s.items.map((i) => [i.id, i]));
+    expect(byId.x1.summary).toBe("Out");
+    expect(byId.r1.summary).toBe("Out");
+    expect(byId.x2.summary).toBe("Out (knee)");
+    const json = JSON.stringify(s).toLowerCase();
+    expect(json).not.toContain("prescott ruled out");
+    expect(json).not.toContain("lamb ruled out");
+  });
+
+  it("X source name is the account's display name stored on the post", () => {
+    const s = build({ newsRows: [x("x1", "RapSheet", "Dak Prescott", "DAL", "2026-10-24T14:05:00Z", "Dak Prescott ruled out", "2026-10-24T14:01:00Z", { author: "Ian Rapoport" })] });
+    expect(s.sources[0]).toMatchObject({ id: "x_rapsheet", name: "Ian Rapoport", handle: "RapSheet" });
+    expect(s.items[0]).toMatchObject({ postedAt: "2026-10-24T14:01:00Z", spottedAt: "2026-10-24T14:05:00Z" });
+  });
+
   it("team official source → Official; ESPN alone is never Official", () => {
     const s = build({
       espnRows: [espn("e1", "Patrick Mahomes", "KC", "2026-10-22T12:00:00Z", "OUT")],
