@@ -10,7 +10,9 @@ import { STATUS, explainStatusFromText, statusFromText } from "../status-from-te
 import { creditedHandles, demoOrgOfOutlet, demoOrgOfRssFeed } from "../source-org";
 import { maskPlayerNames, writeStatusMap } from "../audit-status-map";
 import type { DemoHomeRow } from "../../../shared/demo-snapshot";
-import { buildStoryCard, storyCreditLine } from "../../../shared/demo-story";
+import { buildStoryCard, buildStoryCards, pickLeadCard, storyCreditLine } from "../../../shared/demo-story";
+import { demoOrgKey } from "../../../shared/demo-snapshot";
+import { writeCardReview } from "../audit-cards";
 
 const WEEK = { week: 14, windowStart: "2026-12-08T11:00:00Z", windowEnd: "2026-12-15T11:00:00Z", clock: "2026-12-13T16:00:00Z", generatedAt: "2026-12-15T00:00:00Z" };
 const WIN = { windowStart: WEEK.windowStart, windowEnd: WEEK.windowEnd };
@@ -256,5 +258,94 @@ describe("ESPN injury list keeps \"Same status from\" (its rows are Seen, never 
     const c = buildStoryCard(snap.items.map((i) => ({ ...i, source: src.get(i.sourceId)! })), WIN)!;
     expect(c.description).toContain(" Same status from ESPN injury list (seen Thursday at 2:00 PM ET).");
     expect(c.description).not.toContain("Also reported by");
+  });
+});
+
+/* ── 5. "N sources" counts organizations ──────────────────────────────────── */
+
+describe("\"N sources\" counts distinct organizations, not source ids", () => {
+  const WIRE = { id: "x_fixture_insider", name: "Fixture Insider", handle: "fixture_insider", type: "wire" as const, org: "Sample Sports Network" };
+  const WIRE2 = { id: "x_fixture_analyst", name: "Fixture Analyst", handle: "fixture_analyst", type: "wire" as const, org: "Sample Sports Network" };
+  const SITE = { id: "rss_sample_site", name: "Sample Sports Network NFL", handle: null, type: "wire" as const, org: "sample  sports network" };
+  const OTHER = { id: "rss_other_site", name: "Other Daily", handle: null, type: "wire" as const, org: "Other Daily" };
+  const UNKNOWN = { id: "rss_unknown", name: "Unknown Feed", handle: null, type: "wire" as const, org: null };
+  const UNKNOWN2 = { id: "rss_unknown_2", name: "Second Unknown Feed", handle: null, type: "wire" as const };
+  const TEAM = { id: "x_vikings_fixture", name: "Minnesota Vikings", handle: "vikings_fixture", type: "team_official" as const, org: "Minnesota Vikings" };
+  const ESPN = { id: "espn", name: "ESPN injury list", handle: null, type: "espn_structured" as const, org: null };
+  let n = 0;
+  const r = (source: DemoHomeRow["source"], postedAt: string, over: Partial<DemoHomeRow> = {}): DemoHomeRow => ({
+    id: `n${++n}`, kind: source.type === "espn_structured" ? "espn" : source.handle ? "x" : "rss",
+    playerId: "corin-vale-min", player: "Corin Vale", team: "MIN",
+    status: "out", statusLabel: "Out", summary: "Out", sourceId: source.id, source,
+    postedAt: source.type === "espn_structured" ? null : postedAt, spottedAt: postedAt, link: null,
+    lifecycle: source.type === "espn_structured" ? null : "Reported", statusSourceCount: 1, playerSourceCount: 1, ...over,
+  });
+  const chipOf = (rows: DemoHomeRow[]) => { const c = buildStoryCard(rows, WIN)!; return [c.chip, c.sourceCount] as const; };
+
+  it("the key: known organization (case and spacing ignored), else the source on its own", () => {
+    expect(demoOrgKey(WIRE)).toBe(demoOrgKey(SITE));
+    expect(demoOrgKey(UNKNOWN)).toBe("source:rss_unknown");
+    expect(demoOrgKey(UNKNOWN2)).toBe("source:rss_unknown_2");
+    expect(demoOrgKey({ id: "rss_blank", org: "  " })).toBe("source:rss_blank");
+  });
+
+  it("all sources from one organization: Reported, not N sources", () => {
+    expect(chipOf([r(WIRE, "2026-12-09T16:20:00Z"), r(SITE, "2026-12-09T18:00:00Z")])).toEqual(["Reported", 1]);
+    expect(chipOf([r(WIRE, "2026-12-09T16:20:00Z"), r(WIRE2, "2026-12-09T17:00:00Z"), r(SITE, "2026-12-09T18:00:00Z")])).toEqual(["Reported", 1]);
+  });
+
+  it("two organizations among three sources: 2 sources", () => {
+    expect(chipOf([r(WIRE, "2026-12-09T16:20:00Z"), r(OTHER, "2026-12-09T17:00:00Z"), r(SITE, "2026-12-09T18:00:00Z")])).toEqual(["2 sources", 2]);
+  });
+
+  it("unknown organization counts on its own, as before", () => {
+    expect(chipOf([r(WIRE, "2026-12-09T16:20:00Z"), r(UNKNOWN, "2026-12-09T18:00:00Z")])).toEqual(["2 sources", 2]);
+    expect(chipOf([r(UNKNOWN, "2026-12-09T16:20:00Z"), r(UNKNOWN2, "2026-12-09T18:00:00Z")])).toEqual(["2 sources", 2]);
+    const { org: _o, ...noOrg } = WIRE; // snapshot written before the review fixes
+    const { org: _p, ...noOrgSite } = SITE;
+    expect(chipOf([r(noOrg, "2026-12-09T16:20:00Z"), r(noOrgSite, "2026-12-09T18:00:00Z")])).toEqual(["2 sources", 2]);
+  });
+
+  it("ESPN's injury list has no organization: next to an ESPN-outlet reporter it still counts", () => {
+    const espnWriter = { ...WIRE, org: "ESPN" };
+    expect(chipOf([r(espnWriter, "2026-12-09T16:20:00Z"), r(ESPN, "2026-12-09T18:00:00Z")])).toEqual(["2 sources", 2]);
+  });
+
+  it("Official still wins over the count", () => {
+    expect(chipOf([r(WIRE, "2026-12-09T16:20:00Z"), r(TEAM, "2026-12-09T18:00:00Z", { lifecycle: "Official" })])).toEqual(["Official", 2]);
+  });
+
+  it("lead card: most organizations first, then the longest timeline", () => {
+    // A: three accounts, one organization, five rows. B: two organizations, two rows.
+    const a = [
+      r(WIRE, "2026-12-09T13:00:00Z", { status: "limited", statusLabel: "Limited practice" }),
+      r(WIRE, "2026-12-09T14:00:00Z", { status: "dnp", statusLabel: "Did not practice" }),
+      r(WIRE, "2026-12-09T16:20:00Z"), r(WIRE2, "2026-12-09T17:00:00Z"), r(SITE, "2026-12-09T18:00:00Z"),
+    ];
+    const b = [r(OTHER, "2026-12-09T15:00:00Z"), r(UNKNOWN, "2026-12-09T15:30:00Z")]
+      .map((x) => ({ ...x, playerId: "ben-sample-min", player: "Ben Sample" }));
+    const cards = buildStoryCards([...a, ...b], WIN);
+    expect(cards.map((c) => [c.player, c.chip, c.sourceCount, c.timeline.length])).toEqual([
+      ["Ben Sample", "2 sources", 2, 2],
+      ["Corin Vale", "Reported", 1, 5],
+    ]);
+    expect(pickLeadCard(cards)?.player).toBe("Ben Sample");
+    // Same organization count: the longer timeline leads.
+    const c2 = buildStoryCards([...a, ...b.slice(0, 1)], WIN);
+    expect(pickLeadCard(c2)?.player).toBe("Corin Vale");
+  });
+
+  it("builder: row chips and the audit's \"sources for this status\" count organizations", () => {
+    const newsRows = [
+      x("q1", "fixture_insider", "Corin Vale", "MIN", "2026-12-10T15:00:00Z", "Corin Vale ruled out Sunday", { outlet: "ESPN" }),
+      rss("q2", "espn_nfl_rss", "ESPN NFL", "Corin Vale", "MIN", "2026-12-10T16:00:00Z", "Corin Vale ruled out Sunday"),
+    ];
+    const snap = buildDemoSnapshot({ ...WEEK, games: [], espnRows: [], newsRows });
+    expect(snap.items.map((i) => [i.id, i.lifecycle, i.statusSourceCount, i.playerSourceCount])).toEqual([
+      ["q2", "Reported", 1, 2], // the player count still counts source ids
+      ["q1", "Reported", 1, 1],
+    ]);
+    const md = writeCardReview({ snapshot: snap, newsRows, espnRows: [] }).join("\n");
+    expect(md).toContain("chip: Reported; sources for this status: 1");
   });
 });

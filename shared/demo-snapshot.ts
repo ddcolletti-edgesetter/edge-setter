@@ -65,12 +65,13 @@ export function demoFeedTier(item: { lifecycle: DemoLifecycle | null; postedAt: 
 /**
  * Chip on one status row.
  *   Official  the row's own source is a team/league official source (ESPN never)
- *   Sources   two or more distinct sources gave this player this status by the
- *             row's spotted time. Printed as "N sources", NOT "Corroborated":
- *             distinct source ids are counted (as summarizeSituationEvidence
- *             does), but nothing tests whether they are independent — a beat
- *             writer relaying an insider counts as two.
- *   Reported  one X or RSS source
+ *   Sources   sources from two or more distinct organizations gave this player
+ *             this status by the row's spotted time (demoOrgKey: same known
+ *             organization = one; unknown organization = each source on its
+ *             own). Printed as "N sources", NOT "Corroborated": nothing tests
+ *             whether they are independent — a beat writer relaying an insider
+ *             from another outlet still counts as two.
+ *   Reported  one X or RSS source, or several all from one organization
  *   null      a lone ESPN injury-list row: it prints "Seen" only
  * "Verified", "Strong" and "Corroborated" are never produced.
  */
@@ -82,11 +83,22 @@ export function demoChipLabel(item: { lifecycle: DemoLifecycle | null; statusSou
   return item.lifecycle;
 }
 
+const orgNorm = (v: string): string => v.trim().replace(/\s+/g, " ").toLowerCase();
+
 /** Same organization: both known and equal (case and spacing ignored). Unknown never matches. */
 export function demoSameOrg(a: string | null | undefined, b: string | null | undefined): boolean {
-  if (!a || !b) return false;
-  const k = (v: string) => v.trim().replace(/\s+/g, " ").toLowerCase();
-  return k(a) === k(b);
+  if (!a?.trim() || !b?.trim()) return false;
+  return orgNorm(a) === orgNorm(b);
+}
+
+/**
+ * What "N sources" counts: the organization when we know it (a reporter's X
+ * account and his employer's feed are one), else the source itself (unknown
+ * organizations are never merged). ESPN's injury list has no organization, so
+ * it always counts on its own.
+ */
+export function demoOrgKey(source: { id: string; org?: string | null }): string {
+  return source.org?.trim() ? `org:${orgNorm(source.org)}` : `source:${source.id}`;
 }
 
 export type DemoItemKind = "espn" | "x" | "rss";
@@ -151,7 +163,10 @@ export interface DemoItem {
    */
   credits?: string[];
   lifecycle: DemoLifecycle | null;
-  /** Distinct sources that gave this player this status by spottedAt (this row included). */
+  /**
+   * Distinct organizations (demoOrgKey: unknown organization = the source on its
+   * own) that gave this player this status by spottedAt, this row included.
+   */
   statusSourceCount: number;
   /** Distinct sources with any status row on this player by spottedAt. */
   playerSourceCount: number;
@@ -196,7 +211,7 @@ export interface DemoHomeResponse {
   clock: string;
   games: DemoGame[];
   /**
-   * The larger lead story card: most sources, then the longest timeline
+   * The larger lead story card: most distinct organizations, then the longest timeline
    * (pickLeadCard in shared/demo-story.ts). Never an ESPN-only card. null when
    * every player is ESPN-only.
    */

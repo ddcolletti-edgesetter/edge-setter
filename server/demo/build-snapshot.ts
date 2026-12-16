@@ -43,6 +43,7 @@ import {
   DEMO_SNAPSHOT_VERSION,
   NFL_TEAM_NAMES,
   canonicalNflCode,
+  demoOrgKey,
   demoPlayerId,
   type DemoGame,
   type DemoItem,
@@ -440,7 +441,8 @@ export function buildDemoSnapshot(input: BuildDemoSnapshotInput): DemoSnapshot {
     });
   }
 
-  // Lifecycle and source counts, in spotted order.
+  // Lifecycle and source counts, in spotted order. The status count (the
+  // "N sources" chip) counts organizations; the player count counts source ids.
   drafts.sort((a, b) => a.spottedMs - b.spottedMs || a.id.localeCompare(b.id));
   const byPlayerStatus = new Map<string, Set<string>>();
   const byPlayer = new Map<string, Set<string>>();
@@ -448,7 +450,7 @@ export function buildDemoSnapshot(input: BuildDemoSnapshotInput): DemoSnapshot {
     const playerId = demoPlayerId(d.player, d.team);
     const psKey = `${playerId}|${d.status}`;
     if (!byPlayerStatus.has(psKey)) byPlayerStatus.set(psKey, new Set());
-    byPlayerStatus.get(psKey)!.add(d.sourceId);
+    byPlayerStatus.get(psKey)!.add(demoOrgKey(sources.get(d.sourceId) ?? { id: d.sourceId }));
     if (!byPlayer.has(playerId)) byPlayer.set(playerId, new Set());
     byPlayer.get(playerId)!.add(d.sourceId);
     const statusSourceCount = byPlayerStatus.get(psKey)!.size;
