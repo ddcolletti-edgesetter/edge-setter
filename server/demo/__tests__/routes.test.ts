@@ -71,6 +71,21 @@ describe("demo routes", () => {
     expect(res.status).toBe(503);
   });
 
+  it("DEMO_SNAPSHOT_PATH picks the week's file (e.g. Week 14 beside Week 7)", async () => {
+    const wk14 = path.join(dir, "nfl-demo-snapshot-week14.json");
+    fs.writeFileSync(wk14, JSON.stringify(buildDemoSnapshot({
+      week: 14, windowStart: "2026-12-08T11:00:00Z", windowEnd: "2026-12-15T11:00:00Z", clock: "2026-12-13T16:00:00Z",
+      generatedAt: "2026-12-15T00:00:00Z", games: [], espnRows: [], newsRows: [],
+    })));
+    const app = express();
+    registerDemoRoutes(app, { DEMO_MODE: "on", DEMO_SNAPSHOT_PATH: wk14 });
+    const s = http.createServer(app);
+    await new Promise<void>((r) => s.listen(0, "127.0.0.1", () => r()));
+    const body = await (await fetch(`http://127.0.0.1:${(s.address() as any).port}/api/demo/home`)).json();
+    s.close();
+    expect(body).toMatchObject({ week: 14, windowStart: "2026-12-08T11:00:00Z", clock: "2026-12-13T16:00:00Z" });
+  });
+
   it("off unless DEMO_MODE is on; X-Robots-Tag on /demo and /api/demo either way", async () => {
     expect(isDemoEnabled({})).toBe(false);
     expect(isDemoEnabled({ DEMO_MODE: "off" })).toBe(false);

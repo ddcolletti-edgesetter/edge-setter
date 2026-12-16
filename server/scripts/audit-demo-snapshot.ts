@@ -2,9 +2,13 @@
  * Audit one replay week: why X/RSS rows were left out of the demo snapshot,
  * plus the kept RSS items and a sample of ESPN items to check by hand.
  *
+ *   node dist/audit-demo-snapshot.cjs /var/data/pipeline.db --week=14 [--examples=10] [--espn-sample=10]
  *   node dist/audit-demo-snapshot.cjs /var/data/pipeline.db \
- *     --week=7 --start=2026-10-20T10:00:00Z --end=2026-10-27T10:00:00Z \
- *     --clock=2026-10-25T15:00:00Z [--examples=10] [--espn-sample=10]
+ *     --week=N --start=ISO --end=ISO --clock=ISO [--examples=10] [--espn-sample=10]
+ *
+ * A week in DEMO_WEEKS (server/demo/weeks.ts) needs only --week, with the same
+ * window and clock the export uses, so the audit sees exactly the exported rows.
+ * Starts with a week summary and the "check by hand" lists (audit-summary.ts).
  *
  * Read-only: the same reader as export-demo-snapshot (readonly, query_only)
  * and the same builder, run with an audit hook that only reports. Writes no
@@ -21,11 +25,9 @@ import {
   type DemoNewsRow,
 } from "../demo/build-snapshot";
 import { readDemoInputs } from "../demo/read-inputs";
+import { countDemoWeek, findDemoProblems, type DemoProblem } from "../demo/audit-summary";
+import { argValue as arg, resolveDemoWeekArgs } from "../demo/weeks";
 import { canonicalNflCode, demoChipLabel } from "../../shared/demo-snapshot";
-
-function arg(args: string[], name: string): string | undefined {
-  return args.find((a) => a.startsWith(`--${name}=`))?.split("=").slice(1).join("=");
-}
 
 /** The five buckets asked for, then the builder's own reason inside each. */
 const BUCKETS: Array<{ name: string; reasons: DemoNewsDropReason[] }> = [
@@ -72,20 +74,81 @@ function spread<T>(list: T[], n: number): T[] {
   return out;
 }
 
+const PROBLEM_TITLE: Record<DemoProblem["kind"], string> = {
+  multi_player: "Possible wrong status from a multi-player headline (text names another player)",
+  junk_name: "Possible junk player names",
+  hyphen_cut: "Possible truncated hyphenated names",
+};
+
+function writeSummary(
+  p: (s?: string) => void,
+  c: ReturnType<typeof countDemoWeek>,
+  found: ReturnType<typeof findDemoProblems>,
+): void {
+  p("## Week summary");
+  p();
+  p("| | Count |");
+  p("|---|---:|");
+  p(`| Items | ${c.items} |`);
+  p(`| &nbsp;&nbsp;ESPN | ${c.bySourceType.espn} |`);
+  p(`| &nbsp;&nbsp;RSS | ${c.bySourceType.rss} |`);
+  p(`| &nbsp;&nbsp;X | ${c.bySourceType.x} |`);
+  p(`| Items with a real posted time | ${c.withPostedTime.total} (X ${c.withPostedTime.x}, RSS ${c.withPostedTime.rss}; ESPN rows never have one) |`);
+  p(`| Players | ${c.players} |`);
+  p(`| Players with 2+ sources | ${c.playersTwoPlusSources} |`);
+  p(`| Players whose earliest row is an X post | ${c.playersXEarliest} |`);
+  p();
+  p("Earliest = posted time, or spotted time when a row has none (all ESPN rows).");
+  p();
+  p(`### X sources in the snapshot: ${c.xSources.length}`);
+  p();
+  if (c.xSources.length) {
+    p("| Source name shown | Handle | Items |");
+    p("|---|---|---:|");
+    for (const s of c.xSources) p(`| ${s.name} | @${s.handle ?? "?"} | ${s.items} |`);
+    p();
+  }
+  if (c.xEarliestPlayers.length) {
+    p("### Players whose earliest row is an X post");
+    p();
+    p("| Player | Team | X source | Posted | Other sources |");
+    p("|---|---|---|---|---:|");
+    for (const r of c.xEarliestPlayers) p(`| ${r.player} | ${r.team} | ${r.source} | ${r.at} | ${r.otherSources} |`);
+    p();
+  }
+  p("## Check by hand (flags only, nothing fixed)");
+  p();
+  for (const kind of ["multi_player", "junk_name", "hyphen_cut"] as const) {
+    const rows = found.problems.filter((x) => x.kind === kind);
+    p(`### ${PROBLEM_TITLE[kind]}: ${rows.length}`);
+    p();
+    if (!rows.length) continue;
+    p("| Source | Player | Team | Our status | Why flagged | Text the status was read from |");
+    p("|---|---|---|---|---|---|");
+    for (const x of rows) p(`| ${x.item.sourceId} | ${x.item.player} | ${x.item.team} | ${x.item.statusLabel} | ${cell(x.note, 80)} | ${cell(x.text, 200)} |`);
+    p();
+  }
+  const badRows = found.badTeams.reduce((n, b) => n + b.rows, 0);
+  p(`### Non-NFL team codes stored on this week's rows: ${found.badTeams.length} codes, ${badRows} rows (all left out of the snapshot)`);
+  p();
+  if (found.badTeams.length) {
+    p("| Code | Rows | X | RSS | ESPN |");
+    p("|---|---:|---:|---:|---:|");
+    for (const b of found.badTeams) p(`| ${b.code} | ${b.rows} | ${b.x} | ${b.rss} | ${b.espn} |`);
+    p();
+  }
+}
+
 function main(): void {
   const args = process.argv.slice(2);
-  const dbPath = args.find((a) => !a.startsWith("--"));
-  const week = Number(arg(args, "week"));
-  const start = arg(args, "start");
-  const end = arg(args, "end");
-  const clock = arg(args, "clock");
+  const parsed = resolveDemoWeekArgs(args);
   const nExamples = Number(arg(args, "examples") ?? 10);
   const nEspn = Number(arg(args, "espn-sample") ?? 10);
-  if (!dbPath || !Number.isInteger(week) || !start || !end || !clock
-      || [start, end, clock].some((v) => !Number.isFinite(Date.parse(v)))) {
-    console.error("usage: audit-demo-snapshot <pipeline.db> --week=N --start=ISO --end=ISO --clock=ISO [--examples=10] [--espn-sample=10]");
+  if (!parsed.ok) {
+    console.error(`${parsed.error}\nusage: audit-demo-snapshot <pipeline.db> --week=N [--start=ISO --end=ISO --clock=ISO] [--examples=10] [--espn-sample=10]`);
     process.exit(2);
   }
+  const { dbPath, week, start, end, clock } = parsed;
 
   const { games, espnRows, newsRows, knownPlayerNames } = readDemoInputs(dbPath, start, end, clock);
   const drops: DemoNewsDrop[] = [];
@@ -101,7 +164,10 @@ function main(): void {
   const kept = (k: string) => items.filter((i) => i.kind === k).length;
   const newsKept = items.filter((i) => i.kind !== "espn").length;
 
-  p(`# Week ${week} demo audit (clock ${clock})`);
+  p(`# Week ${week} demo audit (clock ${clock}, window ${start} → ${end})`);
+  p();
+  writeSummary(p, countDemoWeek(snapshot), findDemoProblems(snapshot, newsRows, espnRows, knownPlayerNames));
+  p("## Why X/RSS rows were left out");
   p();
   p(`Snapshot: ${items.length} items (ESPN ${kept("espn")}, RSS ${kept("rss")}, X ${kept("x")}).`);
   p(`X/RSS rows read: ${newsRows.length} (X ${newsRows.filter((r) => kindOf(r.source_id) === "x").length}, RSS ${newsRows.filter((r) => kindOf(r.source_id) === "rss").length}). Kept ${newsKept}, left out ${drops.length}.`);

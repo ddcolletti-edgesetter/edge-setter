@@ -124,6 +124,19 @@ describe("demo pages", () => {
     g.unmount();
   });
 
+  it("banner says Week 14 with its real dates when the snapshot is Week 14", async () => {
+    const week14 = { week: 14, windowStart: "2026-12-08T11:00:00Z", windowEnd: "2026-12-15T11:00:00Z", clock: "2026-12-13T16:00:00Z" };
+    const saved = responses["/api/demo/home"];
+    responses["/api/demo/home"] = { ...home, ...week14 };
+    try {
+      renderAt("/demo");
+      await waitFor(() => expect(screen.getByTestId("demo-banner").textContent).toBe("Replay: real NFL news from Week 14 (Dec 8–14, 2026). Not live."));
+      expect(screen.getByText("Showing the week as of Sun, Dec 13, 11:00 AM ET.")).toBeTruthy();
+    } finally {
+      responses["/api/demo/home"] = saved;
+    }
+  });
+
   it("banner on every page; noindex meta while mounted; no write requests", async () => {
     renderAt("/demo/teams/WSH");
     await screen.findByText("Current statuses");
