@@ -109,7 +109,7 @@ function writeSummary(
     p();
   }
   if (c.xEarliestPlayers.length) {
-    p("### Players X reported first");
+    p("### Players whose earliest row is an X post");
     p();
     p("| Player | Team | X source | Posted | Other sources |");
     p("|---|---|---|---|---:|");
