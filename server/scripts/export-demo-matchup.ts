@@ -211,7 +211,16 @@ async function main(): Promise<void> {
       console.log(s.chosen
         ? `    ${s.slot}: ${s.chosen} — log n = ${s.n} (${s.denominator}${s.snapOnlyRows ? `, ${s.snapOnlyRows} snap-only rows` : ""}) — ${s.why}`
         : `    ${s.slot}: EMPTY [${s.code}] — ${s.why}`);
+      for (const c of s.candidates.slice(0, 4)) {
+        console.log(`        ${c.name}: ${c.volume} over weeks ${c.weeks.join(", ")} (n = ${c.weeks.length})${c.stale ? `  STALE (newest game before Week ${review.staleBefore})` : ""}`);
+      }
     }
+  }
+
+  console.log(`\nSTALE WINDOWS (newest game in the player's last-3 window before Week ${review.staleBefore}):`);
+  for (const slot of ["QB", "RB", "WR"] as const) {
+    const st = review.staleByPosition[slot];
+    console.log(`  ${slot}: ${st.stale} of ${st.candidates} candidates stale; ${st.staleLeaders} stale volume leaders; ${st.staleInTie} ties involving a stale window`);
   }
 
   console.log(`\nEMPTY SLOTS (${review.emptySlots.length}):`);
@@ -286,6 +295,13 @@ async function main(): Promise<void> {
     else sign.unknown++;
   }
   console.log(`  sign check vs same-row moneylines: ${sign.agree} agree, ${sign.disagree.length} disagree, ${sign.unknown} cannot tell${sign.disagree.length ? `\n    DISAGREE: ${sign.disagree.join("\n    DISAGREE: ")}` : ""}`);
+  console.log("  every game: kickoff, the bound used, and the stored time of the odds row each number came from:");
+  for (const g of file.games) {
+    const l = g.line;
+    const b = bounds.get(g.gameId)!;
+    const part = (name: string, p: NonNullable<typeof l>["spread"]) => (p ? `${name} ${p.line} stored ${p.storedAt}${p.afterClock ? " (after demo clock)" : ""}` : `${name} none`);
+    console.log(`    ${g.away} @ ${g.home}  kickoff ${g.kickoff} (bound ${b.bound})  ${l ? `${part("spread", l.spread)}; ${part("total", l.total)}` : `no line: ${g.lineMissing}`}`);
+  }
   console.log(`  games with no line (${review.lineMissing.length}):`);
   for (const m of review.lineMissing) console.log(`    ${m.gameId}: ${m.reason}`);
   if (review.linesAfterClock.length) {

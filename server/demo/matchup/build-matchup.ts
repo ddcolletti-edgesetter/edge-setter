@@ -115,7 +115,19 @@ export interface MatchupReviewSlot {
   tie: string[] | null;
   /** Leader's last-3 window: "weeks 10, 12, 13, n = 3". */
   window: string | null;
+  /** Every player considered for the slot, most volume first, with their own window. */
+  candidates: MatchupCandidate[];
 }
+
+export interface MatchupCandidate {
+  name: string;
+  volume: number;
+  weeks: number[];
+  /** Newest game in the window is before week N-3 (before Week 11 for Week 14). */
+  stale: boolean;
+}
+
+type StaleCount = { candidates: number; stale: number; staleLeaders: number; staleInTie: number };
 
 export interface MatchupReview {
   teams: Array<{ team: string; gameId: string; slots: MatchupReviewSlot[] }>;
@@ -125,6 +137,10 @@ export interface MatchupReview {
   depthCharts: Array<{ team: string; dt: string | null; inWeekWindow: boolean | null }>;
   /** Chosen players whose weeks 1..N-1 rows name more than one team (each row keeps the team of that week). */
   multiTeam: Array<{ name: string; team: string; teams: string[] }>;
+  /** Week a window's newest game must reach to be current (N-3). */
+  staleBefore: number;
+  /** Per slot: candidates considered, how many had a stale window, how many stale ones led on volume, ties involving one. */
+  staleByPosition: Record<DemoMatchupSlot, StaleCount>;
   lineMissing: Array<{ gameId: string; reason: string }>;
   linesAfterClock: Array<{ gameId: string; part: "spread" | "total"; storedAt: string }>;
   inPlayRowsExcluded: number;
@@ -181,7 +197,7 @@ export function easternToUtc(date: string, time: string): string | null {
 export const WR_RULE =
   "WR rule: the depth chart's starting WRs are the top-listed player in each WR slot (ESPN numbers pos_rank across the slots, so only one WR is \"rank 1\"); the WR shown is the starter with the most targets over their last 3 games played, and the slot stays empty when the targets leader is not a starter.";
 export const LAST3_RULE =
-  "Last-3 window: each player's own last 3 games played in weeks 1..N-1 (a stat row, or PFR offensive snaps > 0); byes and missed games are skipped, not counted as zero; the window's weeks and n are printed.";
+  "Last-3 window: each player's own last 3 games played in weeks 1..N-1 (a stat row, or PFR offensive snaps > 0); byes and missed games are skipped, not counted as zero; the window's weeks and n are printed. A window is STALE when its newest game is before week N-3 (Week 11 for Week 14). A stale window never breaks a tie: a tie goes to the tied player with a current window listed highest on the depth chart, else the slot is empty with the tied names listed.";
 export const SPREAD_RULE =
   "Sign convention: odds_snapshots.spread_line is the HOME team's point (spread_team = home). Negative = home team favored by that many points; positive = away team favored by that many.";
 
@@ -282,6 +298,8 @@ interface PlayerRow {
 
 export function buildDemoMatchup(inp: MatchupInputs): { file: DemoMatchupFile; review: MatchupReview } {
   const throughWeek = inp.week - 1;
+  /** A last-3 window is stale when its newest game is before this week (Week 11 for Week 14). */
+  const staleBefore = inp.week - 3;
   const clockMs = Date.parse(inp.clock);
   const inSeason = (r: CsvRow) =>
     (r.season == null || num(r.season) === inp.season) &&
@@ -339,12 +357,19 @@ export function buildDemoMatchup(inp: MatchupInputs): { file: DemoMatchupFile; r
 
   const review: MatchupReview = {
     teams: [], emptySlots: [], coverage: { teamsIncluded: [], teamsOnBye: [], slotsExpected: 0, slotsFilled: 0, slotsEmpty: 0 },
-    depthCharts: [], multiTeam: [], lineMissing: [], linesAfterClock: [], inPlayRowsExcluded: 0, overridesUnused: [],
+    depthCharts: [], multiTeam: [], staleBefore: 0,
+    staleByPosition: {
+      QB: { candidates: 0, stale: 0, staleLeaders: 0, staleInTie: 0 },
+      RB: { candidates: 0, stale: 0, staleLeaders: 0, staleInTie: 0 },
+      WR: { candidates: 0, stale: 0, staleLeaders: 0, staleInTie: 0 },
+    },
+    lineMissing: [], linesAfterClock: [], inPlayRowsExcluded: 0, overridesUnused: [],
     injuryMatch: { exact: 0, nameWithoutSuffix: 0, none: 0 },
     denominators: { games_with_snaps: 0, games_with_recorded_stats: 0 },
     opponentPassLabel: { gross: 0, net: 0, netUnknown: 0 },
   };
   const usedOverrides = new Set<MatchupOverride>();
+  review.staleBefore = staleBefore;
 
   /** Weeks the player played (stat row, or PFR offensive snaps > 0 when snaps are joined), newest first. */
   function weeksPlayed(id: string): number[] {
@@ -362,8 +387,8 @@ export function buildDemoMatchup(inp: MatchupInputs): { file: DemoMatchupFile; r
   }
 
   type Choice =
-    | { player: { id: string; name: string; position: string }; how: DemoMatchupPlayer["chosenBy"]; why: string; window: string | null }
-    | { empty: string; code: MatchupEmptyCode; tie?: string[] };
+    | { player: { id: string; name: string; position: string }; how: DemoMatchupPlayer["chosenBy"]; why: string; window: string | null; candidates?: MatchupCandidate[] }
+    | { empty: string; code: MatchupEmptyCode; tie?: string[]; candidates?: MatchupCandidate[] };
 
   function choose(team: string, slot: DemoMatchupSlot): Choice {
     const ov = inp.overrides.find((o) => canonicalNflCode(o.team) === team && o.slot === slot);
@@ -415,28 +440,56 @@ export function buildDemoMatchup(inp: MatchupInputs): { file: DemoMatchupFile; r
       .map((p) => ({ id: p.id, name: p.name, ...lastNVolume(p.id, volume) }))
       .filter((x) => x.v > 0)
       .sort((a, b) => b.v - a.v);
-    const win = (x: { weeks: number[] }) => `weeks ${x.weeks.join(", ")}, n = ${x.weeks.length}`;
-    if (!ranked.length) return { code: "no_games", empty: `${head}; no ${slot} on this team recorded ${volume} in weeks 1-${throughWeek}` };
+    const stale = (x: { weeks: number[] }) => x.weeks.length > 0 && Math.max(...x.weeks) < staleBefore;
+    const win = (x: { weeks: number[] }) => `weeks ${x.weeks.join(", ")}, n = ${x.weeks.length}${stale(x) ? ", STALE" : ""}`;
+    const cands = ranked.map((x) => ({ name: x.name, volume: x.v, weeks: x.weeks, stale: stale(x) }));
+    const counts = review.staleByPosition[slot];
+    counts.candidates += ranked.length;
+    counts.stale += ranked.filter(stale).length;
+    if (!ranked.length) return { code: "no_games", candidates: cands, empty: `${head}; no ${slot} on this team recorded ${volume} in weeks 1-${throughWeek}` };
     const identified = starters.filter((r) => r.gsis_id);
     const starterHasGames = identified.some((r) => latestRow.has(r.gsis_id!));
+
+    // Depth-chart order of every listed player at this position (lowest pos_rank first).
+    const depthRank = new Map<string, number>();
+    for (const r of depth.rows) {
+      if ((r.pos_abb ?? "").toUpperCase() !== slot || !r.gsis_id) continue;
+      const k = num(r.pos_rank);
+      if (!depthRank.has(r.gsis_id) || k < depthRank.get(r.gsis_id)!) depthRank.set(r.gsis_id, k);
+    }
+
+    let leader = ranked[0];
+    let tieNote = "";
     if (ranked[1] && ranked[1].v === ranked[0].v) {
       const tied = ranked.filter((x) => x.v === ranked[0].v);
-      return { code: "tie", tie: tied.map((x) => x.name), empty: `${head}; last-${LAST_N} ${volume} tied at ${ranked[0].v}: ${tied.map((x) => `${x.name} (${win(x)})`).join(" and ")}` };
+      const tiedText = tied.map((x) => `${x.name} (${win(x)})`).join(" and ");
+      // A stale window never breaks a tie: only tied players with a current
+      // window may win it, in depth-chart order; otherwise the slot is empty.
+      const eligible = tied.filter((x) => !stale(x) && depthRank.has(x.id)).sort((a, b) => depthRank.get(a.id)! - depthRank.get(b.id)!);
+      if (!eligible.length || (eligible[1] && depthRank.get(eligible[1].id) === depthRank.get(eligible[0].id))) {
+        if (stale(ranked[0]) || tied.some(stale)) counts.staleInTie++;
+        return { code: "tie", tie: tied.map((x) => x.name), candidates: cands, empty: `${head}; last-${LAST_N} ${volume} tied at ${ranked[0].v}: ${tiedText}; no tied player with a current window is listed on the depth chart` };
+      }
+      if (tied.some(stale)) counts.staleInTie++;
+      leader = eligible[0];
+      tieNote = `; tied at ${leader.v} with ${tied.filter((x) => x !== leader).map((x) => `${x.name} (${win(x)})`).join(" and ")}, broken by depth-chart order${tied.some(stale) ? " (stale windows not eligible)" : ""}`;
     }
-    const leader = ranked[0];
+    if (stale(leader)) counts.staleLeaders++;
     if (!identified.some((r) => r.gsis_id === leader.id)) {
-      const tail = `most ${volume} at ${slot} over each player's last ${LAST_N} games = ${leader.name} (${leader.v}; ${win(leader)})`;
-      if (unidentified.length) return { code: "no_id_match", empty: `${head}; ${unidentified.length} starter row(s) have no gsis id; ${tail}` };
-      if (!starterHasGames) return { code: "no_games", empty: `${head}: no games in weeks 1-${throughWeek}; ${tail}` };
-      return { code: "disagree", empty: `${head}; ${tail}` };
+      const tail = `most ${volume} at ${slot} over each player's last ${LAST_N} games = ${leader.name} (${leader.v}; ${win(leader)})${tieNote}`;
+      if (unidentified.length) return { code: "no_id_match", candidates: cands, empty: `${head}; ${unidentified.length} starter row(s) have no gsis id; ${tail}` };
+      if (!starterHasGames) return { code: "no_games", candidates: cands, empty: `${head}: no games in weeks 1-${throughWeek}; ${tail}` };
+      return { code: "disagree", candidates: cands, empty: `${head}; ${tail}` };
     }
-    const next = ranked[1] ? `; next ${ranked[1].name} (${ranked[1].v}; ${win(ranked[1])})` : "";
+    const other = ranked.find((x) => x !== leader && x.v !== leader.v);
+    const next = !tieNote && other ? `; next ${other.name} (${other.v}; ${win(other)})` : "";
     const latest = latestRow.get(leader.id);
     return {
       player: { id: leader.id, name: leader.name, position: latest?.position ?? slot },
       how: "depth_chart_and_last3",
-      why: `${slot === "WR" ? `depth chart (${depth.dt}) starting WR` : `depth chart (${depth.dt}) ${slot}1`} and most ${volume} at ${slot} over each player's last ${LAST_N} games: ${leader.v} (${win(leader)})${next}`,
+      why: `${slot === "WR" ? `depth chart (${depth.dt}) starting WR` : `depth chart (${depth.dt}) ${slot}1`} and most ${volume} at ${slot} over each player's last ${LAST_N} games: ${leader.v} (${win(leader)})${tieNote}${next}`,
       window: win(leader),
+      candidates: cands,
     };
   }
 
@@ -529,12 +582,12 @@ export function buildDemoMatchup(inp: MatchupInputs): { file: DemoMatchupFile; r
         if ("empty" in c) {
           out.emptySlots.push({ slot, code: c.code, reason: c.empty });
           review.emptySlots.push({ team, slot, code: c.code, reason: c.empty, tie: c.tie ?? null });
-          reviewSlots.push({ slot, chosen: null, why: c.empty, n: null, denominator: null, snapOnlyRows: 0, code: c.code, tie: c.tie ?? null, window: null });
+          reviewSlots.push({ slot, chosen: null, why: c.empty, n: null, denominator: null, snapOnlyRows: 0, code: c.code, tie: c.tie ?? null, window: null, candidates: c.candidates ?? [] });
           continue;
         }
         const { player, snapOnly } = buildPlayer(team, slot, c);
         out.players.push(player);
-        reviewSlots.push({ slot, chosen: player.name, why: c.why, n: player.n, denominator: player.denominator, snapOnlyRows: snapOnly, code: null, tie: null, window: c.window });
+        reviewSlots.push({ slot, chosen: player.name, why: c.why, n: player.n, denominator: player.denominator, snapOnlyRows: snapOnly, code: null, tie: null, window: c.window, candidates: c.candidates ?? [] });
         const teamsPlayed = [...new Set(player.log.map((l) => l.team).filter((t): t is string => !!t))];
         if (teamsPlayed.length > 1) review.multiTeam.push({ name: player.name, team, teams: teamsPlayed });
       }
