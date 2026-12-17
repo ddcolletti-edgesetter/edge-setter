@@ -33,6 +33,7 @@ import {
   kickoffBoundFor,
   parseOverrides,
   pickPregameLine,
+  type MatchupCandidate,
   type MatchupOverride,
   type PregameLineResult,
 } from "../demo/matchup/build-matchup";
@@ -70,6 +71,12 @@ function readJson<T>(file: string, what: string): T {
   try { return JSON.parse(fs.readFileSync(file, "utf8")) as T; } catch (e: any) {
     return fail(`cannot read ${what} ${file}: ${e?.message ?? e}`);
   }
+}
+
+function candText(c: MatchupCandidate): string {
+  if (!c.weeks.length) return `${c.name}: no games`;
+  const lo = Math.min(...c.weeks), hi = Math.max(...c.weeks);
+  return `${c.name}: ${c.volume} over weeks ${c.weeks.join(", ")} (${lo}-${hi}, span ${hi - lo + 1}, n = ${c.weeks.length})${c.stale ? "  STALE" : ""}${c.wide ? "  WIDE (span over 5 weeks)" : ""}`;
 }
 
 function printLog(p: DemoMatchupPlayer) {
@@ -158,6 +165,7 @@ async function main(): Promise<void> {
     games, playerWeek, teamWeek, depth, snaps, roster,
     snapshotItems: snapshot.items, overrides, lines,
     weekWindow: snapshot.windowStart && snapshot.windowEnd ? { start: snapshot.windowStart, end: snapshot.windowEnd } : undefined,
+    kickoffBounds: new Map([...bounds].map(([id, b]) => [id, b.bound])),
   });
 
   fs.mkdirSync(path.dirname(out), { recursive: true });
@@ -198,6 +206,12 @@ async function main(): Promise<void> {
   for (const [k, teams] of byDt) console.log(`  ${k}: ${teams.length} teams${teams.length < 32 ? ` (${teams.join(" ")})` : ""}`);
   const notWeek = review.depthCharts.filter((d) => d.inWeekWindow !== true);
   console.log(notWeek.length ? `  NOT a Week ${week} chart for: ${notWeek.map((d) => d.team).join(" ")}` : `  every team's chart is dated inside the Week ${week} window`);
+  console.log("  per team: chart date next to its own game's kickoff (a chart dated after kickoff is flagged):");
+  for (const d of review.depthCharts) {
+    console.log(`    ${d.team.padEnd(4)} chart ${d.dt ?? "none"}  kickoff ${d.kickoff}${d.afterKickoff ? "  AFTER KICKOFF" : ""}`);
+  }
+  const after = review.depthCharts.filter((d) => d.afterKickoff);
+  console.log(after.length ? `  charts dated after their game's kickoff: ${after.length} (${after.map((d) => d.team).join(" ")})` : "  no chart is dated after its game's kickoff");
 
   console.log("\nDENOMINATOR:");
   console.log(`  ${review.denominators.games_with_snaps} players: games_with_snaps (PFR snap counts joined; games played with no recorded stat are in the log)`);
@@ -211,23 +225,27 @@ async function main(): Promise<void> {
       console.log(s.chosen
         ? `    ${s.slot}: ${s.chosen} — log n = ${s.n} (${s.denominator}${s.snapOnlyRows ? `, ${s.snapOnlyRows} snap-only rows` : ""}) — ${s.why}`
         : `    ${s.slot}: EMPTY [${s.code}] — ${s.why}`);
-      for (const c of s.candidates.slice(0, 4)) {
-        console.log(`        ${c.name}: ${c.volume} over weeks ${c.weeks.join(", ")} (n = ${c.weeks.length})${c.stale ? `  STALE (newest game before Week ${review.staleBefore})` : ""}`);
-      }
+      for (const c of s.candidates.slice(0, 4)) console.log(`        ${candText(c)}`);
     }
   }
 
   console.log(`\nSTALE WINDOWS (newest game in the player's last-3 window before Week ${review.staleBefore}):`);
   for (const slot of ["QB", "RB", "WR"] as const) {
     const st = review.staleByPosition[slot];
-    console.log(`  ${slot}: ${st.stale} of ${st.candidates} candidates stale; ${st.staleLeaders} stale volume leaders; ${st.staleInTie} ties involving a stale window`);
+    console.log(`  ${slot}: ${st.stale} of ${st.candidates} candidates stale; ${st.staleTopExcluded} slots where a stale window had the most volume (not eligible)`);
   }
+  const allCands = review.teams.flatMap((t) => t.slots.flatMap((x) => x.candidates));
+  console.log(`  WIDE windows (oldest to newest game over 5 weeks, print only): ${allCands.filter((c) => c.wide).length} of ${allCands.length} candidates`);
 
   console.log(`\nEMPTY SLOTS (${review.emptySlots.length}):`);
-  for (const code of ["not_in_depth_chart", "no_id_match", "no_games", "tie", "disagree"] as const) {
+  for (const code of ["not_in_depth_chart", "no_id_match", "no_games", "no_current_window", "tie", "disagree"] as const) {
     const list = review.emptySlots.filter((e) => e.code === code);
     console.log(`  ${code}: ${list.length}`);
-    for (const e of list) console.log(`    ${e.team} ${e.slot}: ${e.tie ? `tied: ${e.tie.join(" / ")}. ` : ""}${e.reason}`);
+    for (const e of list) {
+      console.log(`    ${e.team} ${e.slot}: ${e.tie ? `tied: ${e.tie.join(" / ")}. ` : ""}${e.reason}`);
+      for (const st of e.starters) console.log(`        starter ${candText(st)}`);
+      console.log(`        leader  ${e.leader ? candText(e.leader) : "none (no current window on this team)"}`);
+    }
   }
   if (review.overridesUnused.length) {
     console.log(`\nOVERRIDES NOT USED (team not on the Week ${week} slate):`);
