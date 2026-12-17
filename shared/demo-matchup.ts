@@ -91,6 +91,8 @@ export interface DemoMatchupPlayer {
 
 export interface DemoMatchupEmptySlot {
   slot: DemoMatchupSlot;
+  /** not_in_depth_chart | no_id_match | no_games | tie | disagree (see build-matchup.ts). */
+  code: string;
   reason: string;
 }
 

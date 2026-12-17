@@ -24,8 +24,9 @@ export function readStoredOdds(dbPath: string, gameIds: string[]): StoredOdds {
     if (!exists) return { tableExists: false, byGame };
     const cols = new Set((db.prepare(`PRAGMA table_info(odds_snapshots)`).all() as Array<{ name: string }>).map((c) => c.name));
     const source = cols.has("market_source") ? "market_source" : "NULL AS market_source";
+    const ml = (c: string) => (cols.has(c) ? c : `NULL AS ${c}`);
     const stmt = db.prepare(
-      `SELECT sportsbook, ${source}, spread_line, spread_team, total_line, snapshot_at
+      `SELECT sportsbook, ${source}, spread_line, spread_team, total_line, ${ml("moneyline_home")}, ${ml("moneyline_away")}, snapshot_at
          FROM odds_snapshots WHERE game_id = ? ORDER BY snapshot_at ASC`,
     );
     for (const id of gameIds) byGame.set(id, stmt.all(id) as OddsRowIn[]);

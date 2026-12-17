@@ -25,6 +25,11 @@ import type { DemoSnapshot } from "../../shared/demo-snapshot";
 import type { DemoMatchupFile, DemoMatchupPlayer } from "../../shared/demo-matchup";
 import {
   buildDemoMatchup,
+  describeSpread,
+  LAST3_RULE,
+  spreadSignAgreesWithMoneyline,
+  SPREAD_RULE,
+  WR_RULE,
   kickoffBoundFor,
   parseOverrides,
   pickPregameLine,
@@ -152,6 +157,7 @@ async function main(): Promise<void> {
     season, week, clock, generatedAt: new Date().toISOString(),
     games, playerWeek, teamWeek, depth, snaps, roster,
     snapshotItems: snapshot.items, overrides, lines,
+    weekWindow: snapshot.windowStart && snapshot.windowEnd ? { start: snapshot.windowStart, end: snapshot.windowEnd } : undefined,
   });
 
   fs.mkdirSync(path.dirname(out), { recursive: true });
@@ -169,6 +175,30 @@ async function main(): Promise<void> {
   console.log(`  player stats weeks (REG): ${weeksIn(playerWeek).join(",")}`);
   console.log(`  snap count weeks (REG): ${snaps ? weeksIn(snaps).join(",") : `not loaded (${snapsError})`}`);
 
+  console.log("\nRULES:");
+  console.log(`  ${WR_RULE}`);
+  console.log(`  ${LAST3_RULE}`);
+  console.log("  Every game-log row keeps the team the player was on that week (the stat row's own team), so a traded player's log crosses teams.");
+
+  const c = review.coverage;
+  console.log("\nCOVERAGE:");
+  console.log(`  teams included (${c.teamsIncluded.length}): ${c.teamsIncluded.join(" ")}`);
+  console.log(`  teams on bye (${c.teamsOnBye.length}): ${c.teamsOnBye.join(" ") || "none"}`);
+  console.log(`  slots expected ${c.teamsIncluded.length} teams x 3 = ${c.slotsExpected}; filled ${c.slotsFilled}; empty ${c.slotsEmpty}; ${c.slotsFilled + c.slotsEmpty === c.slotsExpected ? "reconciles" : "DOES NOT RECONCILE"}`);
+  if (c.slotsExpected !== 90) console.log(`  not 90 because ${32 - c.teamsIncluded.length} teams are on bye (${c.teamsOnBye.length} of 32 not on the Week ${week} slate)`);
+
+  console.log("\nDEPTH CHART DATE:");
+  console.log(`  nflverse depth charts carry a date (dt), not a week. Used: each team's latest dt on or before the clock ${clock}.`);
+  console.log(`  Week ${week} window: ${snapshot.windowStart} to ${snapshot.windowEnd}; a dt inside it is a Week ${week} chart.`);
+  const byDt = new Map<string, string[]>();
+  for (const d of review.depthCharts) {
+    const k = `${d.dt ?? "none"} (${d.inWeekWindow === null ? "window unknown" : d.inWeekWindow ? `Week ${week}` : `NOT Week ${week}`})`;
+    byDt.set(k, [...(byDt.get(k) ?? []), d.team]);
+  }
+  for (const [k, teams] of byDt) console.log(`  ${k}: ${teams.length} teams${teams.length < 32 ? ` (${teams.join(" ")})` : ""}`);
+  const notWeek = review.depthCharts.filter((d) => d.inWeekWindow !== true);
+  console.log(notWeek.length ? `  NOT a Week ${week} chart for: ${notWeek.map((d) => d.team).join(" ")}` : `  every team's chart is dated inside the Week ${week} window`);
+
   console.log("\nDENOMINATOR:");
   console.log(`  ${review.denominators.games_with_snaps} players: games_with_snaps (PFR snap counts joined; games played with no recorded stat are in the log)`);
   console.log(`  ${review.denominators.games_with_recorded_stats} players: games_with_recorded_stats (no snap join; card says "games with recorded stats")`);
@@ -179,13 +209,17 @@ async function main(): Promise<void> {
     console.log(`  ${t.team} (${t.gameId})`);
     for (const s of t.slots) {
       console.log(s.chosen
-        ? `    ${s.slot}: ${s.chosen} — n = ${s.n} (${s.denominator}${s.snapOnlyRows ? `, ${s.snapOnlyRows} snap-only rows` : ""}) — ${s.why}`
-        : `    ${s.slot}: EMPTY — ${s.why}`);
+        ? `    ${s.slot}: ${s.chosen} — log n = ${s.n} (${s.denominator}${s.snapOnlyRows ? `, ${s.snapOnlyRows} snap-only rows` : ""}) — ${s.why}`
+        : `    ${s.slot}: EMPTY [${s.code}] — ${s.why}`);
     }
   }
 
   console.log(`\nEMPTY SLOTS (${review.emptySlots.length}):`);
-  for (const e of review.emptySlots) console.log(`  ${e.team} ${e.slot}: ${e.reason}`);
+  for (const code of ["not_in_depth_chart", "no_id_match", "no_games", "tie", "disagree"] as const) {
+    const list = review.emptySlots.filter((e) => e.code === code);
+    console.log(`  ${code}: ${list.length}`);
+    for (const e of list) console.log(`    ${e.team} ${e.slot}: ${e.tie ? `tied: ${e.tie.join(" / ")}. ` : ""}${e.reason}`);
+  }
   if (review.overridesUnused.length) {
     console.log(`\nOVERRIDES NOT USED (team not on the Week ${week} slate):`);
     for (const o of review.overridesUnused) console.log(`  ${o.team} ${o.slot} ${o.player}`);
@@ -205,6 +239,13 @@ async function main(): Promise<void> {
   console.log(`\nGAME LOGS TO CHECK AGAINST ESPN (${shown.length}):`);
   for (const p of shown) printLog(p);
 
+  console.log(`\nTEAM JOIN CHECK: chosen players with games for more than one team (${review.multiTeam.length}); full logs:`);
+  for (const m of review.multiTeam) {
+    const p = all.find((x) => x.name === m.name && x.team === m.team)!;
+    if (!shown.includes(p)) printLog(p);
+    else console.log(`\n  ${p.name}: log printed above (teams ${m.teams.join(", ")})`);
+  }
+
   console.log("\nOPPONENT PASS YARDS LABEL:");
   console.log(`  gross (differs from net): ${review.opponentPassLabel.gross}; net (same): ${review.opponentPassLabel.net}; net unknown (no sack yards column): ${review.opponentPassLabel.netUnknown}`);
 
@@ -218,6 +259,33 @@ async function main(): Promise<void> {
     }
     if (!b.nflverse) console.log(`  no nflverse schedule row for ${g.gameId}: compared against the stored kickoff only`);
   }
+  console.log(`  ${SPREAD_RULE}`);
+  const withLine = file.games.filter((g) => g.line).slice(0, 3);
+  const mlText = (gameId: string, at: string) => {
+    const row = (odds.byGame.get(gameId) ?? []).find((r) => r.snapshot_at === at && r.spread_line != null);
+    return row && (row.moneyline_home != null || row.moneyline_away != null) ? `; same row moneyline home ${row.moneyline_home} / away ${row.moneyline_away}` : "";
+  };
+  console.log(`  first ${withLine.length} games with a line:`);
+  for (const g of withLine) {
+    const l = g.line!;
+    const sp = l.spread
+      ? `spread stored ${l.spread.line} against ${l.spreadTeam ?? "?"} → reads "${describeSpread(g.home, g.away, l.spreadTeam, l.spread.line)}" (${l.spread.sportsbook}, ${l.spread.marketSource}, stored ${l.spread.storedAt}${mlText(g.gameId, l.spread.storedAt)})`
+      : "spread: none before kickoff";
+    const tot = l.total ? `total ${l.total.line} (${l.total.sportsbook}, ${l.total.marketSource}, stored ${l.total.storedAt})` : "total: none before kickoff";
+    console.log(`    ${g.away} @ ${g.home}, kickoff ${g.kickoff}: ${sp}; ${tot}`);
+  }
+  // Sign check on every game's spread row: spread sign vs the same row's moneylines.
+  const sign = { agree: 0, disagree: [] as string[], unknown: 0 };
+  for (const g of file.games) {
+    const sp = g.line?.spread;
+    if (!sp) continue;
+    const row = (odds.byGame.get(g.gameId) ?? []).find((r) => r.snapshot_at === sp.storedAt && r.spread_line === sp.line);
+    const ok = row ? spreadSignAgreesWithMoneyline(row, g.home) : null;
+    if (ok === true) sign.agree++;
+    else if (ok === false) sign.disagree.push(`${g.gameId} (spread ${sp.line}, ML home ${row!.moneyline_home} / away ${row!.moneyline_away})`);
+    else sign.unknown++;
+  }
+  console.log(`  sign check vs same-row moneylines: ${sign.agree} agree, ${sign.disagree.length} disagree, ${sign.unknown} cannot tell${sign.disagree.length ? `\n    DISAGREE: ${sign.disagree.join("\n    DISAGREE: ")}` : ""}`);
   console.log(`  games with no line (${review.lineMissing.length}):`);
   for (const m of review.lineMissing) console.log(`    ${m.gameId}: ${m.reason}`);
   if (review.linesAfterClock.length) {

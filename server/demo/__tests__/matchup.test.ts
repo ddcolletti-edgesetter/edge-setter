@@ -12,7 +12,9 @@ import Database from "better-sqlite3";
 import { afterAll, describe, expect, it } from "vitest";
 import {
   buildDemoMatchup,
+  describeSpread,
   easternToUtc,
+  spreadSignAgreesWithMoneyline,
   kickoffBoundFor,
   nameKey,
   parseOverrides,
@@ -47,7 +49,7 @@ const opp = (team: string, week: number) => (team === "MIN" ? ["DET", "GB", "CHI
 function statRow(p: P, week: number, s: Partial<Record<"attempts" | "passing_yards" | "carries" | "rushing_yards" | "targets" | "receiving_yards", number>>, extra: Partial<CsvRow> = {}): CsvRow {
   return {
     player_id: p.id, player_display_name: p.name, position: p.pos, season: "2026", week: String(week), season_type: "REG",
-    game_id: `2026_${String(week).padStart(2, "0")}_${p.team}_${opp(p.team, week)}`, team: p.team, opponent_team: opp(p.team, week),
+    game_id: gid(p.team, week), team: p.team, opponent_team: opp(p.team, week),
     attempts: String(s.attempts ?? 0), passing_yards: String(s.passing_yards ?? 0), carries: String(s.carries ?? 0),
     rushing_yards: String(s.rushing_yards ?? 0), targets: String(s.targets ?? 0), receiving_yards: String(s.receiving_yards ?? 0),
     ...extra,
@@ -76,19 +78,30 @@ function playerWeek(): CsvRow[] {
   return rows;
 }
 
+/** nflverse game id, the same in player and team rows. */
+const gid = (team: string, week: number) => `2026_${String(week).padStart(2, "0")}_${team}_${opp(team, week)}`;
+
+/**
+ * One row per team per game, both sides of each MIN and NE game, with the
+ * same game id the player rows carry. The opponent's row is what MIN's / NE's
+ * defense allowed.
+ */
 function teamWeek(): CsvRow[] {
   const rows: CsvRow[] = [];
+  const row = (week: number, gameId: string, team: string, opponent: string, pass: string, sack: string | null, rush: string): CsvRow =>
+    ({ season: "2026", week: String(week), season_type: "REG", game_id: gameId, team, opponent_team: opponent, passing_yards: pass, sack_yards_lost: sack, rushing_yards: rush });
   for (let w = 1; w <= 13; w++) {
     for (const team of ["MIN", "NE"]) {
-      if (team === "MIN" && w === 6) continue;
-      rows.push({ season: "2026", week: String(w), season_type: "REG", game_id: `g${team}${w}`, team, opponent_team: opp(team, w), passing_yards: "200", sack_yards_lost: "10", rushing_yards: "100" });
+      if (team === "MIN" && w === 6) continue; // bye
+      const o = opp(team, w);
+      rows.push(row(w, gid(team, w), team, o, "200", "10", "100"));
+      rows.push(team === "NE"
+        ? row(w, gid(team, w), o, "NE", "250", "10", "110")
+        : row(w, gid(team, w), o, "MIN", "210", null, "90"));
     }
   }
-  // What NE's and MIN's opponents gained against them (the defense numbers).
-  rows.push({ season: "2026", week: "4", season_type: "REG", game_id: "x1", team: "DET", opponent_team: "NE", passing_yards: "300", sack_yards_lost: "20", rushing_yards: "120" });
-  rows.push({ season: "2026", week: "5", season_type: "REG", game_id: "x2", team: "GB", opponent_team: "NE", passing_yards: "250", sack_yards_lost: "0", rushing_yards: "80" });
-  rows.push({ season: "2026", week: "14", season_type: "REG", game_id: "x3", team: "GB", opponent_team: "NE", passing_yards: "999", sack_yards_lost: "0", rushing_yards: "999" });
-  rows.push({ season: "2026", week: "4", season_type: "REG", game_id: "x4", team: "CHI", opponent_team: "MIN", passing_yards: "210", sack_yards_lost: null, rushing_yards: "90" });
+  // Week 14: never used.
+  rows.push(row(14, "2026_14_NE_GB", "GB", "NE", "999", "0", "999"));
   return rows;
 }
 
@@ -168,7 +181,8 @@ describe("key players: depth chart and last-3 leader must agree", () => {
     const e = r.review.emptySlots.find((x) => x.team === "MIN" && x.slot === "RB")!;
     expect(e.reason).toContain("Cato Rennick");
     expect(e.reason).toContain("Dax Morrow Jr.");
-    expect(side(r, "MIN").emptySlots).toEqual([{ slot: "RB", reason: e.reason }]);
+    expect(e.code).toBe("disagree");
+    expect(side(r, "MIN").emptySlots).toEqual([{ slot: "RB", code: "disagree", reason: e.reason }]);
   });
 
   it("WR: the targets leader is chosen when the depth chart lists him as a starter (top of any WR slot)", () => {
@@ -180,18 +194,92 @@ describe("key players: depth chart and last-3 leader must agree", () => {
     expect(player(r, "NE", "WR")).toBeUndefined();
     const e = r.review.emptySlots.find((x) => x.team === "NE" && x.slot === "WR")!.reason;
     expect(e).toContain("starting WRs = Jory Fenn");
-    expect(e).toContain("Kip Vale (24)");
+    expect(e).toContain("Kip Vale (24; weeks 12, 13, n = 2)");
   });
 
   it("a tie for the last-3 lead leaves the slot empty", () => {
     expect(player(r, "NE", "RB")).toBeUndefined();
-    expect(r.review.emptySlots.find((x) => x.team === "NE" && x.slot === "RB")!.reason).toContain("tied");
+    const e = r.review.emptySlots.find((x) => x.team === "NE" && x.slot === "RB")!;
+    expect(e.code).toBe("tie");
+    expect(e.tie).toEqual(["Hal Wren", "Ivo Lark"]);
+    expect(e.reason).toContain("tied at 36");
   });
 
   it("no depth chart before the clock: every slot empty", () => {
     const only = buildDemoMatchup(inputs({ depth: depth().map((d) => ({ ...d, dt: "2026-12-14" })) }));
     expect(only.review.emptySlots).toHaveLength(6);
     expect(only.review.emptySlots[0].reason).toContain("no depth chart");
+  });
+});
+
+describe("empty-slot reasons", () => {
+  const code = (r: ReturnType<typeof buildDemoMatchup>, team: string, slot: string) =>
+    r.review.emptySlots.find((x) => x.team === team && x.slot === slot)?.code;
+
+  it("not_in_depth_chart: no chart before the clock, or no player at the position", () => {
+    expect(code(buildDemoMatchup(inputs({ depth: [] })), "MIN", "QB")).toBe("not_in_depth_chart");
+    expect(code(buildDemoMatchup(inputs({ depth: depth().filter((d) => !(d.team === "MIN" && d.pos_abb === "QB")) })), "MIN", "QB")).toBe("not_in_depth_chart");
+  });
+
+  it("no_id_match: a starter row without a gsis id is never replaced by the next player down", () => {
+    const d = depth().map((x) => (x.team === "MIN" && x.pos_abb === "QB" && x.gsis_id === QB_A.id ? { ...x, gsis_id: null } : x));
+    const r = buildDemoMatchup(inputs({ depth: d }));
+    expect(code(r, "MIN", "QB")).toBe("no_id_match");
+    expect(player(r, "MIN", "QB")).toBeUndefined();
+  });
+
+  it("no_games: the depth-chart starter has no games in weeks 1-13", () => {
+    const d = [...depth().filter((x) => !(x.team === "MIN" && x.pos_abb === "QB")), depthRow("2026-12-12", "MIN", { id: "00-0000099", name: "Zed Rookie" }, "QB", 1)];
+    const r = buildDemoMatchup(inputs({ depth: d }));
+    expect(code(r, "MIN", "QB")).toBe("no_games");
+    expect(r.review.emptySlots.find((x) => x.team === "MIN" && x.slot === "QB")!.reason).toContain("Zed Rookie: no games in weeks 1-13");
+  });
+});
+
+describe("last-3 window: each player's own last 3 games played", () => {
+  it("skips a missed game instead of counting it as zero, and prints the weeks and n", () => {
+    const pw = playerWeek().filter((r) => !(r.player_id === QB_B.id && r.week === "12"));
+    const r = buildDemoMatchup(inputs({ playerWeek: pw }));
+    const slot = r.review.teams.find((t) => t.team === "NE")!.slots.find((s) => s.slot === "QB")!;
+    expect(slot.chosen).toBe("Gus Pell");
+    expect(slot.window).toBe("weeks 10, 11, 13, n = 3");
+    expect(slot.why).toContain("84 (weeks 10, 11, 13, n = 3)");
+  });
+
+  it("a game with snaps and no stat row is a game played (zero volume)", () => {
+    const pw = playerWeek().filter((r) => !(r.player_id === WR_A.id && r.week === "13"));
+    const sn = snaps();
+    const r = buildDemoMatchup(inputs({ playerWeek: pw, snaps: sn }));
+    expect(r.review.teams.find((t) => t.team === "MIN")!.slots.find((s) => s.slot === "WR")!.window).toBe("weeks 11, 12, 13, n = 3");
+  });
+});
+
+describe("review: coverage, depth chart week, team join", () => {
+  it("teams included, teams on bye, and slots that reconcile", () => {
+    const { review } = buildDemoMatchup(inputs());
+    expect(review.coverage.teamsIncluded).toEqual(["MIN", "NE"]);
+    expect(review.coverage.teamsOnBye).toHaveLength(30);
+    expect(review.coverage.slotsExpected).toBe(6);
+    expect(review.coverage.slotsFilled + review.coverage.slotsEmpty).toBe(6);
+  });
+
+  it("states whether each team's depth chart is dated inside the week window", () => {
+    const { review } = buildDemoMatchup(inputs({ weekWindow: { start: "2026-12-08T11:00:00Z", end: "2026-12-15T11:00:00Z" } }));
+    expect(review.depthCharts).toEqual([
+      { team: "MIN", dt: "2026-12-12", inWeekWindow: true },
+      { team: "NE", dt: "2026-12-12", inWeekWindow: true },
+    ]);
+    const old = buildDemoMatchup(inputs({ weekWindow: { start: "2026-12-08T11:00:00Z", end: "2026-12-15T11:00:00Z" }, depth: depth().map((x) => ({ ...x, dt: x.dt === "2026-12-12" ? "2026-12-05" : x.dt })) }));
+    expect(old.review.depthCharts[0]).toEqual({ team: "MIN", dt: "2026-12-05", inWeekWindow: false });
+  });
+
+  it("each game-log row keeps the team the player was on that week (traded player)", () => {
+    const pw = playerWeek().map((r) => (r.player_id === QB_A.id && Number(r.week) <= 5 ? { ...r, team: "LV", opponent_team: "KC", game_id: `2026_0${r.week}_LV_KC` } : r));
+    const r = buildDemoMatchup(inputs({ playerWeek: pw }));
+    const qb = player(r, "MIN", "QB")!;
+    expect(qb.log.filter((l) => l.week <= 5).every((l) => l.team === "LV" && l.opponent === "KC")).toBe(true);
+    expect(qb.log.filter((l) => l.week > 5).every((l) => l.team === "MIN")).toBe(true);
+    expect(r.review.multiTeam).toEqual([{ name: "Avery Quill", team: "MIN", teams: ["LV", "MIN"] }]);
   });
 });
 
@@ -268,12 +356,12 @@ describe("opponent yards allowed", () => {
   it("per game through Week 13 with n; gross label where it differs from net", () => {
     const vsNe = side(r, "MIN").opponentAllowed!;
     expect(vsNe).toEqual({
-      team: "NE", n: 2, passYardsPerGameGross: 275, passYardsPerGameNet: 265, passYardsLabel: "gross", rushYardsPerGame: 100,
+      team: "NE", n: 13, passYardsPerGameGross: 250, passYardsPerGameNet: 240, passYardsLabel: "gross", rushYardsPerGame: 110,
     });
   });
   it("net unknown when the sack yards column is empty: still labelled gross", () => {
     const vsMin = side(r, "NE").opponentAllowed!;
-    expect(vsMin).toMatchObject({ team: "MIN", n: 1, passYardsPerGameNet: null, passYardsLabel: "gross" });
+    expect(vsMin).toMatchObject({ team: "MIN", n: 12, passYardsPerGameGross: 210, passYardsPerGameNet: null, passYardsLabel: "gross", rushYardsPerGame: 90 });
     expect(r.review.opponentPassLabel).toEqual({ gross: 1, net: 0, netUnknown: 1 });
   });
 });
@@ -329,6 +417,21 @@ describe("last stored line before kickoff", () => {
     expect(kickoffBoundFor(games[0], [], 2026, 14)).toEqual({ bound: "2026-12-13T18:00:00.000Z", nflverse: null });
   });
 
+  it("spread sign convention: stored as the home team's point", () => {
+    expect(describeSpread("MIN", "NE", "MIN", -4.5)).toBe("MIN -4.5");
+    expect(describeSpread("MIN", "NE", "MIN", 3)).toBe("NE -3");
+    expect(describeSpread("MIN", "NE", "NE", -3)).toBe("NE -3");
+    expect(describeSpread("MIN", "NE", "MIN", 0)).toBe("even (0)");
+  });
+
+  it("sign check: home favored by the spread has the lower moneyline", () => {
+    const row = (spread: number, mh: number, ma: number): OddsRowIn => ({ ...odds("2026-12-13T10:00:00Z", spread, 44), moneyline_home: mh, moneyline_away: ma });
+    expect(spreadSignAgreesWithMoneyline(row(-4.5, -200, 170), "MIN")).toBe(true);
+    expect(spreadSignAgreesWithMoneyline(row(3, 140, -160), "MIN")).toBe(true);
+    expect(spreadSignAgreesWithMoneyline(row(-4.5, 170, -200), "MIN")).toBe(false);
+    expect(spreadSignAgreesWithMoneyline(row(0, -110, -110), "MIN")).toBeNull();
+  });
+
   it("Eastern time to UTC across daylight saving", () => {
     expect(easternToUtc("2026-12-13", "13:00")).toBe("2026-12-13T18:00:00.000Z");
     expect(easternToUtc("2026-10-25", "13:00")).toBe("2026-10-25T17:00:00.000Z");
@@ -374,6 +477,7 @@ function makeDb(file: string, withOdds: boolean) {
       total_line REAL, moneyline_home REAL, moneyline_away REAL, source_game_id TEXT, snapshot_at TEXT, created_at TEXT)`);
     const ins = db.prepare("INSERT INTO odds_snapshots (id, game_id, league, sportsbook, market_source, spread_line, spread_team, total_line, snapshot_at, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)");
     ins.run("o1", games[0].id, "NFL", "pinnacle", "the_odds_api", -3.5, "MIN", 44.5, "2026-12-13T15:00:00.000Z", "2026-12-13T15:00:00.000Z");
+    db.prepare("UPDATE odds_snapshots SET moneyline_home = -180, moneyline_away = 155 WHERE id = 'o1'").run();
     ins.run("o2", games[0].id, "NFL", "pinnacle", "the_odds_api", -9.5, "MIN", 51.5, "2026-12-13T19:00:00.000Z", "2026-12-13T19:00:00.000Z");
   }
   db.close();
@@ -420,7 +524,7 @@ describe("export-demo-matchup script (nflverse files from a cache folder, no net
   gz("snap_counts_2026.csv.gz", snaps());
   gz("roster_2026.csv.gz", roster);
   fs.writeFileSync(snapFile, JSON.stringify({
-    version: 1, league: "NFL", week: 14, clock: CLOCK, windowStart: "", windowEnd: "", generatedAt: "", teams: [], sources: [], players: [],
+    version: 1, league: "NFL", week: 14, clock: CLOCK, windowStart: "2026-12-08T11:00:00Z", windowEnd: "2026-12-15T11:00:00Z", generatedAt: "", teams: [], sources: [], players: [],
     games: [{ id: games[0].id, home: { code: "MIN", name: "" }, away: { code: "NE", name: "" }, kickoff: KICK, statusChangeCount: 0 }],
     items: inputs().snapshotItems.map((i) => ({ ...i, playerId: "", kind: "espn", summary: "", sourceId: "espn", postedAt: null, link: null })),
   }));
@@ -442,6 +546,14 @@ describe("export-demo-matchup script (nflverse files from a cache folder, no net
     expect(r.stdout).toContain("NE RB: ");
     expect(r.stdout).toContain("GAME LOGS TO CHECK AGAINST ESPN");
     expect(r.stdout).toContain("odds rows at or after kickoff left out: 1");
+    expect(r.stdout).toContain('spread stored -3.5 against MIN → reads "MIN -3.5"');
+    expect(r.stdout).toContain("same row moneyline home -180 / away 155");
+    expect(r.stdout).toContain("sign check vs same-row moneylines: 1 agree, 0 disagree");
+    expect(r.stdout).toContain("slots expected 2 teams x 3 = 6; filled 4; empty 2; reconciles");
+    expect(r.stdout).toContain("teams on bye (30)");
+    expect(r.stdout).toContain("every team's chart is dated inside the Week 14 window");
+    expect(r.stdout).toContain("WR rule:");
+    expect(r.stdout).toContain("  tie: 1");
   });
 
   it("no odds table: says so and leaves the line out", () => {
