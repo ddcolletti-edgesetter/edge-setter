@@ -249,9 +249,9 @@ export function DemoAboutPage() {
         <p>EdgeSetter shows NFL injury and availability news with who reported it, when it was posted, and what kind of source it came from.</p>
         <p>
           To read a status, look at the chip: <b>Official</b> means a team's own channel said it, <b>N sources</b> means sources from that many
-          different organizations reported the same status (a reporter and his own outlet count once), <b>Reported</b> means one
+          different organizations reported the same status (a reporter and their own outlet count once), <b>Reported</b> means one
           reporter or one organization, and an ESPN injury-list entry shows only
-          the time we saw it.
+          the time we saw it. The source count on a player's page uses the same rule.
         </p>
         <p>This is a replay of real stored news from {week}, frozen at {clock}, so nothing here is live and nothing changes.</p>
         <p><Link href="/" className="demo-inline-link">Back to Home</Link></p>
