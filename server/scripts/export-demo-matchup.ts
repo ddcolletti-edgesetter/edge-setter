@@ -76,14 +76,6 @@ function readJson<T>(file: string, what: string): T {
 const mixedText = (c: MatchupCandidate) =>
   c.mixedTeams.length ? `  MIXED (last 3 games overall include ${c.mixedTeams.join(", ")}; not counted)` : "";
 
-/** leader / starter volume, starter = the listed starter with the most volume. */
-function ratioText(e: { starters: MatchupCandidate[]; leader: MatchupCandidate | null }): string {
-  const st = e.starters.slice().sort((a, b) => b.volume - a.volume)[0];
-  if (!e.leader || !st) return "ratio n/a";
-  if (st.volume === 0) return `ratio leader/starter ${e.leader.volume}/0 = n/a (starter 0)`;
-  return `ratio leader/starter ${e.leader.volume}/${st.volume} = ${(e.leader.volume / st.volume).toFixed(2)}`;
-}
-
 function candText(c: MatchupCandidate): string {
   if (!c.weeks.length) return `${c.name}: no games for this team${mixedText(c)}`;
   const lo = Math.min(...c.weeks), hi = Math.max(...c.weeks);
@@ -234,7 +226,7 @@ async function main(): Promise<void> {
     console.log(`  ${t.team} (${t.gameId})`);
     for (const s of t.slots) {
       console.log(s.chosen
-        ? `    ${s.slot}: ${s.chosen} — log n = ${s.n} (${s.denominator}${s.snapOnlyRows ? `, ${s.snapOnlyRows} snap-only rows` : ""}) — ${s.why}`
+        ? `    ${s.slot}: ${s.chosen} [injury: ${s.injury ?? "none on record"}] — log n = ${s.n} (${s.denominator}${s.snapOnlyRows ? `, ${s.snapOnlyRows} snap-only rows` : ""}) — ${s.why}; window ${s.window}`
         : `    ${s.slot}: EMPTY [${s.code}] — ${s.why}`);
       for (const c of s.candidates.slice(0, 4)) console.log(`        ${candText(c)}`);
     }
@@ -249,8 +241,8 @@ async function main(): Promise<void> {
   console.log(`  WIDE windows (oldest to newest game over 5 weeks, print only): ${allCands.filter((c) => c.wide).length} of ${allCands.length} candidates`);
   console.log("\nMIXED TEAMS (last 3 games overall include a former team; only games for the current team are counted):");
   const mixedRows = review.teams.flatMap((t) => t.slots.flatMap((x) => {
-    const e = review.emptySlots.find((y) => y.team === t.team && y.slot === x.slot);
-    const people = [...x.candidates, ...(e ? e.starters : [])];
+    const inf = review.info.find((y) => y.team === t.team && y.slot === x.slot);
+    const people = [...x.candidates, ...(inf ? [inf.starter] : [])];
     const seen = new Set<string>();
     return people.filter((c) => c.mixedTeams.length && !seen.has(c.name) && seen.add(c.name)).map((c) => `${t.team} ${x.slot}${x.chosen === c.name ? " (chosen)" : ""}: ${candText(c)}`);
   }));
@@ -258,16 +250,22 @@ async function main(): Promise<void> {
   for (const m of mixedRows) console.log(`    ${m}`);
 
   console.log(`\nEMPTY SLOTS (${review.emptySlots.length}):`);
-  for (const code of ["not_in_depth_chart", "no_id_match", "no_games", "no_current_window", "tie", "disagree"] as const) {
+  for (const code of ["not_in_depth_chart", "no_id_match"] as const) {
     const list = review.emptySlots.filter((e) => e.code === code);
     console.log(`  ${code}: ${list.length}`);
-    for (const e of list) {
-      console.log(`    ${e.team} ${e.slot}: ${e.tie ? `tied: ${e.tie.join(" / ")}. ` : ""}${e.reason}`);
-      for (const st of e.starters) console.log(`        starter ${candText(st)}`);
-      console.log(`        leader  ${e.leader ? candText(e.leader) : "none (no current window on this team)"}`);
-      if (e.code === "disagree") console.log(`        ${ratioText(e)}`);
-    }
+    for (const e of list) console.log(`    ${e.team} ${e.slot}: ${e.reason}`);
   }
+
+  console.log(`\nINFO: volume leader differs from the starter (${review.info.length}; print only, the starter is always shown):`);
+  console.log("  leader = most volume over the last 3 games for this team, among players on this team's depth chart with a current window");
+  for (const i of review.info) {
+    console.log(`  ${i.team} ${i.slot}: ${i.ratio === null ? `ratio leader/starter ${i.leader.volume}/0 = n/a (starter 0)` : `ratio leader/starter ${i.leader.volume}/${i.starter.volume} = ${i.ratio.toFixed(2)}`}`);
+    console.log(`      starter ${candText(i.starter)}  [injury: ${i.starter.injury ?? "none on record"}]`);
+    console.log(`      leader  ${candText(i.leader)}  [injury: ${i.leader.injury ?? "none on record"}]`);
+  }
+
+  console.log(`\nINJURY FLAGS on chosen players (${review.injuryFlags.length}):`);
+  for (const f of review.injuryFlags) console.log(`  ${f.team} ${f.slot} ${f.name}: ${f.statusLabel} (stored ${f.spottedAt})`);
   if (review.overridesUnused.length) {
     console.log(`\nOVERRIDES NOT USED (team not on the Week ${week} slate):`);
     for (const o of review.overridesUnused) console.log(`  ${o.team} ${o.slot} ${o.player}`);
