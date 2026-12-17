@@ -76,8 +76,8 @@ export interface DemoMatchupPlayer {
   /** nflverse gsis id. */
   playerId: string;
   team: string;
-  /** "depth_chart_and_last3" or "override". */
-  chosenBy: "depth_chart_and_last3" | "override";
+  /** "depth_chart": the team's depth-chart starter (QB1, RB1, WR1). "override": the overrides file. */
+  chosenBy: "depth_chart" | "override";
   stat: DemoMatchupStat;
   roleFilter: DemoMatchupRoleFilter;
   denominator: DemoMatchupDenominator;
@@ -91,7 +91,7 @@ export interface DemoMatchupPlayer {
 
 export interface DemoMatchupEmptySlot {
   slot: DemoMatchupSlot;
-  /** not_in_depth_chart | no_id_match | no_games | tie | disagree (see build-matchup.ts). */
+  /** not_in_depth_chart | no_id_match (see build-matchup.ts). */
   code: string;
   reason: string;
 }
