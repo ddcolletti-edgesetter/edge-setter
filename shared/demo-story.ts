@@ -13,6 +13,15 @@
  *   - ESPN injury-list rows are "Seen", never "Posted" or "reported"
  *   - no claim to have had a story first: "earliest report we have" only
  *   - sources are listed by name; nothing says or implies they are independent
+ *   - "N sources" counts organizations, not accounts: a reporter's X account and
+ *     his employer's story are one. Unknown organization = counted on its own.
+ *     All sources from one organization = "Reported".
+ *   - a source from the same organization as an earlier source in the run (a
+ *     reporter's X account and his employer's story) is "Also reported by",
+ *     never "Same status from": it is not a second confirmation. Unknown
+ *     organization keeps "Same status from".
+ *   - the credit line names only handles the stored text credits in so many
+ *     words ("per @x", "via @x" ...): "The post credits @x."
  *   - no prediction or analysis words. The status labels "Likely out" and
  *     "Expected to play" are the only places "likely" / "expected" appear: they
  *     are what the source said, printed as the status.
@@ -30,7 +39,9 @@
 import {
   NFL_TEAM_NAMES,
   demoChipLabel,
+  demoSameOrg,
   demoFeedTier,
+  demoOrgKey,
   demoSourceTypeLabel,
   type DemoHomeRow,
   type DemoLifecycle,
@@ -52,7 +63,11 @@ export interface DemoStoryCard {
   /** "Official", "N sources", "Reported", or null (ESPN injury list only). */
   chip: string | null;
   lifecycle: DemoLifecycle | null;
-  /** Distinct sources that gave the current status in the current run. */
+  /**
+   * Distinct organizations that gave the current status in the current run
+   * (demoOrgKey: a source whose organization we do not know counts on its own).
+   * The "N sources" chip, the audit's "sources for this status" and the ranking.
+   */
   sourceCount: number;
   /** demoFeedTier of the card: 0 strongest … 3 ESPN injury list only. */
   tier: 0 | 1 | 2 | 3;
@@ -179,6 +194,8 @@ const STATUS_WORDS: Record<string, { head: string; says: string }> = {
   ir: { head: "on injured reserve", says: "is on injured reserve" },
   pup: { head: "on PUP list", says: "is on the PUP list" },
   activated: { head: "activated", says: "was activated" },
+  // Opens a practice window; not an activation.
+  designated_return: { head: "designated to return", says: "was designated to return" },
   expected: { head: "expected to play", says: "is expected to play" },
   probable: { head: "probable", says: "is probable" },
   dnp: { head: "did not participate", says: "did not participate" },
@@ -242,18 +259,43 @@ export function storyDescription(
     out.push(`We spotted it ${storyWhen(p.spottedAt, win)}; it has no stored publish time.`);
   }
 
-  if (card.also.length > 0) {
-    const shown = card.also.slice(0, ALSO_IN_SENTENCE).map((r) => `${shortNameOf(r)} (${whenOf(r, win)})`);
-    const more = card.also.length - shown.length;
-    const names = more > 0 ? [...shown, `${more} more`] : shown;
-    out.push(`Same status from ${listNames(names)}.`);
-  }
+  const { other, sameOrg } = splitAlsoByOrg(card.primary, card.also);
+  const listed = (rows: DemoHomeRow[]): string => {
+    const shown = rows.slice(0, ALSO_IN_SENTENCE).map((r) => `${shortNameOf(r)} (${whenOf(r, win)})`);
+    const more = rows.length - shown.length;
+    return listNames(more > 0 ? [...shown, `${more} more`] : shown);
+  };
+  if (other.length > 0) out.push(`Same status from ${listed(other)}.`);
+  if (sameOrg.length > 0) out.push(`Also reported by ${listed(sameOrg)}.`);
 
   if (card.prior) {
     const r = card.prior;
     out.push(`Before that, ${shortNameOf(r)} had ${storySurname(card.player)} as ${demoStatusDisplay(r)} (${whenOf(r, win)}).`);
   }
   return out.join(" ");
+}
+
+/**
+ * The other sources of the current status, in time order, split by
+ * organization: sameOrg = from the same organization as the primary or an
+ * earlier listed source (both known, equal); other = the rest, including every
+ * source whose organization we do not know.
+ */
+export function splitAlsoByOrg(primary: DemoHomeRow, also: DemoHomeRow[]): { other: DemoHomeRow[]; sameOrg: DemoHomeRow[] } {
+  const other: DemoHomeRow[] = [];
+  const sameOrg: DemoHomeRow[] = [];
+  const earlier: DemoHomeRow[] = [primary];
+  for (const r of also) {
+    (earlier.some((e) => demoSameOrg(e.source.org, r.source.org)) ? sameOrg : other).push(r);
+    earlier.push(r);
+  }
+  return { other, sameOrg };
+}
+
+/** "The post credits @a." / "The post credits @a and @b." for a row whose stored text credits handles; else null. */
+export function storyCreditLine(row: Pick<DemoHomeRow, "credits">): string | null {
+  const handles = row.credits ?? [];
+  return handles.length ? `The post credits ${listNames(handles.map((h) => `@${h}`))}.` : null;
 }
 
 /* ── Cards ───────────────────────────────────────────────────────────────── */
@@ -277,7 +319,7 @@ export function buildStoryCard(playerRows: DemoHomeRow[], win: DemoStoryWindow):
     seen.add(r.sourceId);
     also.push(r);
   }
-  const sourceCount = seen.size;
+  const sourceCount = new Set([primary, ...also].map((r) => demoOrgKey(r.source))).size;
 
   const lifecycle: DemoLifecycle | null = run.some((r) => r.lifecycle === "Official")
     ? "Official"
@@ -317,7 +359,7 @@ export function buildStoryCard(playerRows: DemoHomeRow[], win: DemoStoryWindow):
   };
 }
 
-/** One card per player, strongest first: tier, then most sources, then newest. */
+/** One card per player, strongest first: tier, then most organizations, then newest. */
 export function buildStoryCards(rows: DemoHomeRow[], win: DemoStoryWindow): DemoStoryCard[] {
   const byPlayer = new Map<string, DemoHomeRow[]>();
   for (const r of rows) {
@@ -333,14 +375,15 @@ export function buildStoryCards(rows: DemoHomeRow[], win: DemoStoryWindow): Demo
   return cards.sort(storyStrength);
 }
 
-/** Grid order: tier, then most sources, then newest, then id. */
+/** Grid order: tier, then most distinct organizations, then newest, then id. */
 export function storyStrength(a: DemoStoryCard, b: DemoStoryCard): number {
   return a.tier - b.tier || b.sourceCount - a.sourceCount || ms(b.latestAt) - ms(a.latestAt) || a.id.localeCompare(b.id);
 }
 
 /**
  * The home lead: of the cards outside the ESPN-only list (tier < 3), the one
- * with the most sources, then the longest timeline, then grid order.
+ * with the most distinct organizations (sourceCount), then the longest
+ * timeline, then grid order.
  */
 export function pickLeadCard(cards: DemoStoryCard[]): DemoStoryCard | null {
   let best: DemoStoryCard | null = null;

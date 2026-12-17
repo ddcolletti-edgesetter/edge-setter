@@ -76,8 +76,9 @@ describe("export a second week (14) beside Week 7", () => {
     const x1 = snap.items.find((i: any) => i.id === "x1");
     expect(x1).toMatchObject({ kind: "x", player: "CeeDee Lamb", team: "DAL", status: "questionable", lifecycle: "Reported",
       postedAt: "2026-12-12T20:47:00.000Z", spottedAt: "2026-12-12T20:49:30.000Z", link: "https://x.com/AdamSchefter/status/111", summary: "Questionable (ankle)" });
-    // The same fields per row as Week 7 (DemoItem): nothing added that could hold text.
-    expect(Object.keys(x1).sort()).toEqual(["id", "kind", "lifecycle", "link", "player", "playerId", "playerSourceCount", "postedAt",
+    // The same fields per row as Week 7 (DemoItem) plus credits (handles only): nothing added that could hold text.
+    expect(x1.credits).toEqual([]);
+    expect(Object.keys(x1).sort()).toEqual(["credits", "id", "kind", "lifecycle", "link", "player", "playerId", "playerSourceCount", "postedAt",
       "sourceId", "spottedAt", "status", "statusLabel", "statusSourceCount", "summary", "team"]);
     expect(snap.sources.find((s: any) => s.id === "x_adamschefter")).toMatchObject({ name: "Adam Schefter", handle: "AdamSchefter" });
     expect(snap.items.find((i: any) => i.id === "x4")).toBeUndefined(); // after the clock

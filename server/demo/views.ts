@@ -8,6 +8,7 @@
  */
 import {
   NFL_TEAM_NAMES,
+  demoOrgKey,
   type DemoGame,
   type DemoGameView,
   type DemoGamesIndex,
@@ -69,7 +70,8 @@ export function buildPlayerView(s: DemoSnapshot, id: string): DemoPlayerView | n
     game: gameForTeam(s, latest.team),
     latest,
     timeline,
-    sourceCount: new Set(timeline.map((r) => r.sourceId)).size,
+    // Same rule as the "N sources" chip: distinct organizations, unknown = the source on its own.
+    sourceCount: new Set(timeline.map((r) => demoOrgKey(r.source))).size,
   };
 }
 

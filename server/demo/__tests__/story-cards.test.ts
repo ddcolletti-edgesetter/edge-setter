@@ -28,7 +28,7 @@ const ESPN = { id: "espn", name: "ESPN injury list", handle: null, type: "espn_s
 
 const LABEL: Record<string, string> = {
   out: "Out", out_season: "Out for season", likely_out: "Likely out", doubtful: "Doubtful", questionable: "Questionable",
-  gtd: "Game-time decision", ir: "Injured reserve", pup: "PUP list", activated: "Activated", expected: "Expected to play",
+  gtd: "Game-time decision", ir: "Injured reserve", pup: "PUP list", activated: "Activated", designated_return: "Designated to return", expected: "Expected to play",
   probable: "Probable", dnp: "Did not practice", limited: "Limited practice", full: "Full practice",
 };
 
@@ -65,6 +65,7 @@ const EXPECTED_COPY: Record<string, [string, string]> = {
   ir: ["Vikings' Corin Vale on injured reserve", "is on injured reserve (shoulder)"],
   pup: ["Vikings' Corin Vale on PUP list", "is on the PUP list (shoulder)"],
   activated: ["Vikings' Corin Vale activated", "was activated (shoulder)"],
+  designated_return: ["Vikings' Corin Vale designated to return", "was designated to return (shoulder)"],
   expected: ["Vikings' Corin Vale expected to play", "is expected to play (shoulder)"],
   probable: ["Vikings' Corin Vale probable", "is probable (shoulder)"],
   dnp: ["Vikings' Corin Vale did not participate", "did not participate (shoulder)"],

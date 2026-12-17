@@ -26,6 +26,12 @@
  * also states Out is conflicting and left out). These phrases are also
  * refused after a hedge ("could", "feared", "avoided", "if" ...): reason
  * "hedged".
+ *
+ * Activated vs designated to return (opts.designatedReturn, on by default; off
+ * gives main's rule before the review fixes, for the audit): Activated only for
+ * "activate(d/s) … from/off IR/PUP" and "activated/promoted … to the active
+ * roster". "Designated (him) for/to return" opens a practice window; it is not
+ * an activation, so it is its own status, Designated to return.
  */
 
 export interface DemoStatus {
@@ -43,6 +49,7 @@ export const STATUS = {
   ir: S("ir", "Injured reserve"),
   pup: S("pup", "PUP list"),
   activated: S("activated", "Activated"),
+  designatedReturn: S("designated_return", "Designated to return"),
   expected: S("expected", "Expected to play"),
   probable: S("probable", "Probable"),
   dnp: S("dnp", "Did not practice"),
@@ -55,6 +62,13 @@ export const STATUS = {
 export interface StatusTextOptions {
   /** Week 14 phrases. Default true. */
   extended?: boolean;
+  /**
+   * "Designated for/to return" → Designated to return, and "activated/promoted
+   * to the active roster" → Activated. Default true. false = main's rule before
+   * the review fixes ("designated … return" read as Activated, no active-roster
+   * phrase), so the audit can list what changed.
+   */
+  designatedReturn?: boolean;
 }
 
 /** ESPN's normalized designation (espn-nfl.ts normalizeDesignation) → status. */
@@ -96,7 +110,6 @@ const GAME_PATTERNS: Pattern[] = [
   P(/\b(?:placed|placing|place|put|going|moved|landed|lands|heading|headed)\s+(?:\w+\s+){0,2}(?:on|to)\s+(?:injured reserve|IR)\b/gi, STATUS.ir),
   // "activated/activates/activate [WR Mike Evans] from IR": the name can sit inside the phrase.
   P(/\bactivat(?:ed|es?)\s+(?:[\w.'-]+\s+){0,4}(?:from|off)\s+(?:the\s+)?(?:injured reserve|reserve\/injured|IR|PUP)\b/gi, STATUS.activated),
-  P(/\bdesignated (?:\w+\s+){0,2}(?:to|for) return\b/gi, STATUS.activated),
   P(/\b(?:expected|set|cleared|good|going) to play\b/gi, STATUS.expected),
   P(/\bwill play\b/gi, STATUS.expected),
   P(/\bno injury designation\b/gi, STATUS.expected),
@@ -107,6 +120,14 @@ const PRACTICE_PATTERNS: Pattern[] = [
   P(/\blimited\s+(?:in\s+)?(?:practice|participant|participation)\b|\bwas limited\b/gi, STATUS.limited),
   P(/\bfull(?:y)?\s+(?:participant|participation|practice)\b|\bpracticed fully\b/gi, STATUS.full),
 ];
+
+/** "Designated (him) for/to return": its own status. */
+const DESIGNATED_RETURN_RE = /\bdesignated (?:\w+\s+){0,2}(?:to|for) return\b/gi;
+/** "activated [WR Mike Evans] to the active roster", "promoted … to the active roster". */
+const ACTIVE_ROSTER_RE = /\b(?:activat(?:ed|es?)|promot(?:ed|es?))\s+(?:[\w.'’-]+\s+){0,4}to\s+(?:the|their|its|his)\s+active roster\b/gi;
+const DESIGNATED_PATTERNS: Pattern[] = [P(DESIGNATED_RETURN_RE, STATUS.designatedReturn), P(ACTIVE_ROSTER_RE, STATUS.activated)];
+/** Main's rule before the review fixes: "designated … return" was Activated. */
+const DESIGNATED_PATTERNS_OLD: Pattern[] = [P(DESIGNATED_RETURN_RE, STATUS.activated)];
 
 /** Week 14 game phrases. */
 const EXTENDED_GAME_PATTERNS: Pattern[] = [
@@ -126,7 +147,11 @@ const EXTENDED_PRACTICE_PATTERNS: Pattern[] = [
   H(/(?<!\b(?:role|roles|snaps|reps|usage|workload|time|count|involvement|action|opportunities)\s)\bremain(?:s|ed)? limited\b(?!\s+to\b)/gi, STATUS.limited),
 ];
 
-const gamePatterns = (o?: StatusTextOptions) => (o?.extended === false ? GAME_PATTERNS : [...GAME_PATTERNS, ...EXTENDED_GAME_PATTERNS]);
+const gamePatterns = (o?: StatusTextOptions) => [
+  ...GAME_PATTERNS,
+  ...(o?.designatedReturn === false ? DESIGNATED_PATTERNS_OLD : DESIGNATED_PATTERNS),
+  ...(o?.extended === false ? [] : EXTENDED_GAME_PATTERNS),
+];
 const practicePatterns = (o?: StatusTextOptions) => (o?.extended === false ? PRACTICE_PATTERNS : [...PRACTICE_PATTERNS, ...EXTENDED_PRACTICE_PATTERNS]);
 
 /** A negation within the few words before a phrase: "has not been ", "no longer ", "won't be ". */
@@ -159,44 +184,66 @@ function scan(text: string, patterns: Pattern[]): Match[] {
  */
 type Decision = DemoStatus | null | "negated" | "conflicting" | "hedged";
 
-function decide(text: string, patterns: Pattern[]): Decision {
+/** A decision, and for a status the earliest phrase that gave it (audit: --status-map). */
+type Decided = { decision: Decision; match: Match | null };
+
+function decide(text: string, patterns: Pattern[]): Decided {
   return decideMatches(text, scan(text, patterns));
 }
 
-function decideMatches(text: string, matches: Match[]): Decision {
+function decideMatches(text: string, matches: Match[]): Decided {
   const negatedSpans = matches.filter((m) => m.negated);
   const found = new Map<string, DemoStatus>();
+  const firstMatch = new Map<string, Match>();
   for (const m of matches) {
     if (!m.negated) {
       if (negatedSpans.some((n) => m.start >= n.start && m.end <= n.end)) continue;
       const before = text.slice(Math.max(0, m.start - 40), m.start);
-      if (NEGATION_BEFORE.test(before)) return "negated";
-      if (m.hedgeable && HEDGE_BEFORE.test(before)) return "hedged";
+      if (NEGATION_BEFORE.test(before)) return { decision: "negated", match: null };
+      if (m.hedgeable && HEDGE_BEFORE.test(before)) return { decision: "hedged", match: null };
     }
     found.set(m.status.key, m.status);
+    const prev = firstMatch.get(m.status.key);
+    if (!prev || m.start < prev.start) firstMatch.set(m.status.key, m);
   }
   // "ruled out for the season", "is out for the season": the Out phrase is part of Out for season.
   // Only Out folds in; IR, Likely out or any other status with it is still conflicting.
   if (found.has(STATUS.outSeason.key)) found.delete(STATUS.out.key);
-  if (found.size === 0) return null;
-  if (found.size > 1) return "conflicting";
-  return [...found.values()][0];
+  if (found.size === 0) return { decision: null, match: null };
+  if (found.size > 1) return { decision: "conflicting", match: null };
+  const status = [...found.values()][0];
+  return { decision: status, match: firstMatch.get(status.key) ?? null };
 }
 
 /** Why a text did or did not yield a status. Audit only; the rules are statusFromText's. */
 export type StatusTextReason = "ok" | "no_text" | "no_status" | "in_game" | "negated" | "hedged" | "conflicting" | "multi_player";
 
+/**
+ * A status check's result. phrase: for a status, the words in the text that
+ * gave it (whitespace collapsed), e.g. "Designated for Return"; null otherwise.
+ */
+export interface StatusTextResult {
+  status: DemoStatus | null;
+  reason: StatusTextReason;
+  phrase: string | null;
+}
+
+const refused = (reason: StatusTextReason): StatusTextResult => ({ status: null, reason, phrase: null });
+
+function fromDecided(t: string, d: Decided): StatusTextResult | null {
+  if (typeof d.decision === "string") return refused(d.decision);
+  if (!d.decision) return null;
+  return { status: d.decision, reason: "ok", phrase: d.match ? t.slice(d.match.start, d.match.end) : null };
+}
+
 /** statusFromText with its reason. statusFromText is exactly explainStatusFromText(text).status. */
-export function explainStatusFromText(text: string | null | undefined, opts?: StatusTextOptions): { status: DemoStatus | null; reason: StatusTextReason } {
-  if (!text) return { status: null, reason: "no_text" };
+export function explainStatusFromText(text: string | null | undefined, opts?: StatusTextOptions): StatusTextResult {
+  if (!text) return refused("no_text");
   const t = text.replace(/\s+/g, " ");
-  if (IN_GAME.test(t)) return { status: null, reason: "in_game" };
-  const game = decide(t, gamePatterns(opts));
-  if (typeof game === "string") return { status: null, reason: game };
-  if (game) return { status: game, reason: "ok" };
-  const practice = decide(t, practicePatterns(opts));
-  if (typeof practice === "string") return { status: null, reason: practice };
-  return practice ? { status: practice, reason: "ok" } : { status: null, reason: "no_status" };
+  if (IN_GAME.test(t)) return refused("in_game");
+  return fromDecided(t, decide(t, gamePatterns(opts)))
+    ?? fromDecided(t, decide(t, practicePatterns(opts)))
+    ?? refused("no_status");
 }
 
 /** Status from post text, or null when none, more than one, a negated or an in-game status is stated. */
@@ -260,10 +307,10 @@ export function explainStatusForPlayer(
   player: string | null | undefined,
   knownNames: Iterable<string> = [],
   opts?: StatusTextOptions,
-): { status: DemoStatus | null; reason: StatusTextReason } {
-  if (!text) return { status: null, reason: "no_text" };
+): StatusTextResult {
+  if (!text) return refused("no_text");
   const t = text.replace(/\s+/g, " ");
-  if (IN_GAME.test(t)) return { status: null, reason: "in_game" };
+  if (IN_GAME.test(t)) return refused("in_game");
   const names = player ? playerSpans(t, player) : [];
   const own = (player ?? "").trim().toLowerCase();
   const lower = t.toLowerCase();
@@ -280,13 +327,12 @@ export function explainStatusForPlayer(
 
   const game = scan(t, gamePatterns(opts));
   const practice = scan(t, practicePatterns(opts));
-  if (!game.length && !practice.length) return { status: null, reason: "no_status" };
+  if (!game.length && !practice.length) return refused("no_status");
   for (const matches of [game, practice]) {
     const near = matches.filter((m) => nextToName(t, m, names));
     if (!near.length) continue;
-    const d = decideMatches(t, near);
-    if (typeof d === "string") return { status: null, reason: d };
-    if (d) return { status: d, reason: "ok" };
+    const r = fromDecided(t, decideMatches(t, near));
+    if (r) return r;
   }
-  return { status: null, reason: "multi_player" };
+  return refused("multi_player");
 }

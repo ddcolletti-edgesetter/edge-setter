@@ -114,6 +114,20 @@ describe("story card layout", () => {
     expect(who.textContent).not.toContain("Earliest report"); // one source: nothing to compare
   });
 
+  it("credit line under Who reported it: \"The post credits @handle.\", verbatim; none without a credit", () => {
+    const { unmount } = renderCard([row({ credits: ["Fixture_Insider"] })]);
+    const who = screen.getByTestId("demo-card-who");
+    expect(within(who).getByTestId("demo-card-credit").textContent).toBe("The post credits @Fixture_Insider.");
+    unmount();
+    renderCard([row({ credits: [] })]);
+    expect(screen.queryByTestId("demo-card-credit")).toBeNull();
+  });
+
+  it("credit line: none on a row from a snapshot without the field", () => {
+    renderCard([rotoOut]);
+    expect(screen.queryByTestId("demo-card-credit")).toBeNull();
+  });
+
   it("ESPN primary: Seen only, no link out, never Posted", () => {
     renderCard([espnQ]);
     const who = screen.getByTestId("demo-card-who");

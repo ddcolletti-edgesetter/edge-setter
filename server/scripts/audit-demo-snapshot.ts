@@ -14,6 +14,11 @@
  *                                      reports (source, times, raw status) with our headline and
  *                                      description. Redirect to a file OUTSIDE the repo:
  *     node dist/audit-demo-snapshot.cjs /var/data/pipeline.db --week=14 --cards > /tmp/demo-week14-cards.md
+ *   --status-map                       status map only (audit-status-map.ts): per status, the distinct
+ *                                      words that gave it (player names → [P]), counts, one example
+ *                                      source each; then every row the rule before the review fixes
+ *                                      kept as Activated, with its stored text. Terminal only:
+ *     node dist/audit-demo-snapshot.cjs /var/data/pipeline.db --week=14 --status-map
  *
  * Starts with a week summary and the "check by hand" lists (audit-summary.ts).
  *
@@ -26,8 +31,10 @@
  * public repo.
  */
 import {
+  DEMO_FIXES_ALL,
   DEMO_FIXES_NONE,
   buildDemoSnapshot,
+  type DemoNewsKeep,
   type DemoParserFixes,
   type DemoTeamLookup,
   type DemoNewsDrop,
@@ -38,6 +45,7 @@ import {
 import { readDemoInputs } from "../demo/read-inputs";
 import { countDemoWeek, findDemoProblems, type DemoProblem } from "../demo/audit-summary";
 import { writeCardReview } from "../demo/audit-cards";
+import { writeStatusMap } from "../demo/audit-status-map";
 import { argValue as arg, resolveDemoWeekArgs } from "../demo/weeks";
 import { canonicalNflCode, demoChipLabel, type DemoSnapshot } from "../../shared/demo-snapshot";
 
@@ -276,7 +284,7 @@ function main(): void {
   const nExamples = Number(arg(args, "examples") ?? 10);
   const nEspn = Number(arg(args, "espn-sample") ?? 10);
   if (!parsed.ok) {
-    console.error(`${parsed.error}\nusage: audit-demo-snapshot <pipeline.db> --week=N [--start=ISO --end=ISO --clock=ISO] [--examples=10] [--espn-sample=10] [--trace=terms] [--cards]`);
+    console.error(`${parsed.error}\nusage: audit-demo-snapshot <pipeline.db> --week=N [--start=ISO --end=ISO --clock=ISO] [--examples=10] [--espn-sample=10] [--trace=terms] [--cards] [--status-map]`);
     process.exit(2);
   }
   const { dbPath, week, start, end, clock } = parsed;
@@ -285,7 +293,20 @@ function main(): void {
   const drops: DemoNewsDrop[] = [];
   const lookups: DemoTeamLookup[] = [];
   const base = { week, windowStart: start, windowEnd: end, clock, generatedAt: new Date().toISOString(), games, espnRows, newsRows, knownPlayerNames };
-  const snapshot = buildDemoSnapshot({ ...base, onNewsDrop: (d) => drops.push(d), onTeamLookup: (l) => lookups.push(l) });
+  const keeps: DemoNewsKeep[] = [];
+  const snapshot = buildDemoSnapshot({ ...base, onNewsDrop: (d) => drops.push(d), onTeamLookup: (l) => lookups.push(l), onNewsKeep: (k) => keeps.push(k) });
+  if (args.includes("--status-map")) {
+    const beforeKeeps: DemoNewsKeep[] = [];
+    const beforeSnap = buildDemoSnapshot({ ...base, fixes: { ...DEMO_FIXES_ALL, designatedReturn: false }, onNewsKeep: (k) => beforeKeeps.push(k) });
+    console.log([
+      `# Week ${week} demo status map (clock ${clock}, window ${start} → ${end})`,
+      "",
+      "Quotes stored third-party text. Read it in the terminal; do not commit it.",
+      "",
+      ...writeStatusMap({ snapshot, keeps, espnRows, knownPlayerNames, before: { snapshot: beforeSnap, keeps: beforeKeeps }, drops }),
+    ].join("\n"));
+    return;
+  }
   if (args.includes("--cards")) {
     console.log([
       `# Week ${week} demo story-card review (clock ${clock}, window ${start} → ${end})`,
@@ -296,19 +317,20 @@ function main(): void {
     ].join("\n"));
     return;
   }
-  // The same week with the Week 14 fixes off, then added one at a time (team, phrases, surname).
+  // The same week with the parser fixes off, then added one at a time (team, phrases, surname, designated to return).
   const steps: Array<{ name: string; fixes: DemoParserFixes }> = [
     { name: "before (no fixes)", fixes: DEMO_FIXES_NONE },
     { name: "+ team lookup", fixes: { ...DEMO_FIXES_NONE, team: true } },
     { name: "+ phrases", fixes: { ...DEMO_FIXES_NONE, team: true, phrases: true } },
-    { name: "+ surname (after, all fixes)", fixes: { team: true, phrases: true, surname: true } },
+    { name: "+ surname", fixes: { ...DEMO_FIXES_NONE, team: true, phrases: true, surname: true } },
+    { name: "+ designated to return (after, all fixes)", fixes: DEMO_FIXES_ALL },
   ];
   const runs = steps.map((st) => {
     const d: DemoNewsDrop[] = [];
     const snap = buildDemoSnapshot({ ...base, fixes: st.fixes, onNewsDrop: (x) => d.push(x) });
     return { ...st, snap, drops: new Map(d.map((x) => [x.row.id, x])) };
   });
-  const alone = (["team", "phrases", "surname"] as const).map((k) => ({
+  const alone = (["team", "phrases", "surname", "designatedReturn"] as const).map((k) => ({
     k, snap: buildDemoSnapshot({ ...base, fixes: { ...DEMO_FIXES_NONE, [k]: true } }),
   }));
   const terms = (arg(args, "trace") ?? "").split(",").map((t) => t.trim().toLowerCase()).filter(Boolean);

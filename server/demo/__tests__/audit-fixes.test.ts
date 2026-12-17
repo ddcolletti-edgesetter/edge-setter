@@ -50,8 +50,9 @@ describe("audit: Week 14 fixes section", () => {
     expect(out).toMatch(/\| before \(no fixes\) \| 4 \| 1 \| 0 \| 1 \| 4 \| — \|/);
     expect(out).toMatch(/\| \+ team lookup \| 4 \| 2 \| 0 \| 2 \| 3 \| 1 \|/);
     expect(out).toMatch(/\| \+ phrases \| 4 \| 3 \| 0 \| 3 \| 2 \| 1 \|/);
-    expect(out).toMatch(/\| \+ surname \(after, all fixes\) \| 4 \| 4 \| 0 \| 4 \| 1 \| 1 \|/);
-    expect(out).toContain("Each fix alone (from \"before\"): team +1, phrases +1, surname +1.");
+    expect(out).toMatch(/\| \+ surname \| 4 \| 4 \| 0 \| 4 \| 1 \| 1 \|/);
+    expect(out).toMatch(/\| \+ designated to return \(after, all fixes\) \| 4 \| 4 \| 0 \| 4 \| 1 \| 0 \|/);
+    expect(out).toContain("Each fix alone (from \"before\"): team +1, phrases +1, surname +1, designatedReturn +0.");
     expect(out).toContain("### Newly kept rows: 3");
     expect(out).toMatch(/\| rss_rotowire_nfl \| Pell Varga \| WASH → WSH \| no_team \| Out \| \+ team lookup \| Pell Varga ruled out Sunday \|/);
     expect(out).toMatch(/\| rss_rotowire_nfl \| Rook Ashby \| CAR \| no_status \| Out \| \+ phrases \|/);

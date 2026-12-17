@@ -2,7 +2,8 @@
  * Replay demo story card, top to bottom:
  *   1. team-color panel in place of a photo: player, team, status pill
  *   2. headline and description (template copy from shared/demo-story.ts)
- *   3. divider, then "Who reported it": source, type, posted/spotted times, link out
+ *   3. divider, then "Who reported it": source, type, posted/spotted times, the
+ *      credit line when the stored text credits a handle ("The post credits @x."), link out
  *   4. "Status timeline": every kept row on the player this week, oldest first
  *   5. "Also reported by", when other sources gave the same status
  * No logos, photos or helmets; chips keep their meaning colors.
@@ -10,7 +11,7 @@
 import type { CSSProperties } from "react";
 import { Link } from "wouter";
 import { demoChipLabel, demoSourceTypeLabel, type DemoHomeRow } from "@shared/demo-snapshot";
-import { demoStatusDisplay, storyRowTime, storyTimeKind, type DemoStoryCard } from "@shared/demo-story";
+import { demoStatusDisplay, storyCreditLine, storyRowTime, storyTimeKind, type DemoStoryCard } from "@shared/demo-story";
 import { demoTrack } from "./analytics";
 import { Chip, rowTimesText, sourceLabel } from "./components";
 import { dayTime } from "./format";
@@ -42,6 +43,7 @@ function CardChip({ card }: { card: DemoStoryCard }) {
 export function StoryCard({ card, lead = false, linkPlayer = true }: { card: DemoStoryCard; lead?: boolean; linkPlayer?: boolean }) {
   const panel = teamPanelColors(card.team.code);
   const p = card.primary;
+  const credit = storyCreditLine(p);
   const playerHref = `/players/${card.playerId}`;
   const style = { "--card-stripe": panel.stripe } as CSSProperties;
   // The exact team primary, inline: nothing in the stylesheet may tint it.
@@ -71,6 +73,7 @@ export function StoryCard({ card, lead = false, linkPlayer = true }: { card: Dem
             {" · "}<span className="demo-type">{demoSourceTypeLabel(p.source)}</span>
             {" · "}<span className="demo-times" data-testid="demo-times">{rowTimesText(p)}</span>
           </div>
+          {credit && <div className="demo-card-note" data-testid="demo-card-credit">{credit}</div>}
           {card.also.length > 0 && <div className="demo-card-note">Earliest report we have of this status.</div>}
           <OriginalLink row={p} />
         </section>

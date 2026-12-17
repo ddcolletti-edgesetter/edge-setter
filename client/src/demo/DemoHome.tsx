@@ -166,7 +166,7 @@ function PlayerSearch({ index }: { index: DemoHomeResponse["search"] }) {
 
 /* ── Latest status changes and the week's games ────────────────────────── */
 
-/** One larger lead card (most sources, then the longest timeline), then the grid, strongest first. */
+/** One larger lead card (most distinct organizations, then the longest timeline), then the grid, strongest first. */
 function LatestStories({ lead, cards, title }: { lead: DemoStoryCard | null; cards: DemoStoryCard[]; title: string }) {
   return (
     <section className="demo-section demo-stories" aria-labelledby="demo-latest">
