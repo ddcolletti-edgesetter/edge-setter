@@ -117,6 +117,15 @@ async function buildAll() {
     outfile: "dist/export-demo-snapshot.cjs",
   });
 
+  // Replay demo Matchup data: nflverse past games + stored pre-kickoff line.
+  // Read-only on pipeline.db; downloads nflverse files; writes one file on the persistent disk.
+  console.log("building demo matchup export...");
+  await esbuild({
+    ...serverBundle,
+    entryPoints: ["server/scripts/export-demo-matchup.ts"],
+    outfile: "dist/export-demo-matchup.cjs",
+  });
+
   // Replay demo audit: why X/RSS rows were left out. Read-only, writes nothing.
   console.log("building demo snapshot audit...");
   await esbuild({
