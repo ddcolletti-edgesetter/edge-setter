@@ -73,10 +73,21 @@ function readJson<T>(file: string, what: string): T {
   }
 }
 
+const mixedText = (c: MatchupCandidate) =>
+  c.mixedTeams.length ? `  MIXED (last 3 games overall include ${c.mixedTeams.join(", ")}; not counted)` : "";
+
+/** leader / starter volume, starter = the listed starter with the most volume. */
+function ratioText(e: { starters: MatchupCandidate[]; leader: MatchupCandidate | null }): string {
+  const st = e.starters.slice().sort((a, b) => b.volume - a.volume)[0];
+  if (!e.leader || !st) return "ratio n/a";
+  if (st.volume === 0) return `ratio leader/starter ${e.leader.volume}/0 = n/a (starter 0)`;
+  return `ratio leader/starter ${e.leader.volume}/${st.volume} = ${(e.leader.volume / st.volume).toFixed(2)}`;
+}
+
 function candText(c: MatchupCandidate): string {
-  if (!c.weeks.length) return `${c.name}: no games`;
+  if (!c.weeks.length) return `${c.name}: no games for this team${mixedText(c)}`;
   const lo = Math.min(...c.weeks), hi = Math.max(...c.weeks);
-  return `${c.name}: ${c.volume} over weeks ${c.weeks.join(", ")} (${lo}-${hi}, span ${hi - lo + 1}, n = ${c.weeks.length})${c.stale ? "  STALE" : ""}${c.wide ? "  WIDE (span over 5 weeks)" : ""}`;
+  return `${c.name}: ${c.volume} over weeks ${c.weeks.join(", ")} (${lo}-${hi}, span ${hi - lo + 1}, n = ${c.weeks.length})${c.stale ? "  STALE" : ""}${c.wide ? "  WIDE (span over 5 weeks)" : ""}${mixedText(c)}`;
 }
 
 function printLog(p: DemoMatchupPlayer) {
@@ -196,7 +207,7 @@ async function main(): Promise<void> {
   if (c.slotsExpected !== 90) console.log(`  not 90 because ${32 - c.teamsIncluded.length} teams are on bye (${c.teamsOnBye.length} of 32 not on the Week ${week} slate)`);
 
   console.log("\nDEPTH CHART DATE:");
-  console.log(`  nflverse depth charts carry a date (dt), not a week. Used: each team's latest dt on or before the clock ${clock}.`);
+  console.log(`  nflverse depth charts carry a date (dt), not a week. Used: each team's latest dt on or before the earlier of the clock ${clock} and its own kickoff.`);
   console.log(`  Week ${week} window: ${snapshot.windowStart} to ${snapshot.windowEnd}; a dt inside it is a Week ${week} chart.`);
   const byDt = new Map<string, string[]>();
   for (const d of review.depthCharts) {
@@ -206,9 +217,9 @@ async function main(): Promise<void> {
   for (const [k, teams] of byDt) console.log(`  ${k}: ${teams.length} teams${teams.length < 32 ? ` (${teams.join(" ")})` : ""}`);
   const notWeek = review.depthCharts.filter((d) => d.inWeekWindow !== true);
   console.log(notWeek.length ? `  NOT a Week ${week} chart for: ${notWeek.map((d) => d.team).join(" ")}` : `  every team's chart is dated inside the Week ${week} window`);
-  console.log("  per team: chart date next to its own game's kickoff (a chart dated after kickoff is flagged):");
+  console.log("  per team: the latest chart on or before the earlier of the clock and the team's own kickoff (cutoff); a chart dated after kickoff is flagged:");
   for (const d of review.depthCharts) {
-    console.log(`    ${d.team.padEnd(4)} chart ${d.dt ?? "none"}  kickoff ${d.kickoff}${d.afterKickoff ? "  AFTER KICKOFF" : ""}`);
+    console.log(`    ${d.team.padEnd(4)} chart ${d.dt ?? "none"}  kickoff ${d.kickoff}  cutoff ${d.cutoff}${d.afterKickoff ? "  AFTER KICKOFF" : ""}`);
   }
   const after = review.depthCharts.filter((d) => d.afterKickoff);
   console.log(after.length ? `  charts dated after their game's kickoff: ${after.length} (${after.map((d) => d.team).join(" ")})` : "  no chart is dated after its game's kickoff");
@@ -236,6 +247,15 @@ async function main(): Promise<void> {
   }
   const allCands = review.teams.flatMap((t) => t.slots.flatMap((x) => x.candidates));
   console.log(`  WIDE windows (oldest to newest game over 5 weeks, print only): ${allCands.filter((c) => c.wide).length} of ${allCands.length} candidates`);
+  console.log("\nMIXED TEAMS (last 3 games overall include a former team; only games for the current team are counted):");
+  const mixedRows = review.teams.flatMap((t) => t.slots.flatMap((x) => {
+    const e = review.emptySlots.find((y) => y.team === t.team && y.slot === x.slot);
+    const people = [...x.candidates, ...(e ? e.starters : [])];
+    const seen = new Set<string>();
+    return people.filter((c) => c.mixedTeams.length && !seen.has(c.name) && seen.add(c.name)).map((c) => `${t.team} ${x.slot}${x.chosen === c.name ? " (chosen)" : ""}: ${candText(c)}`);
+  }));
+  console.log(`  ${mixedRows.length} starters / candidates`);
+  for (const m of mixedRows) console.log(`    ${m}`);
 
   console.log(`\nEMPTY SLOTS (${review.emptySlots.length}):`);
   for (const code of ["not_in_depth_chart", "no_id_match", "no_games", "no_current_window", "tie", "disagree"] as const) {
@@ -245,6 +265,7 @@ async function main(): Promise<void> {
       console.log(`    ${e.team} ${e.slot}: ${e.tie ? `tied: ${e.tie.join(" / ")}. ` : ""}${e.reason}`);
       for (const st of e.starters) console.log(`        starter ${candText(st)}`);
       console.log(`        leader  ${e.leader ? candText(e.leader) : "none (no current window on this team)"}`);
+      if (e.code === "disagree") console.log(`        ${ratioText(e)}`);
     }
   }
   if (review.overridesUnused.length) {

@@ -231,7 +231,7 @@ describe("empty-slot reasons", () => {
     const d = [...depth().filter((x) => !(x.team === "MIN" && x.pos_abb === "QB")), depthRow("2026-12-12", "MIN", { id: "00-0000099", name: "Zed Rookie" }, "QB", 1)];
     const r = buildDemoMatchup(inputs({ depth: d }));
     expect(code(r, "MIN", "QB")).toBe("no_games");
-    expect(r.review.emptySlots.find((x) => x.team === "MIN" && x.slot === "QB")!.reason).toContain("starter has no games in weeks 1-13");
+    expect(r.review.emptySlots.find((x) => x.team === "MIN" && x.slot === "QB")!.reason).toContain("starter has no games for MIN in weeks 1-13");
   });
 });
 
@@ -262,7 +262,7 @@ describe("stale windows (newest game before Week 11) and wide windows", () => {
 
   it("flags the window and prints its weeks", () => {
     const r = buildDemoMatchup(inputs({ playerWeek: pwStale() }));
-    expect(slotOf(r, "NE", "RB").candidates.find((c) => c.name === "Ivo Lark")).toEqual({ name: "Ivo Lark", volume: 36, weeks: [1, 2, 3], stale: true, wide: false });
+    expect(slotOf(r, "NE", "RB").candidates.find((c) => c.name === "Ivo Lark")).toEqual({ name: "Ivo Lark", volume: 36, weeks: [1, 2, 3], stale: true, wide: false, mixedTeams: [] });
     expect(slotOf(r, "NE", "RB").candidates.find((c) => c.name === "Hal Wren")!.stale).toBe(false);
   });
 
@@ -280,15 +280,15 @@ describe("stale windows (newest game before Week 11) and wide windows", () => {
     expect(player(r, "NE", "RB")).toBeUndefined();
     const e = emptyOf(r, "NE", "RB");
     expect(e.code).toBe("no_current_window");
-    expect(e.starters).toEqual([{ name: "Ivo Lark", volume: 36, weeks: [1, 2, 3], stale: true, wide: false }]);
-    expect(e.leader).toEqual({ name: "Hal Wren", volume: 36, weeks: [11, 12, 13], stale: false, wide: false });
+    expect(e.starters).toEqual([{ name: "Ivo Lark", volume: 36, weeks: [1, 2, 3], stale: true, wide: false, mixedTeams: [] }]);
+    expect(e.leader).toEqual({ name: "Hal Wren", volume: 36, weeks: [11, 12, 13], stale: false, wide: false, mixedTeams: [] });
   });
 
   it("disagree only when a current-window non-starter leads (starter and leader both printed)", () => {
     const r = buildDemoMatchup(inputs());
     const e = emptyOf(r, "MIN", "RB");
     expect(e.code).toBe("disagree");
-    expect(e.starters).toEqual([{ name: "Cato Rennick", volume: 12, weeks: [11, 12, 13], stale: false, wide: false }]);
+    expect(e.starters).toEqual([{ name: "Cato Rennick", volume: 12, weeks: [11, 12, 13], stale: false, wide: false, mixedTeams: [] }]);
     expect(e.leader).toMatchObject({ name: "Dax Morrow Jr.", volume: 54, weeks: [11, 12, 13] });
   });
 
@@ -324,19 +324,34 @@ describe("review: coverage, depth chart week, team join", () => {
   it("states whether each team's depth chart is dated inside the week window", () => {
     const { review } = buildDemoMatchup(inputs({ weekWindow: { start: "2026-12-08T11:00:00Z", end: "2026-12-15T11:00:00Z" } }));
     expect(review.depthCharts).toEqual([
-      { team: "MIN", dt: "2026-12-12", inWeekWindow: true, gameId: games[0].id, kickoff: KICK, afterKickoff: false },
-      { team: "NE", dt: "2026-12-12", inWeekWindow: true, gameId: games[0].id, kickoff: KICK, afterKickoff: false },
+      { team: "MIN", dt: "2026-12-12", inWeekWindow: true, gameId: games[0].id, kickoff: KICK, afterKickoff: false, cutoff: "2026-12-13T16:00:00.000Z" },
+      { team: "NE", dt: "2026-12-12", inWeekWindow: true, gameId: games[0].id, kickoff: KICK, afterKickoff: false, cutoff: "2026-12-13T16:00:00.000Z" },
     ]);
     const old = buildDemoMatchup(inputs({ weekWindow: { start: "2026-12-08T11:00:00Z", end: "2026-12-15T11:00:00Z" }, depth: depth().map((x) => ({ ...x, dt: x.dt === "2026-12-12" ? "2026-12-05" : x.dt })) }));
     expect(old.review.depthCharts[0]).toMatchObject({ team: "MIN", dt: "2026-12-05", inWeekWindow: false });
   });
 
-  it("flags a chart dated after its own game's kickoff (Thursday game, chart from Saturday)", () => {
+  it("Thursday game: each team uses the latest chart on or before its own kickoff, never one written after the game", () => {
     const thu = [{ ...games[0], kickoff: "2026-12-11T01:15:00Z" }];
-    const { review } = buildDemoMatchup(inputs({ games: thu }));
-    expect(review.depthCharts[0]).toMatchObject({ team: "MIN", dt: "2026-12-12", kickoff: "2026-12-11T01:15:00Z", afterKickoff: true });
+    const r = buildDemoMatchup(inputs({ games: thu }));
+    expect(r.review.depthCharts[0]).toMatchObject({ team: "MIN", dt: "2026-12-01", kickoff: "2026-12-11T01:15:00Z", cutoff: "2026-12-11T01:15:00.000Z", afterKickoff: false });
+    // The 12-01 chart lists only Bram Tollet at QB: he is QB1 for this game.
+    expect(r.review.emptySlots.find((x) => x.team === "MIN" && x.slot === "RB")!.code).toBe("not_in_depth_chart");
+    // NE has no chart on or before its kickoff: every slot not_in_depth_chart.
+    expect(r.review.depthCharts[1]).toMatchObject({ team: "NE", dt: null, afterKickoff: null });
+    expect(r.review.emptySlots.filter((x) => x.team === "NE").map((x) => x.code)).toEqual(["not_in_depth_chart", "not_in_depth_chart", "not_in_depth_chart"]);
+    // The line's kickoff bound (earlier nflverse kickoff) is the cutoff too.
     const bounded = buildDemoMatchup(inputs({ kickoffBounds: new Map([[games[0].id, "2026-12-11T01:15:00Z"]]) }));
-    expect(bounded.review.depthCharts[0].afterKickoff).toBe(true);
+    expect(bounded.review.depthCharts[0]).toMatchObject({ dt: "2026-12-01", afterKickoff: false });
+  });
+
+  it("volume counts only games for the current team; a window that would mix teams is flagged", () => {
+    // Kip Vale (NE WR) played weeks 10-11 for MIA with 20 targets each, then weeks 12-13 for NE.
+    const pw = [...playerWeek(), ...[10, 11].map((w) => statRow({ ...WR_B2, team: "MIA" }, w, { targets: 20, receiving_yards: 100 }))];
+    const r = buildDemoMatchup(inputs({ playerWeek: pw }));
+    const e = r.review.emptySlots.find((x) => x.team === "NE" && x.slot === "WR")!;
+    expect(e.leader).toEqual({ name: "Kip Vale", volume: 24, weeks: [12, 13], stale: false, wide: false, mixedTeams: ["MIA"] });
+    expect(e.starters[0]).toMatchObject({ name: "Jory Fenn", volume: 21, mixedTeams: [] });
   });
 
   it("each game-log row keeps the team the player was on that week (traded player)", () => {
@@ -626,6 +641,8 @@ describe("export-demo-matchup script (nflverse files from a cache folder, no net
     expect(r.stdout).toContain("starter Jory Fenn: 21 over weeks 11, 12, 13 (11-13, span 3, n = 3)");
     expect(r.stdout).toContain("leader  Kip Vale: 24 over weeks 12, 13 (12-13, span 2, n = 2)");
     expect(r.stdout).toContain("  no_current_window: 0");
+    expect(r.stdout).toContain("ratio leader/starter 24/21 = 1.14");
+    expect(r.stdout).toContain("MIXED TEAMS");
   });
 
   it("no odds table: says so and leaves the line out", () => {

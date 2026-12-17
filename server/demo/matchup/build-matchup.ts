@@ -132,6 +132,8 @@ export interface MatchupCandidate {
   stale: boolean;
   /** Oldest to newest game spans more than 5 weeks (inclusive). Printed only; never changes a choice. */
   wide: boolean;
+  /** Other teams in the player's last 3 games overall; the window itself only counts games for this team. */
+  mixedTeams: string[];
 }
 
 /** candidates considered; stale windows among them; slots where a stale window had the most volume (not eligible). */
@@ -148,7 +150,7 @@ export interface MatchupReview {
   }>;
   coverage: { teamsIncluded: string[]; teamsOnBye: string[]; slotsExpected: number; slotsFilled: number; slotsEmpty: number };
   /** Per team on the slate: the depth chart date used, and whether it falls inside the week window. */
-  depthCharts: Array<{ team: string; dt: string | null; inWeekWindow: boolean | null; gameId: string; kickoff: string; afterKickoff: boolean | null }>;
+  depthCharts: Array<{ team: string; dt: string | null; inWeekWindow: boolean | null; gameId: string; kickoff: string; afterKickoff: boolean | null; cutoff: string }>;
   /** Chosen players whose weeks 1..N-1 rows name more than one team (each row keeps the team of that week). */
   multiTeam: Array<{ name: string; team: string; teams: string[] }>;
   /** Week a window's newest game must reach to be current (N-3). */
@@ -211,7 +213,7 @@ export function easternToUtc(date: string, time: string): string | null {
 export const WR_RULE =
   "WR rule: the depth chart's starting WRs are the top-listed player in each WR slot (ESPN numbers pos_rank across the slots, so only one WR is \"rank 1\"); the WR shown is the starter with the most targets over their last 3 games played, and the slot stays empty when the targets leader is not a starter.";
 export const LAST3_RULE =
-  "Last-3 window: each player's own last 3 games played in weeks 1..N-1 (a stat row, or PFR offensive snaps > 0); byes and missed games are skipped, not counted as zero; the window's weeks and n are printed. A window is STALE when its newest game is before week N-3 (Week 11 for Week 14); a stale window cannot lead on volume. The leader is the most volume among current windows (a tie goes to the tied player listed highest on the depth chart). Empty: no_current_window when no starter has a current window; disagree when a current-window non-starter leads. A window spanning more than 5 weeks is flagged WIDE (print only).";
+  "Last-3 window: each player's own last 3 games played for the team the player is on now, in weeks 1..N-1 (games for a former team are not counted; a window whose last 3 games overall include another team is flagged MIXED) ; a game = a stat row, or PFR offensive snaps > 0; byes and missed games are skipped, not counted as zero; the window's weeks and n are printed. A window is STALE when its newest game is before week N-3 (Week 11 for Week 14); a stale window cannot lead on volume. The leader is the most volume among current windows (a tie goes to the tied player listed highest on the depth chart). Empty: no_current_window when no starter has a current window; disagree when a current-window non-starter leads. A window spanning more than 5 weeks is flagged WIDE (print only).";
 export const SPREAD_RULE =
   "Sign convention: odds_snapshots.spread_line is the HOME team's point (spread_team = home). Negative = home team favored by that many points; positive = away team favored by that many.";
 
@@ -345,11 +347,19 @@ export function buildDemoMatchup(inp: MatchupInputs): { file: DemoMatchupFile; r
     const t = Date.parse(dt.length <= 10 ? `${dt}T00:00:00Z` : dt);
     return t;
   };
+  // Each team's cutoff: the earlier of the demo clock and its own game's
+  // kickoff (the line's kickoff bound), so a Thursday team never gets a
+  // chart written after its game.
+  const teamCutoff = new Map<string, number>();
+  for (const g of inp.games) {
+    const cut = Math.min(clockMs, Date.parse(inp.kickoffBounds?.get(g.id) ?? g.kickoff));
+    for (const t of [g.home, g.away]) teamCutoff.set(t, cut);
+  }
   const depthByTeam = new Map<string, { dt: string; rows: CsvRow[] }>();
   for (const r of inp.depth) {
     const t = canonicalNflCode(r.team);
     const ms = dtMs(r.dt);
-    if (!t || !Number.isFinite(ms) || ms > clockMs) continue;
+    if (!t || !Number.isFinite(ms) || ms > (teamCutoff.get(t) ?? clockMs)) continue;
     const cur = depthByTeam.get(t);
     if (!cur || ms > dtMs(cur.dt)) depthByTeam.set(t, { dt: r.dt!, rows: [r] });
     else if (r.dt === cur.dt) cur.rows.push(r);
@@ -394,18 +404,31 @@ export function buildDemoMatchup(inp: MatchupInputs): { file: DemoMatchupFile; r
   };
 
   /** Weeks the player played (stat row, or PFR offensive snaps > 0 when snaps are joined), newest first. */
-  function weeksPlayed(id: string): number[] {
-    const weeks = new Set((byPlayer.get(id) ?? []).map((p) => p.week));
+  /** Week → team for every game the player played (stat row, or PFR offensive snaps > 0 when snaps are joined). */
+  function gamesPlayed(id: string): Map<number, string | null> {
+    const out = new Map<number, string | null>();
+    for (const p of byPlayer.get(id) ?? []) out.set(p.week, p.team);
     const pfr = pfrByGsis.get(id);
-    if (snapsCoverSeason && pfr) for (const s of snapsByPfr.get(pfr) ?? []) if (num(s.offense_snaps) > 0) weeks.add(num(s.week));
-    return [...weeks].sort((a, b) => b - a);
+    if (snapsCoverSeason && pfr) {
+      for (const s of snapsByPfr.get(pfr) ?? []) {
+        if (num(s.offense_snaps) > 0 && !out.has(num(s.week))) out.set(num(s.week), canonicalNflCode(s.team));
+      }
+    }
+    return out;
   }
 
-  /** Volume over the player's own last LAST_N games played (byes and missed games are skipped, not counted as zero). */
-  function lastNVolume(id: string, volume: string): { v: number; weeks: number[] } {
-    const weeks = weeksPlayed(id).slice(0, LAST_N);
-    const rows = (byPlayer.get(id) ?? []).filter((p) => weeks.includes(p.week));
-    return { v: rows.reduce((a, p) => a + num(p.r[volume]), 0), weeks: weeks.slice().sort((a, b) => a - b) };
+  /**
+   * Volume over the player's last LAST_N games played FOR THIS TEAM (byes,
+   * missed games and games for a former team are skipped). mixedTeams lists
+   * the other teams in the player's last LAST_N games overall: non-empty means
+   * a window counted across teams would have mixed them.
+   */
+  function lastNVolume(id: string, volume: string, team: string): { v: number; weeks: number[]; mixedTeams: string[] } {
+    const games = [...gamesPlayed(id)].sort((a, b) => b[0] - a[0]);
+    const weeks = games.filter(([, t]) => t === team).slice(0, LAST_N).map(([w]) => w);
+    const mixedTeams = [...new Set(games.slice(0, LAST_N).map(([, t]) => t).filter((t): t is string => !!t && t !== team))];
+    const rows = (byPlayer.get(id) ?? []).filter((p) => weeks.includes(p.week) && p.team === team);
+    return { v: rows.reduce((a, p) => a + num(p.r[volume]), 0), weeks: weeks.slice().sort((a, b) => a - b), mixedTeams };
   }
 
   type Choice =
@@ -459,11 +482,11 @@ export function buildDemoMatchup(inp: MatchupInputs): { file: DemoMatchupFile; r
     }
     const ranked = [...latestRow.values()]
       .filter((p) => p.team === team && p.position === slot)
-      .map((p) => ({ id: p.id, name: p.name, ...lastNVolume(p.id, volume) }))
+      .map((p) => ({ id: p.id, name: p.name, ...lastNVolume(p.id, volume, team) }))
       .filter((x) => x.v > 0)
       .sort((a, b) => b.v - a.v);
-    const cand = (x: { name: string; v: number; weeks: number[] }): MatchupCandidate =>
-      ({ name: x.name, volume: x.v, weeks: x.weeks, stale: isStale(x.weeks), wide: isWide(x.weeks) });
+    const cand = (x: { name: string; v: number; weeks: number[]; mixedTeams: string[] }): MatchupCandidate =>
+      ({ name: x.name, volume: x.v, weeks: x.weeks, stale: isStale(x.weeks), wide: isWide(x.weeks), mixedTeams: x.mixedTeams });
     const win = (x: { weeks: number[] }) => windowText(x.weeks);
     const cands = ranked.map(cand);
     const counts = review.staleByPosition[slot];
@@ -473,8 +496,8 @@ export function buildDemoMatchup(inp: MatchupInputs): { file: DemoMatchupFile; r
     // Each identified starter's own window (a starter may have no games at all).
     const identified = starters.filter((r) => r.gsis_id);
     const starterWins = identified.map((r) => {
-      const w = lastNVolume(r.gsis_id!, volume);
-      return { id: r.gsis_id!, name: r.player_name ?? r.gsis_id!, v: w.v, weeks: w.weeks };
+      const w = lastNVolume(r.gsis_id!, volume, team);
+      return { id: r.gsis_id!, name: r.player_name ?? r.gsis_id!, v: w.v, weeks: w.weeks, mixedTeams: w.mixedTeams };
     });
     const starterCands = starterWins.map(cand);
     const current = ranked.filter((x) => !isStale(x.weeks));
@@ -486,7 +509,7 @@ export function buildDemoMatchup(inp: MatchupInputs): { file: DemoMatchupFile; r
     const starterCurrent = starterWins.filter((s) => s.weeks.length > 0 && !isStale(s.weeks));
     if (!starterCurrent.length) {
       if (unidentified.length) return empty("no_id_match", `${unidentified.length} starter row(s) have no gsis id and no identified starter has a current window`, current[0] ?? null);
-      if (starterWins.every((s) => s.weeks.length === 0)) return empty("no_games", `starter has no games in weeks 1-${throughWeek}`, current[0] ?? null);
+      if (starterWins.every((s) => s.weeks.length === 0)) return empty("no_games", `starter has no games for ${team} in weeks 1-${throughWeek}`, current[0] ?? null);
       return empty("no_current_window", `no starter has a game in Week ${staleBefore} or later`, current[0] ?? null);
     }
     if (!current.length) return empty("no_current_window", `no ${slot} on this team has a current window (a starter's current games are not for this team at ${slot})`, null);
@@ -663,6 +686,7 @@ export function buildDemoMatchup(inp: MatchupInputs): { file: DemoMatchupFile; r
     return {
       team, dt: d?.dt ?? null, inWeekWindow: d && win ? ms >= win.start && ms < win.end : null,
       gameId: g.id, kickoff, afterKickoff: d ? ms > Date.parse(kickoff) : null,
+      cutoff: new Date(teamCutoff.get(team) ?? clockMs).toISOString(),
     };
   });
 
